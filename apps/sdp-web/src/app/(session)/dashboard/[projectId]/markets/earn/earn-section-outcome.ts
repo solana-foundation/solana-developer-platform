@@ -75,10 +75,11 @@ function outcomeTitleKey(kind: Operation["kind"], word: EarnMovementWord): Messa
 }
 
 /**
- * Why an ended operation failed, that nothing moved, or what no amount can say. The API words a
+ * Why an ended operation failed, that no funds moved, or what no amount can say. The API words a
  * refusal and a failed cancellation for a reader, but a movement the chain rejected carries the
- * program's own error, so that one reads in our words. A payout swap may have failed its balance
- * check, when the vault paid less than the swap needs, so it offers the withdrawal without one.
+ * program's own error, so that one reads in our words. It still paid the network fee, so it never
+ * says nothing moved. A payout swap may have failed its balance check, when the vault paid less
+ * than the swap needs, so it offers the withdrawal without one.
  */
 function endedNote(operation: Operation, t: Translate): string | undefined {
   const settlement = movementSettlement(operation);
@@ -89,7 +90,7 @@ function endedNote(operation: Operation, t: Translate): string | undefined {
     return returnedShares(operation) === undefined ? earnCancelledNote(operation, t) : undefined;
   }
   if (operation.status === "cancelled" || failedByExpiry(operation)) {
-    return t("DashboardEarn.outcome.nothingMoved");
+    return t("DashboardEarn.outcome.noFundsMoved");
   }
   if (!isEarnMovement(operation) || !failedOnChain(operation)) return operation.error?.message;
   const { payout } = operation.terms;

@@ -131,7 +131,8 @@ line under the word (`earnStatusNote`): when a withdrawal is payable, what an
 expired one needs, what a cancellation returns, or why it failed. The rows below
 never repeat it. A movement that failed on chain (`failedOnChain`) stores the
 program's own error, an instruction's index and a code, so every surface says
-Rejected on chain, or that nothing moved, and never that message.
+Rejected on chain and never that message. It still paid the network fee, so copy
+about the money says no funds moved, never that nothing did.
 
 A failed movement, a customer's included, opens `EarnMovementReviewDialog`, the
 one place that says why. So does custody work under way, and while a withdrawal
@@ -590,10 +591,11 @@ row's kind (Withdrawal expired, Deposit failed, Deposit expired)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
 plain rows. Past five rows the footer reads Show all activity, never a count:
 Activity has no Needs action filter. Amounts carry their ticker
-(`formatMovementTickerAmount`), and lines name their wallet
-(`earnMovementWallet`), so the block waits for the wallet list. Waits round to
-the minute or hour (90 minutes reads 2h). The Strategies tab label counts the
-items (`useHeaderTabCount`) while the holdings workspace
+(`formatMovementTickerAmount`). Each line says what happened, then what to do:
+an unpaid request reads its review's line, and a deposit names the wallet to
+send it from again (`earnMovementWallet`), so the block waits for the wallet
+list. Waits round to the minute or hour (90 minutes reads 2h). The Strategies
+tab label counts the items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity; Customers and Integration never read
 the feed and show none. The feed holds the newest page of history and any older
 page a reader loaded, so an older failure appears only once Activity loads its

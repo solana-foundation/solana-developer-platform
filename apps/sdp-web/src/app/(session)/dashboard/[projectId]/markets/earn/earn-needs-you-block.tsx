@@ -12,9 +12,7 @@ import {
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useTimeZone } from "@/i18n/time-zone";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatDate } from "@/lib/date-format";
 import { earnCancelHref, earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -68,25 +66,18 @@ function waitedLabel(since: string, now: number, t: Translate): string {
 }
 
 /**
- * Why the item waits and what answers it: a refusal in the API's own words, the rest in ours,
- * naming the wallet and, for an unpaid request, the day its payment window ended (`date`, the day
- * its wait began).
+ * What happened and what answers it: a refusal in the API's own words, an unpaid request in its
+ * review's, and any other deposit in ours, naming the wallet to send it from again.
  */
-function itemReason(
-  { operation, reason }: EarnNeedsYouItem,
-  values: { wallet: string; date: string },
-  t: Translate
-): string {
-  const { wallet, date } = values;
+function itemReason({ operation, reason }: EarnNeedsYouItem, wallet: string, t: Translate): string {
   switch (reason) {
     case "deposit_failed":
-      return operation.error === null || failedOnChain(operation)
-        ? t("DashboardEarn.needsYou.nothingMoved", { wallet })
-        : operation.error.message;
+      if (failedOnChain(operation)) return t("DashboardEarn.needsYou.rejectedOnChain", { wallet });
+      return operation.error?.message ?? t("DashboardEarn.needsYou.noFundsMoved", { wallet });
     case "deposit_expired":
-      return t("DashboardEarn.needsYou.nothingMoved", { wallet });
+      return t("DashboardEarn.needsYou.noFundsMoved", { wallet });
     case "withdrawal_not_paid":
-      return t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date });
+      return t("DashboardEarn.queuedWithdraw.recoveryReady");
     default: {
       const exhaustive: never = reason;
       throw new Error(`Unhandled Needs action reason: ${String(exhaustive)}`);
@@ -166,7 +157,6 @@ export function EarnNeedsYouBlock({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const timeZone = useTimeZone();
   const href = useProjectHref();
   const now = useClientNow(NEEDS_YOU_TICK_MS);
   const walletById = useMemo(
@@ -185,13 +175,11 @@ export function EarnNeedsYouBlock({
       walletById,
       t("DashboardMarkets.treasury.unnamedWallet")
     );
-    // An unpaid request waits from the end of its payment window, the day its reason names.
-    const date = formatDate(locale, timeZone, item.since) ?? item.since;
     return {
       id: operation.id,
       name: strategy?.name ?? holding.name ?? t(earnMovementKindKey(operation)),
       kind: { word: t(kind.word), tone: kind.tone },
-      reason: itemReason(item, { wallet, date }, t),
+      reason: itemReason(item, wallet, t),
       amount: formatMovementTickerAmount(operation, locale, t),
       waited: waitedLabel(item.since, now, t),
       since: item.since,

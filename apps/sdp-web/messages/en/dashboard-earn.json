@@ -1453,7 +1453,8 @@
       "actionsRequiredOne": "1 action required",
       "kindDepositFailed": "Deposit failed",
       "kindDepositExpired": "Deposit expired",
-      "nothingMoved": "Nothing moved from {wallet}. Deposit again.",
+      "rejectedOnChain": "Rejected on chain. Deposit again from {wallet}.",
+      "noFundsMoved": "No funds moved. Deposit again from {wallet}.",
       "showAll": "Show all activity",
       "tabCount": "need action",
       "tabCountOne": "needs action",
@@ -1490,9 +1491,9 @@
       "withdrawalExpired": "Withdrawal expired",
       "withdrawalCancelled": "Withdrawal cancelled",
       "withdrawalNotCancelled": "Withdrawal not cancelled",
-      "nothingMoved": "Nothing moved.",
-      "rejectedOnChain": "Rejected on chain. Nothing moved.",
-      "payoutRejectedOnChain": "Rejected on chain. Nothing moved. Try again, or receive {token} instead."
+      "noFundsMoved": "No funds moved.",
+      "rejectedOnChain": "Rejected on chain. No funds moved.",
+      "payoutRejectedOnChain": "Rejected on chain. Try again, or receive {token} instead."
     }
   }
 }

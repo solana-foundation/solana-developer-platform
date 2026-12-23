@@ -63,7 +63,7 @@ function payableAfter(iso: string): string {
 }
 
 const amountUnknown = t("DashboardEarn.outcome.amountUnknown");
-const nothingMoved = t("DashboardEarn.outcome.nothingMoved");
+const noFundsMoved = t("DashboardEarn.outcome.noFundsMoved");
 /** What SDP stores for a transaction that landed and failed: the program's own error. */
 const failedOnChain = {
   code: "TRANSACTION_FAILED",
@@ -191,7 +191,7 @@ describe("a deposit's outcome", () => {
       expected: {
         tone: "ended",
         title: t("DashboardEarn.outcome.depositExpired"),
-        note: nothingMoved,
+        note: noFundsMoved,
       },
     },
     {
@@ -200,7 +200,7 @@ describe("a deposit's outcome", () => {
       expected: {
         tone: "ended",
         title: t("DashboardEarn.outcome.depositCancelled"),
-        note: nothingMoved,
+        note: noFundsMoved,
       },
     },
   ])("$name", ({ operation, expected }) => {
@@ -460,7 +460,7 @@ describe("a withdrawal's outcome", () => {
       expected: {
         tone: "ended",
         title: t("DashboardEarn.outcome.withdrawalCancelled"),
-        note: nothingMoved,
+        note: noFundsMoved,
       },
     },
     // Ended otherwise.
@@ -494,7 +494,7 @@ describe("a withdrawal's outcome", () => {
       expected: {
         tone: "ended",
         title: t("DashboardEarn.outcome.withdrawalExpired"),
-        note: nothingMoved,
+        note: noFundsMoved,
       },
     },
   ])("$name", ({ operation, expected }) => {
@@ -586,7 +586,7 @@ describe("a withdrawal's outcome", () => {
       expected: {
         tone: "ended",
         title: t("DashboardEarn.outcome.withdrawalNotCancelled"),
-        note: nothingMoved,
+        note: noFundsMoved,
       },
     },
   ])("the operation cancelling it: $name", ({ operation, expected }) => {

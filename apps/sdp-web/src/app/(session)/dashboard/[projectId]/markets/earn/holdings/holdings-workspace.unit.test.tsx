@@ -34,7 +34,6 @@ import {
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-context";
-import { formatDate } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
   type EarnOperationsFeed,
@@ -2121,13 +2120,7 @@ describe("EarnHoldingsWorkspace", () => {
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(LIVE_CANCEL_HREF);
     expect(within(row).getAllByText("Withdrawal expired")).toHaveLength(2);
-    // Midnight UTC is the prior calendar day for viewers west of UTC.
-    const deadline = formatDate(
-      "en",
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-      "2026-11-25T00:00:00Z"
-    );
-    expect(within(row).getByText(`Operating treasury · Expired ${deadline}`)).toBeTruthy();
+    expect(within(row).getByText("Cancel to get your shares back.")).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
 
     // Cancelling it answers it, so the row leaves as the cancellation is submitted.

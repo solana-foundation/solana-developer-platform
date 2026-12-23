@@ -327,7 +327,7 @@ describe("earnSubmissionToast", () => {
     const cancelled: EarnSectionOutcome = {
       tone: "ended",
       title: "Deposit cancelled",
-      note: "Nothing moved.",
+      note: "No funds moved.",
     };
     expect(
       earnSubmissionToast(submitted({ status: "cancelled" }), cancelled, LIVE, FORMAT)

@@ -50,6 +50,15 @@ const failed = (id: string, since: string): EarnNeedsYouItem => ({
   since,
 });
 
+/** A deposit of 400 USDC from Treasury whose signed transaction never ran. */
+const expired = (id: string, since: string): EarnNeedsYouItem => ({
+  operation: operation(id, {
+    error: { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" },
+  }),
+  reason: "deposit_expired",
+  since,
+});
+
 /** A custody withdrawal of 200 USDC whose provider request ended unpaid. */
 function unpaid(id: string, sharesRecoverableAfter: string): EarnNeedsYouItem {
   return {
@@ -161,13 +170,7 @@ describe("EarnNeedsYouBlock", () => {
     renderBlock([
       unpaid("unpaid", "2026-09-12T10:12:00Z"),
       failed("failed", "2026-11-12T00:00:00Z"),
-      {
-        operation: operation("expired", {
-          error: { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" },
-        }),
-        reason: "deposit_expired",
-        since: "2026-12-04T10:30:00Z",
-      },
+      expired("expired", "2026-12-04T10:30:00Z"),
       {
         operation: operation("unlisted", {
           intent: {
@@ -198,7 +201,7 @@ describe("EarnNeedsYouBlock", () => {
     expect(unpaidRow?.getAllByText("Withdrawal expired")).toHaveLength(2);
     expect(unpaidRow?.getByText("Steakhouse USDC")).toBeTruthy();
     expect(unpaidRow?.getByText("200.00 USDC")).toBeTruthy();
-    expect(unpaidRow?.getByText("On ramp demo · Expired Sep 12, 2026")).toBeTruthy();
+    expect(unpaidRow?.getByText("Cancel to get your shares back.")).toBeTruthy();
     expect(unpaidRow?.getByText("83d").getAttribute("dateTime")).toBe("2026-09-12T10:12:00Z");
 
     expect(failedRow?.getAllByText("Deposit failed")).toHaveLength(2);
@@ -207,7 +210,7 @@ describe("EarnNeedsYouBlock", () => {
     expect(failedRow?.getByText("22d")).toBeTruthy();
 
     expect(expiredRow?.getAllByText("Deposit expired")).toHaveLength(2);
-    expect(expiredRow?.getByText("Nothing moved from Treasury. Deposit again.")).toBeTruthy();
+    expect(expiredRow?.getByText("No funds moved. Deposit again from Treasury.")).toBeTruthy();
     // 90 minutes rounds to 2 hours.
     expect(expiredRow?.getByText("2h")).toBeTruthy();
 
@@ -232,7 +235,7 @@ describe("EarnNeedsYouBlock", () => {
     // A screen reader hears the count with the heading.
     const rows = within(block("Needs action 2 waiting")).getAllByRole("link");
     expect(rows[0]?.textContent).toBe(
-      "Steakhouse USDC200.00 USDCOn ramp demo · Expired Sep 12, 202683d"
+      "Steakhouse USDC200.00 USDCCancel to get your shares back.83d"
     );
     expect(rows[1]?.textContent).toBe(
       "Steakhouse USDC400.00 USDCThe wallet was short of SOL for the fee.22d"
@@ -240,15 +243,17 @@ describe("EarnNeedsYouBlock", () => {
   });
 
   it.each([
-    ["no reason", null],
+    ["no reason", null, "No funds moved. Deposit again from Treasury."],
     [
       "the program's own error",
       {
         code: "TRANSACTION_FAILED",
         message: "instruction at index 1 was rejected: the program rejected it with error code 1",
       },
+      // Its wallet may have paid the network fee, so it never says nothing left it.
+      "Rejected on chain. Deposit again from Treasury.",
     ],
-  ])("says a failure with %s in its own words", (_, error) => {
+  ])("says a failure with %s in its own words", (_, error, line) => {
     renderBlock([
       {
         operation: operation("failed", { error }),
@@ -257,7 +262,7 @@ describe("EarnNeedsYouBlock", () => {
       },
     ]);
     const row = within(block("1 action required")).getByRole("link");
-    expect(within(row).getByText("Nothing moved from Treasury. Deposit again.")).toBeTruthy();
+    expect(within(row).getByText(line)).toBeTruthy();
     expect(within(row).getByText("1m")).toBeTruthy();
   });
 
@@ -281,15 +286,14 @@ describe("EarnNeedsYouBlock", () => {
   });
 
   it("waits for the wallet list to name a wallet, and names none once it failed", () => {
-    const { container, rerender } = renderBlock([unpaid("unpaid", "2026-09-12T10:12:00Z")], {
-      wallets: undefined,
-    });
+    const items = [expired("expired", "2026-12-04T10:30:00Z")];
+    const { container, rerender } = renderBlock(items, { wallets: undefined });
     expect(container.textContent).toBe("");
 
     rerender(
       <EnglishTestI18n>
         <EarnNeedsYouBlock
-          items={[unpaid("unpaid", "2026-09-12T10:12:00Z")]}
+          items={items}
           positions={undefined}
           strategies={undefined}
           variant="actions"
@@ -298,7 +302,7 @@ describe("EarnNeedsYouBlock", () => {
         />
       </EnglishTestI18n>
     );
-    expect(screen.getByText("Unnamed wallet · Expired Sep 12, 2026")).toBeTruthy();
+    expect(screen.getByText("No funds moved. Deposit again from Unnamed wallet.")).toBeTruthy();
   });
 
   it("draws nothing while nothing waits", () => {

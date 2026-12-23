@@ -87,10 +87,11 @@ it("says a withdrawal is pending in its row's word, with nothing about the wait 
 
 it.each([
   ["SIGNING_REJECTED", "Withdrawal failed", "The fee sponsor rejected this transaction."],
-  // The program's own error reads as a code, so its line says what it means.
-  ["TRANSACTION_FAILED", "Withdrawal failed", "Rejected on chain. Nothing moved."],
+  // The program's own error reads as a code, so its line says what it means. The network fee was
+  // still paid, so it never says nothing moved.
+  ["TRANSACTION_FAILED", "Withdrawal failed", "Rejected on chain. No funds moved."],
   // Its word is the reason, so its line says what that means for the money.
-  ["TRANSACTION_EXPIRED", "Expired", "Nothing moved."],
+  ["TRANSACTION_EXPIRED", "Expired", "No funds moved."],
 ])("says how a withdrawal that ended in %s ended, once", async (code, word, line) => {
   const withdrawal = testPendingWithdrawal({
     status: "failed",
