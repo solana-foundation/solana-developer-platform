@@ -310,6 +310,8 @@ export interface EarnMovementsRepository {
     tokenMint: string;
     shareMint: string;
     source: { walletId: string } | { ownerAddress: string };
+    /** As in {@link getReadablePositionById}. */
+    includeClosed?: boolean;
   }): Promise<EarnReadablePositionRow | null>;
   /** Vault holdings with live movement evidence, newest first, as a keyset page. */
   listVaultPositions(params: {
@@ -1356,7 +1358,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            FROM earn_positions
           WHERE organization_id = ? AND environment = ?
             AND provider = ? AND vault_address = ? AND token_mint = ? AND share_mint = ?
-            AND ${sourceClause} AND ${VISIBLE_VAULT_POSITION_SQL}`
+            AND ${sourceClause}
+            AND (${VISIBLE_VAULT_POSITION_SQL}
+              OR (? AND kind = 'vault_direct' AND activated_at IS NOT NULL AND closed_at IS NOT NULL))`
         )
         .bind(
           params.organizationId,
@@ -1365,7 +1369,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.providerReference,
           params.tokenMint,
           params.shareMint,
-          ...sourceValues
+          ...sourceValues,
+          params.includeClosed === true
         )
         .first<EarnReadablePositionRow>();
     },
