@@ -6,18 +6,21 @@
  * provider API, or an upstream oracle fault therefore reaches the comparison
  * table (and whatever a customer decides from it) with no check in between.
  * This module is that check: it diffs the incoming figures against what the
- * catalogue already holds and reports every move outside the bounds below as
- * an alertable event. It never blocks a write. A wrong rate on the shelf for
- * five minutes with a human paged beats a stale one held indefinitely by a
- * bound that guessed wrong, and the write paths' own invariants (update-only
- * refresh, gated admission) stay exactly where they were.
+ * catalogue already holds and reports every move outside the bounds below,
+ * alerting on those of strategies on the Earn shelf. It never blocks a write.
+ * A wrong rate on the shelf for five minutes with a human paged beats a stale
+ * one held indefinitely by a bound that guessed wrong, and the write paths'
+ * own invariants (update-only refresh, gated admission) stay exactly where
+ * they were.
  *
- * Two events, both keyed for Grafana (`sdp-infra/kora/alert-rules`):
+ * Three events, read by the Grafana rules in `sdp-infra/kora/alert-rules`:
  *
- * - `sdp_api_earn_catalogue_figure_anomaly` (warn), one per strategy and
+ * - `sdp_api_earn_catalogue_figure_anomaly` (warn), one per shelf strategy and
  *   metric that moved beyond a bound between two passes, or sits above the
  *   absolute APY ceiling. New rows are exempt from the diff (there is no
  *   "before"), never from the ceiling.
+ * - `sdp_api_earn_catalogue_figure_anomaly_off_shelf` (info), the same move on
+ *   a strategy that is not on the shelf. No alert rule matches it.
  * - `sdp_api_earn_catalogue_shelf_disappeared` (error), when a lane that
  *   previously stored rows receives a reliable empty catalogue for the same
  *   scope. Whether the pass then delists is the lane's business
@@ -37,6 +40,7 @@ import {
   subtractDecimalAmounts,
   sumDecimalAmounts,
 } from "@sdp/payments/decimal";
+import { isOnEarnShelf } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { logEvent } from "@/runtime/money-path-events";
 
@@ -165,6 +169,10 @@ export function detectFigureAnomalies(
  * Diff and report in one call, returning how many anomalies were emitted so
  * a pass can carry the count on its own summary line. Never throws: a
  * telemetry fault must not cost the pass its write.
+ *
+ * Only a shelf strategy gets the alerting event name. This asks the shelf list
+ * and not `isStrategyRowOnShelf`, whose mainnet TVL floor would silence the
+ * very collapse that took a vault below it.
  */
 export function reportFigureAnomalies(args: {
   source: FigureAnomalySource;
@@ -175,8 +183,15 @@ export function reportFigureAnomalies(args: {
 }): number {
   const anomalies = detectFigureAnomalies(args.stored, args.incoming);
   for (const anomaly of anomalies) {
-    logEvent("warn", {
-      event: "sdp_api_earn_catalogue_figure_anomaly",
+    const onShelf = isOnEarnShelf({
+      hostCluster: anomaly.hostCluster,
+      provider: args.provider,
+      providerReference: anomaly.providerReference,
+    });
+    logEvent(onShelf ? "warn" : "info", {
+      event: onShelf
+        ? "sdp_api_earn_catalogue_figure_anomaly"
+        : "sdp_api_earn_catalogue_figure_anomaly_off_shelf",
       source: args.source,
       provider: args.provider,
       environment: args.environment,

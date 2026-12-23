@@ -437,6 +437,8 @@ positions and provider observers registered. Removing any of those can break
 held-position reads, exits or settlement; it is not a way to pause exposure.
 Catalogue ingestion and supported metrics refresh continue for hidden providers.
 Do not delete held strategies or stop financial reconciliation.
+A hidden strategy's APY and TVL anomalies are still logged but no longer alert,
+even while customers hold it.
 
 A hide is not an on-chain revocation. Already exposed signed bytes may still
 land; retain and reconcile the original attempt. Missing RPC history, a timeout

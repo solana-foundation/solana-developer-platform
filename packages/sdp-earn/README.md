@@ -239,11 +239,13 @@ threat model EARN-010).
   the sync scoped to its lane's cluster sub-shelf) and diffs the incoming
   figures against them. Every APY or TVL move past a bound, or an APY above
   the absolute ceiling, is one `sdp_api_earn_catalogue_figure_anomaly` warn
-  event; a lane that held rows and reliably received an empty catalogue is
-  one `sdp_api_earn_catalogue_shelf_disappeared` error event, whether or not
-  the lane then delists. New rows are exempt from the diff, never from the
-  ceiling. A missing or unparseable figure on either side is skipped, not
-  guessed.
+  event when the strategy is on the Earn shelf for its cluster, and one
+  `sdp_api_earn_catalogue_figure_anomaly_off_shelf` info event, which no alert
+  matches, when it is not. A lane that held rows and reliably received an empty
+  catalogue is one `sdp_api_earn_catalogue_shelf_disappeared` error event,
+  whether or not the lane then delists. New rows are exempt from the diff,
+  never from the ceiling. A missing or unparseable figure on either side is
+  skipped, not guessed.
 - **What it never does:** block or alter a write. The write paths' own
   invariants (update-only refresh, gated admission, the empty-keep-set
   refusal) are untouched, and a failure reading the stored figures costs the
