@@ -19,6 +19,7 @@ import {
 import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
+  type EarnHoldingUnit,
   type EarnVaultTotal,
   totalEarnVaultHoldings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
@@ -511,6 +512,18 @@ function deployedVaultTotal(
     : { kind: "unread" };
 }
 
+/** The unit shared by a strategy's open holdings, across all wallets or within one. */
+export function strategyHoldingUnit(
+  open: readonly HoldingsAllocationPosition[]
+): EarnHoldingUnit | undefined {
+  const [first] = open;
+  if (!first) return undefined;
+  if (open.every(({ tokenMint }) => tokenMint === first.tokenMint)) {
+    return { mint: first.tokenMint };
+  }
+  return open.every(({ tokenMint }) => isWellKnownUsdStableMint(tokenMint)) ? "USD" : undefined;
+}
+
 /**
  * Strategies and the Markets overview both read the value of the open
  * positions here. Only USD stablecoins can share a total across mints.
@@ -533,7 +546,7 @@ export function strategyPositionValue(
   unrecorded?: boolean;
   awaitsPayout?: boolean;
   value?: string;
-  unit?: { mint: string } | "USD";
+  unit?: EarnHoldingUnit;
 } {
   const active = (positions ?? []).filter(
     (position) =>
@@ -550,18 +563,12 @@ export function strategyPositionValue(
     unrecordedShareMints === undefined ||
     (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
   if (unrecorded) return { count: active.length, unrecorded };
-  const [first] = active;
-  if (!first) return { count: 0 };
-  // The catalogue can offer several deposit mints. Take the unit from the holdings.
-  const sameMint = active.every(({ tokenMint }) => tokenMint === first.tokenMint);
-  const total = sameMint ? totalEarnVaultHoldings(active) : deployedVaultTotal(active);
+  const unit = strategyHoldingUnit(active);
+  if (unit === undefined) return { count: active.length };
+  const total = totalEarnVaultHoldings(active);
   switch (total.kind) {
     case "known":
-      return {
-        count: active.length,
-        value: total.value,
-        unit: sameMint ? { mint: first.tokenMint } : "USD",
-      };
+      return { count: active.length, value: total.value, unit };
     case "awaitsPayout":
       return { count: active.length, awaitsPayout: true };
     case "unread":

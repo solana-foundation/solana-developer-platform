@@ -964,6 +964,34 @@ describe("EarnStrategyRecord", () => {
     expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
   });
 
+  it("shows a mixed stablecoin position in dollars and each wallet in its own mint", () => {
+    const second = {
+      tokenMint: requiredWellKnownMint("USDG", "devnet"),
+      tokenValue: "10.5",
+      costBasis: "10",
+      earned: "0.5",
+    };
+    const ledger = positionSummary();
+    ledger.totalsByStrategy[0].totalsByToken.push({ ...ledger.totalsByToken[0], ...second });
+    mocks.summary = summary({
+      balances: {
+        positionSummary: ledger,
+        positions: [
+          position(),
+          position({ id: "position-2", custodyWalletId: "wallet-2", ...second }),
+        ],
+      },
+    });
+    renderRecord();
+
+    expect(screen.getByText("$1,214.42").textContent).toBe("$1,214.42");
+    expect(detail("Deposited").textContent).toBe("$1,210.00");
+    expect(detail("Est. earnings").textContent).toBe("+$4.42");
+    expect(screen.getByText("1,203.92 USDC")).toBeTruthy();
+    expect(screen.getByText("10.50 USDG")).toBeTruthy();
+    expect(screen.getByText(/^\+0\.50 USDG est\. earnings since /)).toBeTruthy();
+  });
+
   it("writes net principal below zero with a minus, never a dash", () => {
     mocks.summary = summary({
       balances: { positionSummary: positionSummary({ costBasis: "-50", earned: "1253.92" }) },

@@ -1085,6 +1085,7 @@ export function EarnHoldingsWorkspaceContent({
         devnetLoading={devnetCatalogueLoading}
         environment={environment}
         failed={catalogueFailed}
+        holdingsLoading={summaryLoading}
         isLoading={catalogueLoading}
         mainnetFailed={mainnetCatalogueFailed}
         mainnetLoading={mainnetCatalogueLoading}

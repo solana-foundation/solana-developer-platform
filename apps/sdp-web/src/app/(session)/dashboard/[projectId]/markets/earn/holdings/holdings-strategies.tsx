@@ -30,7 +30,10 @@ import {
   formatProviderApy,
   formatUsd,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import { EarnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import {
+  BalanceRefreshing,
+  EarnRowAmount,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { earnTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
@@ -219,8 +222,9 @@ function StrategyRate({ strategy }: { strategy: HoldingsStrategy }) {
   );
 }
 
-interface StrategyRowActions {
+interface StrategyRowProps {
   environment: SdpEnvironment;
+  holdingsLoading: boolean;
   providerAccess: EarnProviderAccess | null;
 }
 
@@ -230,9 +234,10 @@ interface StrategyRowActions {
  */
 function HoldingsStrategyRowView({
   environment,
+  holdingsLoading,
   providerAccess,
   row,
-}: StrategyRowActions & { row: HoldingsStrategyRow }) {
+}: StrategyRowProps & { row: HoldingsStrategyRow }) {
   const t = useTranslations();
   const locale = useLocale();
   const { position, strategy } = row;
@@ -243,7 +248,9 @@ function HoldingsStrategyRowView({
     position.unrecorded === true ||
     (position.count > 0 && position.value === undefined && !awaitsPayout);
   let held: ReactNode = "—";
-  if (awaitsPayout) {
+  if (holdingsLoading) {
+    held = <BalanceRefreshing className="ml-auto h-3.5 w-16" />;
+  } else if (awaitsPayout) {
     held = t("DashboardMarkets.treasury.positionPendingUnpriced");
   } else if (position?.unit === "USD") {
     held = formatUsd(position.value, locale);
@@ -270,12 +277,10 @@ function HoldingsStrategyRowView({
       strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
-        <span
-          className={cn("block whitespace-normal wrap-anywhere", awaitsPayout && "text-tertiary")}
-        >
+        <div className={cn("whitespace-normal wrap-anywhere", awaitsPayout && "text-tertiary")}>
           {held}
-        </span>
-        {unavailable ? (
+        </div>
+        {!holdingsLoading && unavailable ? (
           <span className="block truncate text-tertiary">
             {t("DashboardMarkets.treasury.positionValueUnavailable")}
           </span>
@@ -434,7 +439,7 @@ function CatalogueShelfError({ shelf }: { shelf: CatalogueShelf }) {
   );
 }
 
-interface HoldingsStrategiesListProps extends StrategyRowActions {
+interface HoldingsStrategiesListProps extends StrategyRowProps {
   devnetFailed: boolean;
   mainnetFailed: boolean;
   positions: readonly EarnVaultPosition[] | undefined;
@@ -450,6 +455,7 @@ interface HoldingsStrategiesListProps extends StrategyRowActions {
 function HoldingsStrategiesList({
   devnetFailed,
   environment,
+  holdingsLoading,
   mainnetFailed,
   positions,
   providerAccess,
@@ -552,6 +558,7 @@ function HoldingsStrategiesList({
               {visible.map((row) => (
                 <HoldingsStrategyRowView
                   environment={environment}
+                  holdingsLoading={holdingsLoading}
                   key={row.strategy.id}
                   providerAccess={providerAccess}
                   row={row}
@@ -585,7 +592,7 @@ function StrategiesLoadingStatus({ mainnetLoading }: { mainnetLoading: boolean }
   );
 }
 
-export interface HoldingsStrategiesProps extends StrategyRowActions {
+export interface HoldingsStrategiesProps extends StrategyRowProps {
   devnetFailed: boolean;
   devnetLoading: boolean;
   failed: boolean;
@@ -606,6 +613,7 @@ export function HoldingsStrategies({
   devnetLoading,
   environment,
   failed,
+  holdingsLoading,
   isLoading,
   mainnetFailed,
   mainnetLoading,
@@ -648,6 +656,7 @@ export function HoldingsStrategies({
       <HoldingsStrategiesList
         devnetFailed={devnetFailed}
         environment={environment}
+        holdingsLoading={holdingsLoading}
         mainnetFailed={mainnetFailed}
         positions={positions}
         providerAccess={providerAccess}

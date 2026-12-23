@@ -50,6 +50,8 @@ positions, Available strategies and No longer offered. The tables and Needs
 action use Activity's dollar display (`earnTokenAmount`, `EarnRowAmount`).
 Value holdings by the positions' mints. The strategy's deposit options only
 choose its mark. Wait for the shelf and feed before listing any balance.
+Keep preview strategies visible while the project's holdings load. Show the
+balance skeleton in Your position until the first read settles.
 
 The project's own shelf
 (`holdingsShelfScope`) decides what counts: an open position in a strategy it no
@@ -284,6 +286,9 @@ sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Est. earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
+Derive the unit for the record and each wallet separately (`strategyHoldingUnit`).
+A single mint keeps its ticker. Only known USD stablecoins can share a dollar
+total. Show Deposited and Est. earnings only when all held mints count.
 Position amounts, Est. earnings and the wallet breakdown are displayed amounts
 (see Amount precision): a signed change under a hundredth reads `<0.01`, never
 zero, and Est. earnings keeps the exact figure in its hint. While balances refresh, withhold

@@ -180,11 +180,35 @@ describe("strategyRecordHoldings", () => {
     expect(holdings).toMatchObject({
       kind: "held",
       position: {
-        tokenMint: USDC,
+        unit: { mint: USDC },
         value: { kind: "value", value: "1845.99" },
         shares: { kind: "value", value: "1839.91" },
         earned: { kind: "value", value: "5.99" },
         deposited: { kind: "value", value: "1840" },
+      },
+    });
+  });
+
+  it("withholds partial ledger totals and never sums incompatible wallet amounts", () => {
+    const mixed = (tokenMint: string) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({ positions: [position(), position({ id: "second", tokenMint })] })
+      );
+    expect(mixed(requiredWellKnownMint("USDG", "mainnet-beta"))).toMatchObject({
+      position: {
+        unit: "USD",
+        earned: { kind: "unread" },
+        deposited: { kind: "unread" },
+        wallets: [{ unit: "USD", value: { kind: "value", value: "2407.84" } }],
+      },
+    });
+    expect(mixed(requiredWellKnownMint("USDY", "mainnet-beta"))).toMatchObject({
+      position: {
+        value: { kind: "unread" },
+        earned: { kind: "unread" },
+        deposited: { kind: "unread" },
+        wallets: [{ value: { kind: "unread" }, earned: undefined }],
       },
     });
   });
@@ -495,6 +519,7 @@ describe("strategyRecordHoldings", () => {
     expect(holdings.kind === "held" && holdings.position.wallets).toEqual([
       {
         walletId: "wallet-1",
+        unit: { mint: USDC },
         value: { kind: "value", value: "1213.92" },
         earned: "4.42",
         since: undefined,
@@ -502,6 +527,7 @@ describe("strategyRecordHoldings", () => {
       },
       {
         walletId: "wallet-small",
+        unit: { mint: USDC },
         value: { kind: "value", value: "50" },
         earned: undefined,
         since: "2026-09-02T10:00:00Z",

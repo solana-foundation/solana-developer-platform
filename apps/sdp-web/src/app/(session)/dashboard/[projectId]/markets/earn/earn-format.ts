@@ -22,6 +22,7 @@ import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
+import type { EarnHoldingUnit } from "./earn-vault-holding";
 import { strategyDetailsCopy } from "./strategy-details-copy";
 
 /**
@@ -207,15 +208,16 @@ export function formatNetEarningsUsd(value: string | undefined, locale: string) 
 /** Both figures can be negative. Only earnings show a plus for gains. */
 export function formatSignedPositionAmount(
   value: string | undefined,
-  mint: string | undefined,
+  unit: EarnHoldingUnit | undefined,
   locale: string,
   kind: "earnings" | "principal" = "earnings"
 ): string | undefined {
-  if (mint === undefined) return undefined;
+  if (unit === undefined) return undefined;
   const amount = signedAmount(value, locale);
   if (!amount) return undefined;
   const sign = kind === "principal" && amount.sign === "+" ? "" : amount.sign;
-  return `${sign}${amount.shown} ${tokenSymbol(mint)}`;
+  if (unit === "USD") return `${sign}${formatUsd(amount.magnitude, locale)}`;
+  return `${sign}${amount.shown} ${tokenSymbol(unit.mint)}`;
 }
 
 /**

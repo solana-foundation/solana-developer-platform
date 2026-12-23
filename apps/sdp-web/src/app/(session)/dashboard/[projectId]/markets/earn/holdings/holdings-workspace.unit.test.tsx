@@ -2610,9 +2610,13 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
       .closest("section");
     if (!section) throw new Error("Expected the strategy catalogue");
     const catalogue = within(section);
-    expect(catalogue.getByText("Kamino JLP Vault")).toBeTruthy();
     expect(devnetStrategyRow("Steakhouse USDC")).toBeUndefined();
     expect(catalogue.getByText("Loading Devnet strategies.")).toBeTruthy();
+    const row = catalogue.getByText("Kamino JLP Vault").closest("tr");
+    if (!row) throw new Error("Expected the mainnet preview row");
+    const held = within(row).getAllByRole("cell")[1];
+    expect(within(held).getByRole("status", { name: "Updating balance…" })).toBeTruthy();
+    expect(catalogue.queryByText("Live value unavailable")).toBeNull();
   });
 
   it("holds Active positions until the project's shelf reads, so a retired one never shows there", () => {
@@ -2643,6 +2647,8 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     expect(devnetStrategyRow("Steakhouse USDC")).toBeUndefined();
     expect(catalogue.getByText("Devnet strategies could not be loaded.")).toBeTruthy();
     expect(catalogue.queryByText("Strategies could not be loaded")).toBeNull();
+    expect(catalogue.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
+    expect(catalogue.queryByRole("status", { name: "Updating balance…" })).toBeNull();
   });
 
   it("keeps devnet strategies depositable when the mainnet catalogue fails (PRO-1961)", () => {

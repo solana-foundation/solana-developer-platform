@@ -223,14 +223,17 @@ describe("est. earnings", () => {
       display: "≈$0,00",
       exact: "−$0,000000001",
     });
-    expect(formatSignedPositionAmount("-0.000000001", USDC_MINT, "fr")).toBe("−<0,01 USDC");
-    expect(formatSignedPositionAmount("-0", USDC_MINT, "en")).toBe("0.00 USDC");
+    expect(formatSignedPositionAmount("-0.000000001", { mint: USDC_MINT }, "fr")).toBe(
+      "−<0,01 USDC"
+    );
+    expect(formatSignedPositionAmount("-0", { mint: USDC_MINT }, "en")).toBe("0.00 USDC");
+    expect(formatSignedPositionAmount("-0.001", "USD", "fr")).toBe("−<$0,01");
     expect(formatSignedPositionAmount("1", undefined, "en")).toBeUndefined();
   });
 
   it.each([undefined, "", "-abc", "--0.01", "1e-6"])("keeps %s unavailable", (value) => {
     expect(formatNetEarningsUsd(value, "en")).toBeUndefined();
-    expect(formatSignedPositionAmount(value, USDC_MINT, "en")).toBeUndefined();
+    expect(formatSignedPositionAmount(value, { mint: USDC_MINT }, "en")).toBeUndefined();
   });
 });
 

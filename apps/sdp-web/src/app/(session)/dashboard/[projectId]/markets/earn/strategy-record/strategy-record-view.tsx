@@ -30,6 +30,7 @@ import {
   formatShareAmount,
   formatSignedPositionAmount,
   formatTickerAmount,
+  formatUsd,
   tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
@@ -1316,22 +1317,21 @@ function StrategyRecordHoldingsBlock({
   );
 }
 
-/** The position's value in its mint, large, with the mint's ticker beside it. */
+/** Only a single-mint position has a ticker beside its value. */
 function PositionValueFigure({
-  figure,
-  mint,
-}: {
-  figure: RecordFigure<string>;
-  mint: string | undefined;
-}) {
+  value: figure,
+  unit,
+}: Pick<StrategyRecordPosition, "value" | "unit">) {
   const locale = useLocale();
-  if (figure.kind !== "value" || mint === undefined) {
+  if (figure.kind !== "value" || unit === undefined) {
     return (
       <div className="flex h-11 items-center text-quote">
         <MissingFigure figure={mintlessFigure(figure)} refreshingClassName="h-9 w-56 max-w-full" />
       </div>
     );
   }
+  if (unit === "USD") return <p className={HERO_FIGURE}>{formatUsd(figure.value, locale)}</p>;
+  const { mint } = unit;
   return (
     <p className={HERO_FIGURE}>
       {formatTickerAmount(figure.value, mint, locale, true)}
@@ -1341,13 +1341,7 @@ function PositionValueFigure({
 }
 
 /** Keep the signed token amount visible even when the dollar summary reads approximately zero. */
-function EarnedFact({
-  position,
-  mint,
-}: {
-  position: StrategyRecordPosition;
-  mint: string | undefined;
-}) {
+function EarnedFact({ position }: { position: StrategyRecordPosition }) {
   const t = useTranslations();
   const locale = useLocale();
   const { earned: figure, deposited, value } = position;
@@ -1367,7 +1361,9 @@ function EarnedFact({
     );
   }
   const earned =
-    figure.kind === "value" ? formatSignedPositionAmount(figure.value, mint, locale) : undefined;
+    figure.kind === "value"
+      ? formatSignedPositionAmount(figure.value, position.unit, locale)
+      : undefined;
   return (
     <RecordFact
       hint={earned ? t("DashboardMarkets.overview.earnedCaption", { amount: earned }) : undefined}
@@ -1382,19 +1378,14 @@ function EarnedFact({
   );
 }
 
-/** Net principal in the position's mint, with a minus once payouts exceed deposits. */
-function DepositedFact({
-  figure,
-  mint,
-}: {
-  figure: RecordFigure<string>;
-  mint: string | undefined;
-}) {
+/** Net principal, with a minus once payouts exceed deposits. */
+function DepositedFact({ position }: { position: StrategyRecordPosition }) {
+  const { deposited: figure, unit } = position;
   const t = useTranslations();
   const locale = useLocale();
   const deposited =
     figure.kind === "value"
-      ? formatSignedPositionAmount(figure.value, mint, locale, "principal")
+      ? formatSignedPositionAmount(figure.value, unit, locale, "principal")
       : undefined;
   return (
     <RecordFact label={t("DashboardMarkets.strategyRecord.deposited")}>
@@ -1419,16 +1410,15 @@ function StrategyRecordPositionBlock({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const mint = position.tokenMint ?? earnStrategyAsset(strategy)?.mint;
   return (
     <RecordBlock quiet title={t("DashboardMarkets.strategyRecord.position")}>
       <div>
-        <PositionValueFigure figure={position.value} mint={mint} />
+        <PositionValueFigure value={position.value} unit={position.unit} />
         <div className="mt-4">
           <RecordFactGrid columns={4}>
-            <EarnedFact position={position} mint={mint} />
+            <EarnedFact position={position} />
             <ApyFact apy={apy} strategy={strategy} />
-            <DepositedFact figure={position.deposited} mint={mint} />
+            <DepositedFact position={position} />
             <RecordFact label={t("DashboardMarkets.strategyRecord.sharesHeld")}>
               {position.shares.kind === "value" ? (
                 <span className={POSITION_AMOUNT}>
@@ -1490,6 +1480,16 @@ function StrategyRecordApyBlock({
   );
 }
 
+function WalletValue({ value, unit }: Pick<StrategyRecordPosition, "value" | "unit">) {
+  const locale = useLocale();
+  if (value.kind !== "value" || unit === undefined) {
+    return <MissingFigure figure={mintlessFigure(value)} />;
+  }
+  return unit === "USD"
+    ? formatUsd(value.value, locale)
+    : formatTickerAmount(value.value, unit.mint, locale);
+}
+
 /** Each wallet's part of the position, largest first, when more than one holds it. */
 function StrategyRecordWallets({
   position,
@@ -1502,14 +1502,13 @@ function StrategyRecordWallets({
   const locale = useLocale();
   const timeZone = useTimeZone();
   const href = useProjectHref();
-  const mint = position.tokenMint;
   return (
     <RecordBlock title={t("DashboardMarkets.strategyRecord.byWallet")}>
       <ul className="flex flex-col" data-strategy-record-wallets>
         {position.wallets.map((wallet) => {
           const since = wallet.since ? formatDate(locale, timeZone, wallet.since) : undefined;
           const clauses: string[] = [];
-          const amount = formatSignedPositionAmount(wallet.earned, mint, locale);
+          const amount = formatSignedPositionAmount(wallet.earned, wallet.unit, locale);
           if (amount !== undefined) {
             clauses.push(
               since
@@ -1540,13 +1539,7 @@ function StrategyRecordWallets({
                   {walletName(wallet.walletId)}
                 </Link>
                 <span className="max-w-7/10 shrink-0 text-right tabular-nums wrap-anywhere">
-                  {wallet.value.kind === "value" && mint !== undefined ? (
-                    formatTickerAmount(wallet.value.value, mint, locale)
-                  ) : (
-                    <MissingFigure
-                      figure={wallet.value.kind === "value" ? { kind: "unread" } : wallet.value}
-                    />
-                  )}
+                  <WalletValue value={wallet.value} unit={wallet.unit} />
                 </span>
               </span>
               {clauses.length > 0 ? (

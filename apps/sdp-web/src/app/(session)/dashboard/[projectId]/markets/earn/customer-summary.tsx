@@ -36,7 +36,9 @@ function customerAmounts(amounts: readonly Amount[], locale: string, earnings = 
     }
     const exact = formatExactAmount(total, locale, tokenSymbol(unit));
     return {
-      display: earnings ? (formatSignedPositionAmount(total, unit, locale) ?? "—") : exact,
+      display: earnings
+        ? (formatSignedPositionAmount(total, { mint: unit }, locale) ?? "—")
+        : exact,
       exact,
     };
   });
