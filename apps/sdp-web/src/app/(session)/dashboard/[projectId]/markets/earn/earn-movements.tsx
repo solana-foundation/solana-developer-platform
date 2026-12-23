@@ -56,7 +56,7 @@ import {
   pastedActivityWallet,
 } from "./earn-activity-wallets";
 import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
-import { type EarnMovementAmount, earnMovementAmount } from "./earn-movement-amount";
+import { earnMovementAmount } from "./earn-movement-amount";
 import {
   activityPageParam,
   EARN_MOVEMENTS_PAGE_SIZE,
@@ -80,8 +80,9 @@ import {
   movementTokenAmount,
   returnedShares,
 } from "./earn-movement-status";
-import { EarnRowIdentity } from "./earn-page-blocks";
+import { EarnRowAmount, EarnRowIdentity } from "./earn-page-blocks";
 import { earnInFlightReasonKey } from "./earn-pending-exit";
+import type { EarnAmountDisplay } from "./earn-row-amount";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnCancelledNote } from "./earn-withdrawal-route-copy";
@@ -110,7 +111,7 @@ interface EarnActivityRow {
   name: string | undefined;
   /** The strategy whose record the row opens once it has ended, when a shelf lists it. */
   record: { id: string; name: string } | undefined;
-  amount: EarnMovementAmount;
+  amount: EarnAmountDisplay;
   status: { label: string; tone: StatusTone };
   reason: string | undefined;
   wallet: string;
@@ -406,25 +407,6 @@ function EarnActivityRowOpener({
 }
 
 /**
- * What a row moved, its note beneath. A number stays whole: one wider than a narrow column runs
- * into the gap on its left. A figure with no space in it, as dollars are, never wraps, or its sign
- * would sit alone.
- */
-function EarnActivityAmount({ amount }: { amount: EarnMovementAmount }) {
-  return (
-    <>
-      <span className={cn("flex justify-end", amount.figure.includes(" ") && "whitespace-normal")}>
-        {amount.figure}
-      </span>
-      {amount.note ? (
-        <span className="flex justify-end whitespace-pre-line text-tertiary">{amount.note}</span>
-      ) : null}
-      {amount.spokenNote ? <span className="sr-only">{amount.spokenNote}</span> : null}
-    </>
-  );
-}
-
-/**
  * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
  * it started, in UTC as its header says. A row still moving opens its review, where it is acted
  * on; one that has ended opens its transaction's page, as every activity list does, or its
@@ -503,7 +485,7 @@ function EarnActivityRowView({
           "text-primary tabular-nums"
         )}
       >
-        <EarnActivityAmount amount={row.amount} />
+        <EarnRowAmount amount={row.amount} />
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">

@@ -5,6 +5,7 @@ import { Fragment, type ReactNode } from "react";
 import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatNetEarningsUsd } from "./earn-format";
+import type { EarnAmountDisplay } from "./earn-row-amount";
 import { EARN_SUMMARY_FIGURE, EARN_SUMMARY_LABEL } from "./earn-summary-layout";
 
 /**
@@ -37,6 +38,24 @@ export function useNetEarningsStat(
       : t("DashboardMarkets.overview.earnedUnavailable"),
     refreshing,
   };
+}
+
+/**
+ * Keep the amount above its note. A token can wrap onto the next line.
+ * Keep a dollar sign and its figure together.
+ */
+export function EarnRowAmount({ amount }: { amount: EarnAmountDisplay }) {
+  return (
+    <>
+      <span className={cn("flex justify-end", amount.figure.includes(" ") && "whitespace-normal")}>
+        {amount.figure}
+      </span>
+      {amount.note ? (
+        <span className="flex justify-end whitespace-pre-line text-tertiary">{amount.note}</span>
+      ) : null}
+      {amount.spokenNote ? <span className="sr-only">{amount.spokenNote}</span> : null}
+    </>
+  );
 }
 
 /** A verb in all its words, or in the one a phone has room for. Its name keeps them all. */

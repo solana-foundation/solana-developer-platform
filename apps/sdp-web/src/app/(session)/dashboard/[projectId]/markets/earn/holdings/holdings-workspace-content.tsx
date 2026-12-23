@@ -24,7 +24,6 @@ import {
   earnProviderLabel,
   formatProviderAmount,
   formatProviderApy,
-  formatTokenValue,
   formatUsd,
   positionDisplayName,
   shortenMarketAddress,
@@ -44,6 +43,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
+  EarnRowAmount,
   EarnSummary,
   EarnVerb,
   useNetEarningsStat,
@@ -53,6 +53,7 @@ import {
   cancellableWithdrawal,
   earnInFlightReasonKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
+import { earnTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
   preloadEarnCancelSection,
@@ -252,7 +253,10 @@ function positionStatusText(
       reason:
         pendingExit.tokenValue === undefined
           ? t("DashboardMarkets.treasury.positionPendingUnpriced")
-          : formatTokenValue(pendingExit.tokenValue, tokenMint, locale),
+          : earnTokenAmount(
+              { mint: tokenMint, value: pendingExit.tokenValue },
+              { locale, markMint: tokenMint, t }
+            ).figure,
     };
   }
   const reason = earnInFlightReasonKey(movement, operations);
@@ -261,14 +265,16 @@ function positionStatusText(
 
 function HoldingsPositionBalanceCell({
   positionId,
-  formattedBalance,
+  balance,
+  tokenMint,
   parIntermediate,
   status,
   syncing,
   lastVerifiedAt,
 }: {
   positionId: string;
-  formattedBalance: string;
+  balance: string | undefined;
+  tokenMint: string;
   parIntermediate: EarnCustodyPosition["parIntermediate"];
   status: PositionStatusText;
   syncing: boolean;
@@ -337,7 +343,12 @@ function HoldingsPositionBalanceCell({
               <SkeletonBlock className="h-3.5 w-12" />
             </>
           ) : (
-            formattedBalance
+            <EarnRowAmount
+              amount={earnTokenAmount(
+                { mint: tokenMint, value: balance },
+                { locale, markMint: tokenMint, t }
+              )}
+            />
           )}
         </div>
       </div>
@@ -676,11 +687,8 @@ function HoldingsPositionsTable({
               >
                 <HoldingsPositionBalanceCell
                   positionId={position.id}
-                  formattedBalance={formatTokenValue(
-                    awaitsPayoutAmount(position) ? undefined : balance.value,
-                    position.tokenMint,
-                    locale
-                  )}
+                  balance={awaitsPayoutAmount(position) ? undefined : balance.value}
+                  tokenMint={position.tokenMint}
                   lastVerifiedAt={balance.lastVerifiedAt}
                   parIntermediate={position.parIntermediate}
                   status={status}

@@ -197,12 +197,14 @@ describe("EarnNeedsYouBlock", () => {
     // is drawn at a time.
     expect(unpaidRow?.getAllByText("Withdrawal expired")).toHaveLength(2);
     expect(unpaidRow?.getByText("Steakhouse USDC")).toBeTruthy();
-    expect(unpaidRow?.getByText("200.00 USDC")).toBeTruthy();
+    expect(unpaidRow?.getByText("$200.00")).toBeTruthy();
+    expect(unpaidRow?.getByText("Requested 200.00 USDC")).toBeTruthy();
     expect(unpaidRow?.getByText("On ramp demo · Expired Sep 12, 2026")).toBeTruthy();
     expect(unpaidRow?.getByText("83d").getAttribute("dateTime")).toBe("2026-09-12T10:12:00Z");
 
     expect(failedRow?.getAllByText("Deposit failed")).toHaveLength(2);
     expect(failedRow?.getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
+    expect(failedRow?.getByText("$400.00")).toBeTruthy();
     expect(failedRow?.getByText("400.00 USDC")).toBeTruthy();
     expect(failedRow?.getByText("22d")).toBeTruthy();
 
@@ -215,6 +217,7 @@ describe("EarnNeedsYouBlock", () => {
 
     // A strategy off the shelf still names the movement.
     expect(unlistedRow?.getByText("Deposit")).toBeTruthy();
+    expect(unlistedRow?.getByText("$150.00")).toBeTruthy();
     expect(unlistedRow?.getByText("150.00 USDC")).toBeTruthy();
     expect(unlistedRow?.getByText("12m")).toBeTruthy();
   });

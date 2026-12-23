@@ -27,10 +27,11 @@ import {
   earnProviderLabel,
   earnStrategyLiquidityLabel,
   formatCompactUsd,
-  formatProviderAmount,
   formatProviderApy,
-  formatTokenValue,
+  formatUsd,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import { EarnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { earnTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnStrategyAsset,
@@ -236,19 +237,25 @@ function HoldingsStrategyRowView({
   const locale = useLocale();
   const { position, strategy } = row;
   const asset = earnStrategyAsset(strategy);
-  const stated = position !== undefined && !position.unrecorded && position.count > 0;
   const awaitsPayout = position?.awaitsPayout === true;
   const unavailable =
     position === undefined ||
     position.unrecorded === true ||
     (position.count > 0 && position.value === undefined && !awaitsPayout);
-  let held = "—";
+  let held: ReactNode = "—";
   if (awaitsPayout) {
     held = t("DashboardMarkets.treasury.positionPendingUnpriced");
-  } else if (stated) {
-    held = asset
-      ? formatTokenValue(position.value, asset.mint, locale)
-      : formatProviderAmount(position.value, locale);
+  } else if (position?.unit === "USD") {
+    held = formatUsd(position.value, locale);
+  } else if (position?.unit) {
+    held = (
+      <EarnRowAmount
+        amount={earnTokenAmount(
+          { mint: position.unit.mint, value: position.value },
+          { locale, markMint: asset?.mint, t }
+        )}
+      />
+    );
   }
   const numeric = "text-primary tabular-nums";
   return (

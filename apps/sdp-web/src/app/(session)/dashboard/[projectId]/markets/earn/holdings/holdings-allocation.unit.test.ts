@@ -675,7 +675,22 @@ describe("a withdrawal pending with its provider", () => {
     expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
       count: 2,
       value: "120",
+      unit: { mint: USDC_MINT },
     });
+  });
+
+  it("combines different USD stablecoins without naming the sum after either token", () => {
+    const positions = [leaving("100"), openPosition({ tokenMint: USDG_MINT, tokenValue: "2" })];
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      count: 2,
+      value: "102",
+      unit: "USD",
+    });
+  });
+
+  it("withholds a strategy total across incompatible units", () => {
+    const positions = [leaving("100"), openPosition({ tokenMint: SOL_MINT, tokenValue: "2" })];
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({ count: 2 });
   });
 
   it("never reads 0 while its provider sets the amount when it pays", () => {

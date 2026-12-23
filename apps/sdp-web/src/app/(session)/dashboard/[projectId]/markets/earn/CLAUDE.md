@@ -46,7 +46,12 @@ Open the strategy links to its record.
 ## Strategies tab
 
 `holdings-workspace-content.tsx` draws the readings, Needs action, Active
-positions, Available strategies and No longer offered. The project's own shelf
+positions, Available strategies and No longer offered. The tables and Needs
+action use Activity's dollar display (`earnTokenAmount`, `EarnRowAmount`).
+Value holdings by the positions' mints. The strategy's deposit options only
+choose its mark. Wait for the shelf and feed before listing any balance.
+
+The project's own shelf
 (`holdingsShelfScope`) decides what counts: an open position in a strategy it no
 longer lists is withdraw only, listed under No longer offered and left out of In
 strategies, est. APY, est. earnings and the overview's held rows
@@ -101,7 +106,7 @@ checking how its request closed, it never shows that estimate
 SDP is still checking gives Checking outcome as its reason, as the record does.
 A token with no USD price keeps its own units and says so: SDP records no price
 from the time of a movement, so never value one at today's. Recent activity,
-Needs action and the strategy record keep token amounts
+the Markets overview's Needs action and the strategy record keep token amounts
 (`formatMovementTickerAmount`).
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
@@ -561,8 +566,9 @@ Strategies heads the block with its count ("2 actions required") and names each
 row's kind (Withdrawal expired, Deposit failed, Deposit expired)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
 plain rows. Past five rows the footer reads Show all activity, never a count:
-Activity has no Needs action filter. Amounts carry their ticker
-(`formatMovementTickerAmount`), and lines name their wallet
+Activity has no Needs action filter. Strategies uses `earnMovementAmount`
+without a token mark, so the token stays visible under the dollars. The Markets
+overview keeps `formatMovementTickerAmount`. Lines name their wallet
 (`earnMovementWallet`), so the block waits for the wallet list. Waits round to
 the minute or hour (90 minutes reads 2h). The Strategies tab label counts the
 items (`useHeaderTabCount`) while the holdings workspace
