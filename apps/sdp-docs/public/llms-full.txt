@@ -2490,6 +2490,10 @@ If the owner wallet broadcasts an unsponsored `direct` withdrawal itself, the
 apply. Keep the memo, save the signature and check it on Solana before
 preparing another.
 
+If you broadcast the deposit that supplied those shares, SDP records the
+deposit first. If SDP hasn't recorded it yet, the withdrawal result can take
+up to about 30 minutes to appear.
+
 ### Track a queued request
 
 Operation reads return `result.withdrawalRequest` for a `solver_queue`
