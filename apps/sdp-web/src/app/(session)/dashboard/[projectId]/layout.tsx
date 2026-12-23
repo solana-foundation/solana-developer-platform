@@ -12,7 +12,7 @@ import { resolveProjectFromList } from "@/lib/dashboard-project-selection";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { loadQuickStartStatus } from "@/lib/quick-start-server";
 import { listSdpProjects, requestMemberRole } from "@/lib/sdp-api";
-import { getSdpAuth } from "@/lib/sdp-auth";
+import { requireSignedIn } from "@/lib/sdp-auth";
 import { WORKSPACE_LOADING_PATH } from "@/lib/workspace-loading";
 import { ProjectOrganizationSwitch } from "./project-organization-switch";
 
@@ -40,12 +40,12 @@ export default async function ProjectLayout({
     await Promise.all([
       params,
       listSdpProjects(),
-      getSdpAuth(),
+      requireSignedIn(),
       getDashboardFlags(),
       loadQuickStartStatus(),
     ]);
-  if (!orgId || !userId) {
-    throw new Error("The dashboard layout admits only signed-in members of an organization");
+  if (!orgId) {
+    throw new Error("The dashboard layout admits only members of an organization");
   }
   if (projects.some((project) => project.id === projectId)) {
     const dashboardCacheScope = { orgId, userId } satisfies DashboardCacheScope;

@@ -15,7 +15,7 @@ import {
   requestOrganizationOwingTerms,
   SdpApiResponseError,
 } from "@/lib/sdp-api";
-import { getSdpAuth } from "@/lib/sdp-auth";
+import { requireSignedIn } from "@/lib/sdp-auth";
 
 const refusalBodySchema = z.object({
   error: z.object({ details: z.object({ reason: z.string() }).optional() }),
@@ -58,10 +58,7 @@ async function sdpAdmitsSession(): Promise<"admitted" | OrganizationRefusal> {
 }
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
-  const { orgId, userId } = await getSdpAuth();
-  if (!userId) {
-    throw new Error("proxy.ts admits only signed-in people to the dashboard");
-  }
+  const { orgId, userId } = await requireSignedIn();
 
   if (!orgId) {
     return (
