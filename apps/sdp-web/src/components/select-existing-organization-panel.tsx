@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { CreateOrganizationForm } from "@/components/create-organization-form";
+import { SettleBlock, SettleWords } from "@/components/settle";
 import { useTranslations } from "@/i18n/provider";
 
 function OrganizationMark({ name, imageUrl }: { name: string; imageUrl?: string }) {
@@ -127,9 +128,50 @@ function entryCopy(
  */
 export function SelectExistingOrganizationPanel({
   refusal,
+  hasChoices,
 }: {
   refusal: OrganizationRefusal | null;
+  hasChoices: boolean;
 }) {
+  const t = useTranslations();
+  if (hasChoices) return <OrganizationChoices refusal={refusal} />;
+  if (refusal === null) return <NameOrganization {...entryCopy("create", t)} />;
+  return (
+    <section className="flex flex-col gap-8">
+      <EntryHeading {...entryCopy(refusal, t)} />
+      <CreateOrganizationForm />
+    </section>
+  );
+}
+
+function NameOrganization({ title, description }: { title: string; description: string }) {
+  return (
+    <section className="flex flex-col gap-8">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-heading font-medium text-primary">
+          <SettleWords text={title} />
+        </h1>
+        <SettleBlock index={0}>
+          <p className="text-body text-secondary">{description}</p>
+        </SettleBlock>
+      </div>
+      <SettleBlock index={1}>
+        <CreateOrganizationForm />
+      </SettleBlock>
+    </section>
+  );
+}
+
+function EntryHeading({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h1 className="text-heading font-medium text-primary">{title}</h1>
+      <p className="text-body text-secondary">{description}</p>
+    </div>
+  );
+}
+
+function OrganizationChoices({ refusal }: { refusal: OrganizationRefusal | null }) {
   const t = useTranslations();
   const router = useRouter();
   const { userMemberships, userInvitations, setActive, isLoaded } = useOrganizationList({
@@ -156,10 +198,7 @@ export function SelectExistingOrganizationPanel({
 
   return (
     <section className="flex flex-col gap-8">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-heading font-medium text-primary">{copy.title}</h1>
-        <p className="text-body text-secondary">{copy.description}</p>
-      </div>
+      <EntryHeading {...copy} />
 
       <div
         className="flex flex-col gap-2"

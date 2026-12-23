@@ -29,7 +29,7 @@ const sdpApi = vi.hoisted(() => ({
 }));
 
 const sdpAuth = vi.hoisted(() => ({
-  getSdpAuth: vi.fn(async () => ({ orgId: "org_test", userId: "user_test" })),
+  requireSignedIn: vi.fn(async () => ({ orgId: "org_test", userId: "user_test" })),
 }));
 
 const dashboardShell = vi.hoisted(() => ({
