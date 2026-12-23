@@ -370,10 +370,10 @@
 }
 
 @media (max-width: 760px) {
-  /* close-light.ts stands the mark over the headline at the same width; its room is there before
-     the light is, so the page never grows under the reader */
-  .section:has(> .light:not([data-mode="fallback"])) {
-    padding-top: var(--light-room, 270px);
+  /* close-light.ts stands the mark over the headline at the same width. Its room is always there, so
+     the page never moves under a reader when the light comes late, fails or is lost. */
+  .section {
+    padding-top: 270px;
   }
 
   .mark {
@@ -502,9 +502,7 @@
 
 @media (max-width: 760px) {
   .earn {
-    --light-room: 220px;
-
-    padding: 72px 0 24px;
+    padding: 220px 0 24px;
   }
 
   .earn .light {

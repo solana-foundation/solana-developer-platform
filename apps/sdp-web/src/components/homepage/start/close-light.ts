@@ -377,8 +377,6 @@ export function createCloseLight({
     onLost();
   };
 
-  /* the canvas in place first: the close makes room for it on a phone (start.module.css), and
-     the light measures the room it was given */
   host.appendChild(canvas);
   layout();
   draw(reducedMotion ? STILL_AT : 0, reducedMotion);
