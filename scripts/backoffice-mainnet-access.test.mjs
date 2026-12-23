@@ -171,6 +171,24 @@ for (const target of ["prod", "stage"]) {
 }
 
 for (const target of ["prod", "stage"]) {
+  test(`${target} terms notice check needs no approval`, (t) => {
+    const result = compose(t, {
+      TARGET: target,
+      ACTION: "terms-notice-check",
+      ORGANIZATION_ID: "",
+      REASON: "",
+      TICKET: "",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.output, "args=terms-notice|check\ngated=false\nrelease_sha=\n");
+  });
+}
+
+test("the terms notice takes no other field", (t) => {
+  assert.equal(compose(t, { ACTION: "terms-notice-check" }).status, 1);
+});
+
+for (const target of ["prod", "stage"]) {
   for (const action of ["status", "reset", "set-country"]) {
     test(`${target} ${action} composes a scoped command with the correct approval gate`, (t) => {
       const result = compose(t, {

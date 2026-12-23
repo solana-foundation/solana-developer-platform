@@ -21,6 +21,11 @@ import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn
 import {
   CUSTOMER_STRATEGY_ROW,
   CUSTOMER_TABLE_FRAME,
+  CUSTOMER_TOTALS_COLUMNS,
+  CUSTOMER_TOTALS_CONTROLS,
+  CUSTOMER_TOTALS_DATES,
+  CUSTOMER_TOTALS_DAY,
+  CUSTOMER_TOTALS_NOTE,
   CUSTOMER_WALLET_COLUMNS,
   CUSTOMER_WALLET_ROW,
   CUSTOMER_WALLET_SEARCH,
@@ -29,8 +34,6 @@ import {
 import {
   HOLDINGS_MOVEMENT_COLUMNS,
   HOLDINGS_MOVEMENTS_BODY,
-  HOLDINGS_MOVEMENTS_SEARCH,
-  HOLDINGS_MOVEMENTS_TOOLBAR,
   HOLDINGS_POSITION_COLUMNS,
   HOLDINGS_POSITIONS_BODY,
   HOLDINGS_STRATEGIES_BODY,
@@ -44,6 +47,18 @@ import { marketsOverviewTiles } from "./markets-overview-layout";
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 
 const CUSTOMER_STRATEGY_SKELETON_ROW_IDS = ["first", "second"];
+
+/** From and To, each label at its word's width, so the controls wrap where the real ones do. */
+const CUSTOMER_TOTALS_SKELETON_DAYS = [
+  { side: "from", label: "h-3.25 w-7.25" },
+  { side: "to", label: "h-3.25 w-3.25" },
+];
+
+/** Settled deposits and withdrawals, then the network fees of each payer. */
+const CUSTOMER_TOTALS_SKELETON_GROUPS = [
+  { id: "settled", rows: ["deposits", "withdrawals"] },
+  { id: "fees", rows: ["wallet", "partner", "sponsored"] },
+];
 
 /**
  * The Markets overview while it loads, in the page's own frame (`markets-overview-frame.tsx`):
@@ -219,11 +234,8 @@ export function EarnStrategiesSkeleton() {
 export function EarnMovementsSkeleton() {
   return (
     <div aria-busy="true" className={HOLDINGS_MOVEMENTS_BODY} data-earn-loading="movements">
-      <ListToolbar
-        className={HOLDINGS_MOVEMENTS_TOOLBAR}
-        filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}
-      >
-        <SkeletonBlock className={cn("h-control-sm rounded-control", HOLDINGS_MOVEMENTS_SEARCH)} />
+      <ListToolbar filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}>
+        <SkeletonBlock className="ml-auto h-9 w-31 rounded-control" />
       </ListToolbar>
       <EarnTableSkeleton columns={HOLDINGS_MOVEMENT_COLUMNS} rows={4} />
     </div>
@@ -243,9 +255,50 @@ export function EarnMovementsPageSkeleton() {
   );
 }
 
+/** The period totals while Customers loads, in the block's own frame (`customer-totals.tsx`). */
+function CustomerTotalsSkeleton() {
+  return (
+    <EarnSectionSkeleton>
+      <div className={CUSTOMER_TOTALS_CONTROLS} data-earn-loading="customer-totals">
+        <SkeletonBlock className="h-7 w-65.5 max-w-full rounded-control" />
+        <div className={CUSTOMER_TOTALS_DATES}>
+          {CUSTOMER_TOTALS_SKELETON_DAYS.map(({ side, label }) => (
+            <div className={CUSTOMER_TOTALS_DAY} key={side}>
+              <SkeletonBlock className={label} />
+              <SkeletonBlock className="h-7.5 sm:w-36" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className={CUSTOMER_TOTALS_COLUMNS}>
+        {CUSTOMER_TOTALS_SKELETON_GROUPS.map(({ id, rows }) => (
+          <div className="min-w-0" key={id}>
+            <div className="flex h-5 items-center">
+              <SkeletonBlock className="h-3.5 w-24" />
+            </div>
+            {rows.map((row) => (
+              <div
+                className="flex h-17.25 flex-col justify-center gap-2 border-b border-border-subtle last:h-17 last:border-b-0 md:h-10.25 md:flex-row md:items-center md:justify-between md:last:h-10"
+                key={row}
+              >
+                <SkeletonBlock className="my-0.5 h-3 w-28" />
+                <SkeletonBlock className="my-0.75 h-3.5 w-24" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className={CUSTOMER_TOTALS_NOTE}>
+        <SkeletonBlock className="my-1 h-3 w-72 max-w-full" />
+      </div>
+    </EarnSectionSkeleton>
+  );
+}
+
 /**
- * Customers while its summary loads, in the ready tab's footprint: the readings, two ruled
- * strategy rows, then the wallets as a phone's two-line rows or, from 56rem, the table.
+ * Customers while its summary loads, in the ready tab's footprint: the readings, the period's
+ * totals, two ruled strategy rows, then the wallets as a phone's two-line rows or, from 56rem,
+ * the table.
  */
 export function EmbeddedYieldPortfolioSkeleton() {
   return (
@@ -256,6 +309,7 @@ export function EmbeddedYieldPortfolioSkeleton() {
           <SkeletonBlock className="mb-6 h-7 w-44" />
           <EarnSummarySkeleton />
         </div>
+        <CustomerTotalsSkeleton />
         <section className="flex min-w-0 flex-col gap-4">
           <div className="flex min-h-6 items-center justify-between gap-4">
             <SkeletonBlock className="h-4 w-24" />

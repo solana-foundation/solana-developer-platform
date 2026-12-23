@@ -1,0 +1,4 @@
+ALTER TABLE organization_terms_acceptances
+  VALIDATE CONSTRAINT organization_terms_acceptances_organization_fk;
+ALTER TABLE organization_terms_acceptances
+  VALIDATE CONSTRAINT organization_terms_acceptances_user_fk;

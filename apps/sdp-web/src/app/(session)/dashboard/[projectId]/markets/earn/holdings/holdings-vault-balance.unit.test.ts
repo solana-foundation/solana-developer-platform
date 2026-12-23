@@ -102,6 +102,18 @@ describe("Holdings confirmed balances", () => {
       syncing: false,
     });
   });
+  it("shows what is left in the wallet, as read, while a pending withdrawal has no amount yet", () => {
+    const leaving = {
+      ...read(15, "5", "5", ["deposit"]),
+      positions: [{ id: "position", shares: "5", tokenValue: "5", pendingExit: {} }],
+    };
+    expect(displayedVaultBalance([read(5, "10"), leaving], "position", [activity()])).toEqual({
+      value: "5",
+      syncing: false,
+    });
+    // The balance was read, so nothing asks for it again.
+    expect(pendingVaultBalanceReads([activity()], leaving)).toEqual([]);
+  });
   it("preserves an acknowledged balance through a later failed read, but not a new transfer", () => {
     const verified = read(11, "19.98", "20", ["deposit"]);
     const unavailable = {

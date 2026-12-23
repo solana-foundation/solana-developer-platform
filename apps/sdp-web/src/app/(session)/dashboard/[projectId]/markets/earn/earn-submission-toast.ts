@@ -4,13 +4,16 @@ import {
   type Operation,
 } from "@sdp/types/operations";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
+import { EARN_POSITION_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { explorerTxUrl } from "@/lib/explorer";
 import {
   type ApprovalFormat,
   type ApprovalWindow,
   custodyApprovalView,
 } from "./earn-custody-approval";
+import { movementSettlement } from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
+import { cancelsRedemption } from "./earn-withdrawal-route-copy";
 
 /**
  * A submitted deposit's or withdrawal's toast, worded by `earn-section-outcome.ts`: "Deposit of
@@ -29,8 +32,10 @@ export type EarnSubmissionToast = ToastStage & {
   readonly note: string | undefined;
   /** A second line under the note: an approval's deadline, or the wait an error leaves running. */
   readonly detail: string | undefined;
-  /** A link out: the transaction on the explorer, or the custody provider that holds the work. */
-  readonly action: { readonly label: string; readonly href: string } | undefined;
+  /** Position links open in the current project. Custody and explorer links open externally. */
+  readonly action:
+    | { readonly label: string; readonly href: string; readonly internal?: true }
+    | undefined;
 };
 
 /** The observer's availability and the provider approval window on this read. */
@@ -88,6 +93,29 @@ export function earnSubmissionToast(
 ): EarnSubmissionToast {
   const { t } = format;
   if (outcome.tone !== "pending") {
+    if (
+      outcome.tone === "landed" &&
+      operation.intent.kind === "earn.withdraw" &&
+      movementSettlement(operation) === "returned"
+    ) {
+      const position = operation.result?.positionId ?? operation.intent.positionId;
+      return {
+        stage: "final",
+        kind: "success",
+        title: outcome.title,
+        note: t(
+          cancelsRedemption(operation)
+            ? "DashboardEarn.outcome.redeemAgain"
+            : "DashboardEarn.outcome.sharesReturned"
+        ),
+        detail: undefined,
+        action: {
+          label: t("DashboardEarn.core.viewPosition"),
+          href: earnTabHref("strategies", { [EARN_POSITION_PARAM]: position }),
+          internal: true,
+        },
+      };
+    }
     const signature = outcome.tone === "landed" ? operation.result?.signature : undefined;
     return {
       kind: FINAL_KINDS[outcome.tone],
@@ -130,7 +158,6 @@ export function earnSubmissionToast(
         break;
       case "submit":
       case "refresh":
-      case "select_option":
         break;
       default: {
         const exhaustive: never = next;

@@ -1,10 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 
 const logEvent = vi.fn();
 vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/runtime/money-path-events")>()),
   logEvent,
 }));
+
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 
 const {
   EARN_FIGURE_BOUNDS,
@@ -220,9 +226,17 @@ describe("detectFigureAnomalies", () => {
 });
 
 describe("reportFigureAnomalies", () => {
-  it("emits one warn event per anomaly with the pass's context and returns the count", () => {
+  beforeEach(() => {
     logEvent.mockClear();
+    resetTestEarnShelf();
+    admitToTestEarnShelf({
+      host_cluster: "mainnet",
+      provider: "kamino",
+      provider_reference: "vault-a",
+    });
+  });
 
+  it("emits one warn event per anomaly with the pass's context and returns the count", () => {
     const count = reportFigureAnomalies({
       source: "metrics_refresh",
       provider: "kamino",
@@ -252,9 +266,60 @@ describe("reportFigureAnomalies", () => {
     );
   });
 
-  it("stays quiet on an unchanged shelf", () => {
-    logEvent.mockClear();
+  it("logs an off-shelf move under its own name, which no alert rule matches", () => {
+    const count = reportFigureAnomalies({
+      source: "metrics_refresh",
+      provider: "kamino",
+      environment: "production",
+      stored: [stored("vault-b", "0.05", 1_291_794)],
+      incoming: [{ providerReference: "vault-b", currentApy: "0.05", tvlUsd: 2_578 }],
+    });
 
+    expect(count).toBe(1);
+    expect(logEvent.mock.calls).toEqual([
+      [
+        "info",
+        expect.objectContaining({
+          event: "sdp_api_earn_catalogue_figure_anomaly_off_shelf",
+          provider_reference: "vault-b",
+          metric: "tvl_usd",
+          current: 2_578,
+        }),
+      ],
+    ]);
+  });
+
+  it("still alerts when a shelf vault collapses below the deposit TVL floor", () => {
+    reportFigureAnomalies({
+      source: "metrics_refresh",
+      provider: "kamino",
+      environment: "production",
+      stored: [stored("vault-a", "0.05", 19_000_000)],
+      incoming: [{ providerReference: "vault-a", currentApy: "0.05", tvlUsd: 2_578 }],
+    });
+
+    expect(logEvent).toHaveBeenCalledWith(
+      "warn",
+      expect.objectContaining({ event: "sdp_api_earn_catalogue_figure_anomaly" })
+    );
+  });
+
+  it("judges the shelf on the vault's own cluster", () => {
+    reportFigureAnomalies({
+      source: "catalogue_sync",
+      provider: "kamino",
+      environment: "sandbox",
+      stored: [{ ...stored("vault-a", "0.05"), hostCluster: "devnet" }],
+      incoming: [{ providerReference: "vault-a", currentApy: "0.5" }],
+    });
+
+    expect(logEvent).toHaveBeenCalledWith(
+      "info",
+      expect.objectContaining({ event: "sdp_api_earn_catalogue_figure_anomaly_off_shelf" })
+    );
+  });
+
+  it("stays quiet on an unchanged shelf", () => {
     expect(
       reportFigureAnomalies({
         source: "catalogue_sync",

@@ -75,6 +75,8 @@ export function toClusterConfig(
   };
 }
 
+export const SYSTEM_PROGRAM_ADDRESS = address("11111111111111111111111111111111");
+
 /**
  * The associated-token-account program, named because `./rent.ts` has to
  * recognise its create instructions to move their rent funding to a sponsor.

@@ -1,3 +1,4 @@
+import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
 import {
   EARN_DEPOSIT_INELIGIBLE,
   EARN_DEPOSIT_INELIGIBLE_MESSAGE,
@@ -6,7 +7,7 @@ import { z } from "zod";
 import { FIELD_ERROR_REASONS } from "@/lib/field-errors";
 import { errorResponseSchema, errorSchema, withOpenApi } from "@/openapi/schemas/base";
 import { earnNotImplementedErrorResponseSchema } from "@/openapi/schemas/earn";
-import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
+import { EARN_DEVNET_USDC_MINT, EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
 import type { EarnQuota } from "@/routes/earn/quotas";
 import { errorResponses, jsonContent } from "./helpers";
 
@@ -74,13 +75,72 @@ export const earnDepositConflictResponse = {
   ),
 };
 
+function preparationExample(message: string, details: Record<string, unknown>) {
+  return {
+    value: { error: { code: "BAD_REQUEST", message, details }, meta: { requestId: "req_example" } },
+  };
+}
+
+export function earnPreparationExamples(direction: "deposit" | "withdraw") {
+  const reasons = EARN_PREPARATION_REFUSAL;
+  const action = direction === "deposit" ? "deposit" : "withdrawal";
+  const fees = preparationExample(
+    `Vault ${action} simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.`,
+    { reason: reasons.sol, payer: "owner", simulation: JSON.stringify("AccountNotFound") }
+  );
+  const examples: Record<string, ReturnType<typeof preparationExample>> = direction === "deposit"
+    ? {
+        fees,
+        missingAccount: preparationExample(
+          "This wallet has no USDC token account. Send USDC to the wallet and try again.",
+          {
+            reason: reasons.tokens,
+            mint: EARN_DEVNET_USDC_MINT,
+            cause: "missing_token_account",
+            simulation: JSON.stringify({ InstructionError: [0, { Custom: 3012 }] }),
+          }
+        ),
+        balance: preparationExample(
+          "This wallet doesn't have enough USDC. Deposit a smaller amount or add more USDC.",
+          {
+            reason: reasons.tokens,
+            mint: EARN_DEVNET_USDC_MINT,
+            simulation: JSON.stringify({ InstructionError: [0, { Custom: 1 }] }),
+          }
+        ),
+        capacity: preparationExample(
+          "This deposit exceeds the vault cap. Try a smaller amount or wait for capacity.",
+          {
+            reason: reasons.depositLimit,
+            simulation: JSON.stringify({ InstructionError: [0, { Custom: 7062 }] }),
+          }
+        ),
+      }
+    : {
+        fees,
+        balance: preparationExample(
+          "This amount exceeds your current position value. Enter a smaller amount or withdraw all your shares.",
+          {
+            reason: reasons.withdrawalLimit,
+          }
+        ),
+      };
+  return examples;
+}
+
+export const preparationRefusals =
+  " For other refusals, look up `error.details.reason` in [preparation errors](/docs/earn/api-overview#preparation-errors), or show `error.message`.";
+
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
 export function earnErrorResponses(
   codes: number[],
   path: keyof typeof fieldExamples,
   quota?: EarnQuota
 ) {
-  const responses = errorResponses(errorResponseSchema, codes);
+  const responses = errorResponses(errorResponseSchema, codes, {
+    413: "The request body exceeds 1 MiB.",
+    422: "For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.",
+  });
   if (codes.includes(400)) {
     const { reason, message } = fieldExamples[path];
     responses[400] = {

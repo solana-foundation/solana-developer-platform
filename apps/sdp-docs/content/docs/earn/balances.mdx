@@ -18,6 +18,7 @@ These examples use `api` and `headers` from the [quickstart](/docs/earn/quicksta
 const response = await fetch(`${api}/v1/earn/positions?ownerAddress=${ownerAddress}`, {
   headers,
 });
+if (!response.ok) throw new Error(`Position list failed (${response.status})`);
 const { positions } = (await response.json()).data;
 ```
 </Tab>
@@ -39,19 +40,21 @@ Use the `id` of a [position](/docs/earn/api-overview#position) as `positionId` t
 | `sourceType=address` or `sourceType=wallet` | All visible positions of that type |
 | None | All positions your key can see in the project |
 
-Holdings sort by creation time, newest first, then by descending position ID.
-SDP returns `createdAt` in UTC with milliseconds for tracked holdings on
-position lists, detail reads, and summaries.
+If `walletId` names a wallet you can't access or one that doesn't exist,
+SDP returns `404`. To include recent movements, pass up to 100
+comma-separated `earn.movement` IDs in
+`afterMovementIds`. A missing movement or one outside the selected scope
+returns `404`. If SDP can't verify confirmation, it returns `503`.
 
-The list leaves out a holding once SDP closes it: after a full exit, or when a
-read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
-`true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
-read the next page.
+Holdings sort by `createdAt` (UTC), newest first, then by descending position
+ID. Closed holdings drop off the list. Set `limit` to 1–100 (default 20) and
+pass `nextCursor` as `before` for the next page.
 
 ## Read one position
 
-`GET /v1/earn/positions/{positionId}` returns one position, with the same fields
-as the list:
+`GET /v1/earn/positions/{positionId}` returns one holding. Where SDP offers
+[payout swaps](/docs/earn/withdrawals#receive-another-stablecoin), this read
+can also include `suggestedPayoutMint`.
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -59,6 +62,7 @@ as the list:
 const response = await fetch(`${api}/v1/earn/positions/${encodeURIComponent(positionId)}`, {
   headers,
 });
+if (!response.ok) throw new Error(`Position read failed (${response.status})`);
 const position = (await response.json()).data;
 ```
 </Tab>
@@ -79,19 +83,12 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/positions/<position-id>" \
   `afterMovementIds` returns `404`. A discovered holding SDP can't verify right
   now returns `503`.
 - A balance read right after a transaction can lag. Once the operation is
-  `completed` and its `resourceRef.kind` is `earn.movement`, pass its
-  `resourceRef.id` as `afterMovementIds` to read a balance that includes it. A
-  movement from another position returns `404`.
-
-  Read the funding wallet's balance at or after
-  `balanceReadContext.minimumSlot` so both balances match. Refresh the wallet
-  and the position together, and keep the old values if either read fails.
-
-  Keep `balanceReadContext.minimumSlotMovementId`, the movement behind that
-  slot, for the next refresh instead of every completed movement ID. After a
-  full exit, this read still returns the closed position, with `shares` `"0"`
-  and its `closedAt`, so you can drop the empty holding and refresh the wallet
-  together.
+  `completed`, pass its `earn.movement` `resourceRef.id` as
+  `afterMovementIds`. A movement from another position returns `404`. Read the
+  wallet's token balance at `balanceReadContext.minimumSlot` or later, and
+  keep the old values if either read fails.
+- Next time, pass `balanceReadContext.minimumSlotMovementId` instead of every
+  past ID. After a full exit, this read returns `shares` `"0"` and `closedAt`.
 
 SDP leaves out a value it can't read live instead of showing zero. See
 [position parameters](/docs/reference/api/earn/get-earn-position).
@@ -100,11 +97,10 @@ SDP leaves out a value it can't read live instead of showing zero. See
 
 Use `discover=true` with either `ownerAddress` or `walletId` to include
 holdings the wallet opened outside SDP in supported strategies. You can
-withdraw from those holdings too. `discovery.unavailableStrategyCount` counts strategies SDP couldn't
-read. Their balances are unknown, not zero. Holdings found this way have no
-purchase history, so their `costBasisKnown` is `false`.
-SDP sorts discovered holdings by the strategy's catalogue timestamp.
-Their `createdAt` is null because SDP does not know when you acquired them.
+withdraw from those holdings too. `discovery.unavailableStrategyCount` counts
+strategies SDP couldn't read. Their balances are unknown, not zero, and
+`summary` leaves them out. Holdings found this way have no purchase history, so
+their `costBasisKnown` is `false` and `createdAt` is `null`.
 
 Withdrawing from a discovered holding starts tracking it. It stays listed while
 it holds a balance, even if the withdrawal fails. If SDP already tracks the
@@ -118,44 +114,52 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
-A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
-principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
-subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
-Each position reports its earnings in its deposit token:
+### Earnings from SDP deposits
 
-- `costBasis` is the net principal: finalized deposits minus observed
-  withdrawal payouts. It goes negative once payouts exceed deposits.
-- `earned` is the live value minus `costBasis`. The live value is `tokenValue`
-  plus any `parIntermediate.tokenValue`. After a full exit the position leaves
-  the list, and a detail read with `afterMovementIds` shows the yield it
-  realized. The refresh right after the exit still returns `null`, since that
-  movement just settled.
+The wallet balance can include shares acquired anywhere. `earned` estimates
+what [deposits](/docs/earn/deposits#broadcast-from-your-wallet) made through
+SDP have earned, in the deposit token, and it can be negative. A verified
+wallet broadcast counts like `/submit`.
 
-Both are `null`, never `0`, while SDP can't state them exactly:
+- `costBasis` is what you deposited through SDP this period minus its share of
+  payouts.
+- `earned` is `attribution.sdpTokenValue` minus `costBasis`.
+- `periodStartedAt` is the first deposit of the period. After a full exit, the
+  next deposit starts a new one, and `attribution.lifetimeEarned` includes
+  earlier periods.
 
-- The holding has no purchase history, so `costBasisKnown` is `false`.
-- A deposit or payout amount isn't observed yet.
-- SDP is checking a matching prepared transaction in the wallet's history.
-- After settlement, the recorded shares are missing or differ from the wallet's
-  balance. This can happen after an untracked withdrawal or a share transfer.
-- A movement is still settling, or a queued withdrawal is open.
+Extra shares count as external. When shares leave, SDP splits them between
+both sources in proportion, and `attribution` shows the split. Say you deposit
+100 USDC for 100 shares and receive 100 more elsewhere. Withdrawing 100 shares
+pays 120 USDC, so SDP's half is 60 and `costBasis` is 40. If the remaining
+shares are worth 130 USDC, SDP's half is 65, so `earned` is 25.
 
-`earned` is also `null` while the live value is unavailable, and for 30
-seconds after a movement settles, until a fresh balance reflects it. Each token
-total carries both fields. They stay `null` while `summary.costBasisCoverage` is
-`unknown`, which means some position in the selection has no purchase history.
-A closed position leaves the totals, along with what it earned.
+### When earnings are unavailable
 
-A summary counts the wallet's balance in each strategy once. If two positions
-share a holding, SDP compares their combined shares with that balance. For
-example, positions with 3 and 2 shares can explain a balance of 5 together.
-The summary can show earnings even when neither position can on its own.
+Treat earnings as estimates, since offsetting transfers between balance reads
+go unnoticed. `costBasis` and `earned` are `null` while SDP can't work them
+out, for example when:
 
-Shares in a pending queued withdrawal leave the position's `shares`,
-`tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
-Show the pending amount from the withdrawal operation's `terms.inputAmount`.
-Read the [queued request](/docs/earn/withdrawals#track-a-queued-request) on the
-same operation for its state and dates.
+- The holding has no purchase history (`costBasisKnown` is `false`).
+- A movement is settling, or a queued withdrawal is open.
+- Shares left without a known payout, or the balance doesn't reconcile.
+- SDP can't save a balance change. The live balance still shows.
+
+`earned` is also `null` while the live value is unavailable and for 30 seconds
+after settlement. SDP omits `attribution` when it can't establish the split or
+value the position. After shares leave without a known payout,
+`lifetimeEarned` stays `null`.
+
+A summary counts each wallet balance once, so don't add up positions'
+`earned`. Summary `costBasis` and `earned` are `null` while
+`summary.costBasisCoverage` is `unknown`. `sdpTokenValue` appears only when
+SDP can value its deposits in every holding.
+
+Shares in a pending queued withdrawal leave `shares`, `tokenValue` and totals,
+so show the operation's `terms.inputAmount`. Its
+[queued request](/docs/earn/withdrawals#track-a-queued-request) has the state
+and dates. After a full exit, a detail read with `afterMovementIds` still
+shows realized earnings.
 
 ## Activity
 
@@ -170,7 +174,9 @@ narrow the list.
   waiting for a signature or a route choice.
 - `status=movement` for movement history. Preparations are excluded before
   pagination, so they never take a slot on a page of movements.
+- An exact [status](/docs/earn/api-overview#operation), such as `status=settling`.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
+- `positionId` for a single position's history.
 - `strategyId` for deposits into one strategy and withdrawals from its
   positions.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
@@ -178,8 +184,8 @@ narrow the list.
 - `movementId` for the operation behind one Earn movement, such as an Earn
   transaction's `moduleId`. A queued withdrawal's payout returns the withdrawal
   that requested it.
-- `limit` and `cursor`, set to the previous page's `nextCursor`, to page
-  through history.
+- `limit` sets the page size (default 50, maximum 100). Pass `nextCursor`
+  as `cursor` to read the next page.
 
 Use `status=active` to find pending operations even if newer, completed
 ones fill the first page of history. See
@@ -194,4 +200,4 @@ Use `scope=customers` for external owner movements across the project.
 Omitting the transaction scope includes all permitted rows, including
 older rows whose ownership is unknown. These filters apply before paging.
 The operations API still defaults to custody wallets. Pass `ownerAddress`
-for one customer's operations, including after a full exit. The dashboard also lists older Earn movements that predate operations.
+for one customer's operations, including after a full exit.

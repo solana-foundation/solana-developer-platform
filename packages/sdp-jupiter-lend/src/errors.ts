@@ -1,6 +1,10 @@
 import type { VaultProviderErrorCodeOf } from "@sdp/earn/types";
 export type SdpJupiterLendErrorCode = VaultProviderErrorCodeOf<
-  "INVALID_AMOUNT" | "VAULT_UNREADABLE" | "CLUSTER_UNSUPPORTED" | "PROGRAM_MISMATCH"
+  | "INVALID_AMOUNT"
+  | "DEPOSIT_LIMIT_EXCEEDED"
+  | "VAULT_UNREADABLE"
+  | "CLUSTER_UNSUPPORTED"
+  | "PROGRAM_MISMATCH"
 >;
 
 export class SdpJupiterLendError extends Error {

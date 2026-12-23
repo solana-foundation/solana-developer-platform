@@ -2,9 +2,14 @@
 import type { Operation } from "@sdp/types/operations";
 import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { SWRConfig, useSWRConfig } from "swr";
+import { SWRConfig, unstable_serialize, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import {
+  testCancellation,
+  testPendingWithdrawal,
+  testWithdrawalBeingCancelled,
+} from "@/test/earn-operations";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
 import {
   type EarnOperationsFeed,
@@ -224,6 +229,119 @@ it("polls all active work and only one recent history page", async () => {
   expect(transport.mock.calls.every(([path]) => !String(path).includes("cursor="))).toBe(true);
 });
 
+it("ends a withdrawal in the same read, and the same draw, as the cancellation that took it back", async () => {
+  vi.useFakeTimers();
+  const withdrawal = testPendingWithdrawal();
+  const cancellation = testCancellation(withdrawal, { createdAt: "2026-11-14T00:00:00Z" });
+  let remote = [cancellation, withdrawal];
+  const reads: (string | null)[] = [];
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") !== null) return page(remote);
+    reads.push(query.get("operationIds"));
+    return page(remote.filter(({ id }) => query.get("operationIds")?.split(",").includes(id)));
+  });
+  const cache = new Map();
+  // React draws once the tick that wrote is over, so this is what a page could show.
+  const drawn = new Set<string>();
+  const write = cache.set.bind(cache);
+  const toastKey = unstable_serialize(earnQueryKeys.operation(cancellation.id));
+  cache.set = (key, value) => {
+    queueMicrotask(() => {
+      const listed = cache
+        .get(earnQueryKeys.operations())
+        ?.data?.operations.find(({ id }: Operation) => id === withdrawal.id);
+      drawn.add(`${cache.get(toastKey)?.data?.status} ${listed?.status}`);
+    });
+    return write(key, value);
+  };
+  const { result } = renderHook(
+    () => ({
+      feed: useEarnOperations(),
+      toast: useEarnOperation(cancellation.id, cancellation, undefined, true),
+    }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+      ),
+    }
+  );
+  const statuses = () => result.current.feed.operations?.map(({ id, status }) => `${id} ${status}`);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(statuses()).toEqual(["cancel-withdrawal-1 submitted", "withdrawal-1 settling"]);
+
+  remote = [
+    { ...cancellation, status: "completed", nextAction: null },
+    { ...withdrawal, status: "cancelled", nextAction: null, canCancel: false },
+  ];
+  drawn.clear();
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect([...drawn]).toEqual(["completed cancelled"]);
+  expect(result.current.toast.operation?.status).toBe("completed");
+  expect(statuses()).toEqual(["cancel-withdrawal-1 completed", "withdrawal-1 cancelled"]);
+  expect(reads).toEqual(["cancel-withdrawal-1,withdrawal-1"]);
+});
+
+/** A submission's toast, which watches its operation until it ends. */
+function Toast({ operation }: { operation: Operation }) {
+  useEarnOperation(operation.id, operation, undefined, true);
+  return null;
+}
+
+it("names at most a hundred operations a request, and drops none past that", async () => {
+  vi.useFakeTimers();
+  // Sixty cancellations, each read with the withdrawal it takes back.
+  const pairs = Array.from({ length: 60 }, (_, index) =>
+    testWithdrawalBeingCancelled(
+      testPendingWithdrawal({
+        id: `withdrawal-${index}`,
+        intent: { kind: "earn.withdraw", positionId: `position-${index}`, amount: { kind: "all" } },
+        result: null,
+      })
+    )
+  );
+  const active = pairs.flat();
+  const reads: number[] = [];
+  let cursor: string | null = "more";
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    const ids = query.get("operationIds")?.split(",");
+    if (ids === undefined) return page(query.get("status") === "active" ? active : []);
+    reads.push(ids.length);
+    const ended = active
+      .filter(({ id }) => ids.includes(id))
+      .map((operation): Operation => ({ ...operation, status: "completed", nextAction: null }));
+    return page(ended, ids.length < 100 ? cursor : null);
+  });
+  const cache = new Map();
+  const { result } = renderHook(() => useEarnOperations(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>
+        {children}
+        {pairs.map(([cancellation]) => (
+          <Toast key={cancellation.id} operation={cancellation} />
+        ))}
+      </SWRConfig>
+    ),
+  });
+  const underWay = () =>
+    result.current.operations?.filter(({ status }) => status !== "completed").length;
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(underWay()).toBe(120);
+
+  // One request's answer stopped short, so none of the read counts.
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(reads).toEqual([100, 20]);
+  expect(result.current.error?.message).toBe("Incomplete operation observation");
+  expect(underWay()).toBe(120);
+
+  cursor = null;
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(reads).toEqual([100, 20, 100, 20]);
+  expect(result.current.error).toBeUndefined();
+  expect(underWay()).toBe(0);
+});
+
 it("keeps an old pending exit mounted when it disappears outside recent history", async () => {
   const pending = historyOperation("old-pending", "settling");
   let active = [pending];
@@ -373,6 +491,7 @@ it("clears a failed page's warning on a refresh from another reader of the feed"
 
   await act(() => result.current.list.loadMore());
   expect(result.current.list.error).toBeDefined();
+  expect(result.current.list.activeError).toBeUndefined();
   expect(result.current.list.isLoadingMore).toBe(false);
 
   await act(() => result.current.stamp.refresh());

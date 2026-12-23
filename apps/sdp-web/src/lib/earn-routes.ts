@@ -23,16 +23,21 @@ export type EarnTabId = (typeof EARN_TABS)[number]["id"];
  */
 export const EARN_MOVEMENT_PARAM = "transaction";
 
+/** A cancellation receipt links to the balance of this exact position. */
+export const EARN_POSITION_PARAM = "position";
+
 /** The query parameter that preselects a strategy on the Embed tab. */
 export const EARN_STRATEGY_PARAM = "strategy";
 
 /**
  * The query parameters that open a strategy record's action section, spent once read: withdraw
- * from a position (its id), redeem a position's par intermediate (its id), or deposit (`1`).
+ * from a position (its id), redeem a position's par intermediate (its id), cancel a pending
+ * withdrawal (its operation id), or deposit (`1`).
  */
 export const EARN_ACTION_PARAMS = {
   withdraw: "withdraw",
   redeem: "redeem",
+  cancel: "cancel",
   deposit: "deposit",
 } as const;
 
@@ -79,6 +84,21 @@ export function earnStrategyHref(
   const path = `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/${encodeURIComponent(strategyId)}`;
   const search = new URLSearchParams(params).toString();
   return search === "" ? path : `${path}?${search}`;
+}
+
+/**
+ * Where a pending withdrawal is cancelled: its strategy's record page, with the section open.
+ *
+ * @param operationId - The withdrawal's operation id.
+ * @param strategyId - Its strategy, or undefined once the shelf no longer lists it: the
+ *   Strategies tab then holds the position, whose row opens the same section in place.
+ * @returns The page's href.
+ */
+export function earnCancelHref(operationId: string, strategyId: string | undefined): string {
+  const params = { [EARN_ACTION_PARAMS.cancel]: operationId };
+  return strategyId === undefined
+    ? earnTabHref("strategies", params)
+    : earnStrategyHref(strategyId, params);
 }
 
 /**

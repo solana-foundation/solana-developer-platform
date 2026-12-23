@@ -253,9 +253,10 @@ applicable interfaces in `packages/sdp-earn/src/types.ts`:
   Builders must report exactly the admitted token identities, amount and floor.
 - Queued withdrawal capabilities cover request, observation and cancellation.
   Share escrow is not payout; verified provider or chain observations establish
-  delivery. Provider cancellation capabilities remain internal; the public
-  operation cannot be cancelled after submit. Delayed settlement remains under
-  the same operation without a separate claim endpoint.
+  delivery. The public `/v1/operations/{id}/cancel` reaches a cancellation
+  capability while the operation says `canCancel`; never add another way.
+  Delayed settlement remains under the same operation without a separate claim
+  endpoint.
 - Provider-order settlement, preparation, cancellation and onboarding remain
   distinct capabilities when a strategy needs them. Eligibility is independent
   of authorization to move funds.
@@ -282,6 +283,14 @@ A pending or recovery-required response must not invent delivery.
 A conflicting identity or finalized amount creates a durable settlement hold;
 automatic provider reads stop until the evidence is investigated. Unknown
 statuses and inaccessible orders remain pending with structured diagnostics.
+If the provider can hide an order from SDP for good, such as another tenant's,
+report it as a `not_visible` observation with its HTTP status. Take that status
+from the order request alone: a failed login must throw. A 404 more than a day
+after source finality makes the order `unreported`, even if an earlier lookup
+found it: it stays open, its operation says so, and checks drop from every
+minute to hourly. A 403 never does. If a 404 only means the provider hasn't indexed the transaction yet, as on
+Plume, return `processing` instead, so an order that is a day old counts as an
+overdue delivery.
 Registry tests refuse to put a deployed provider-order integration on the shelf without this
 observation capability. Keep an unfinished integration off the shelf and undeployed.
 
@@ -345,8 +354,15 @@ its row in the docs' routes table
 (`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). A
 stored intent's `route` parses as any id, so a revision still serving reads
 operations that name the new route; refreshing one prepared on it answers 400
-until a revision that implements the route serves. A route that gives back held
-assets instead of paying out is a `recovery`: SDP never prepares it unasked.
+until a revision that implements the route serves.
+
+A route that gives back held assets instead of paying out is a `recovery`: only
+cancelling the withdrawal it takes back prepares it. Its row names the exit it
+`takesBack` and what it `returns`, and that exit's cancellable status goes in
+`EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS` (`packages/sdp-types/src/earn.ts`).
+Its builder reads the request once and hands it back with the plan, so nothing
+reads it twice, and throws `WITHDRAWAL_REQUEST_NOT_FOUND` once the request is
+closed, so a cancel that loses to the payout answers 409.
 
 ## Signing and async execution
 
@@ -374,7 +390,8 @@ Keep provider-specific signing or broadcast orchestration out of the adapter.
   Complete token metadata with no owner credit is a contradiction; omitted token
   metadata or balance ownership stays retryable. Mutable provider identity,
   destination and amount reports remain retryable with diagnostics. Health emits
-  persistent held counts separately from provider poll and delivery lag.
+  persistent held counts separately from provider poll and delivery lag, and
+  unreported counts separately from delivery lag.
   Settlement uses one destination transaction read while delivery is missing,
   then one additional source-status read once a destination is visible (previously
   one read total). Held rows make no further provider or RPC reads. Quote and
@@ -429,6 +446,8 @@ positions and provider observers registered. Removing any of those can break
 held-position reads, exits or settlement; it is not a way to pause exposure.
 Catalogue ingestion and supported metrics refresh continue for hidden providers.
 Do not delete held strategies or stop financial reconciliation.
+A hidden strategy's APY and TVL anomalies are still logged but no longer alert,
+even while customers hold it.
 
 A hide is not an on-chain revocation. Already exposed signed bytes may still
 land; retain and reconcile the original attempt. Missing RPC history, a timeout

@@ -109,10 +109,6 @@ interface Mocks {
     direction: TransferDirection,
     amount: string
   ) => Promise<EarnOperation>;
-  chooseRoute: (
-    operation: EarnOperation,
-    optionId: string
-  ) => Promise<EarnOperation>;
   discard: (operation: EarnOperation) => Promise<void>;
   confirm: (operation: EarnOperation) => Promise<EarnOperation>;
 }
@@ -153,7 +149,6 @@ function Harness({
       actions={{
         confirming,
         prepare: async (...args) => land(await mocks.prepare(...args)),
-        chooseRoute: async (...args) => land(await mocks.chooseRoute(...args)),
         discard: mocks.discard,
         confirm: async (prepared) => {
           setConfirming(new Set([prepared.id]));
@@ -179,9 +174,6 @@ function renderDialog({
   const mocks = {
     prepare: vi.fn<Mocks["prepare"]>(
       overrides.prepare ?? (async () => operation())
-    ),
-    chooseRoute: vi.fn<Mocks["chooseRoute"]>(
-      overrides.chooseRoute ?? (async (prepared) => prepared)
     ),
     discard: vi.fn<Mocks["discard"]>(overrides.discard ?? (async () => {})),
     confirm: vi.fn<Mocks["confirm"]>(
@@ -317,70 +309,6 @@ describe("TransferDialog", () => {
     expect(mocks.discard).toHaveBeenCalledWith(expired);
     expect(mocks.prepare).toHaveBeenCalledTimes(2);
     expect(mocks.confirm).not.toHaveBeenCalled();
-  });
-
-  it("prepares a chosen withdrawal route and still requires final review", async () => {
-    const choice = operation({
-      kind: "earn.withdraw",
-      intent: {
-        kind: "earn.withdraw",
-        positionId: "position",
-        amount: { kind: "token", mint: "usdc", value: "1.5" },
-      },
-      nextAction: { type: "select_option" },
-      terms: {
-        expiresAt: null,
-        estimate: null,
-        minimum: null,
-        fees: null,
-        options: [
-          { id: "instant", label: "Instant withdrawal", settlement: "instant" },
-          { id: "queued", label: "Queued withdrawal", settlement: "delayed" },
-        ],
-      },
-    });
-    const prepared = operation({
-      ...choice,
-      actionId: "prepared",
-      version: 2,
-      nextAction: unsigned,
-      terms: {
-        ...choice.terms,
-        description: "Queued withdrawal",
-        estimate: { mint: "usdc", value: "1.49" },
-        options: [],
-      },
-    });
-    const { mocks, dialog } = renderDialog({
-      flow: { session: 1, direction: "to-checking" },
-      prepare: async () => choice,
-      chooseRoute: vi
-        .fn<Mocks["chooseRoute"]>()
-        .mockRejectedValueOnce(new Error("Route unavailable"))
-        .mockResolvedValueOnce(prepared),
-    });
-    await review(dialog);
-    expect(dialog.queryByRole("button", { name: "Confirm" })).toHaveProperty(
-      "disabled",
-      true
-    );
-    await act(async () =>
-      fireEvent.click(dialog.getByRole("button", { name: /Queued withdrawal/ }))
-    );
-    expect(dialog.getByRole("alert").textContent).toBe("Route unavailable");
-    await act(async () =>
-      fireEvent.click(dialog.getByRole("button", { name: /Queued withdrawal/ }))
-    );
-    expect(mocks.chooseRoute.mock.calls).toEqual([
-      [choice, "queued"],
-      [choice, "queued"],
-    ]);
-    expect(dialog.getByText("≈ $1.49")).toBeDefined();
-    expect(mocks.confirm).not.toHaveBeenCalled();
-    await act(async () =>
-      fireEvent.click(dialog.getByRole("button", { name: "Confirm" }))
-    );
-    expect(mocks.confirm).toHaveBeenCalledWith(prepared);
   });
 
   it("says a queued withdrawal pays out later, with its discount and fill window", async () => {

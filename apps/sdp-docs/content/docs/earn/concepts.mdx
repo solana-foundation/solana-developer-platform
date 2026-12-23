@@ -16,13 +16,16 @@ description: Strategies, positions and operations, who signs, and where the fund
 
 ## Who signs
 
-For `source.ownerAddress`, the wallet that owns the position signs. It can
-be your wallet or one connected to your app. It must support v0 transactions.
-The owner pays by default. You can name a separate `feePayer` that also
-signs, or [request SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee).
-The owner must still sign when SDP pays. You can look up a program-derived
-address in positions and activity, but it can't sign as the owner or fee
-payer. Neither can a program the transaction invokes.
+For `source.ownerAddress`, the wallet that owns the position signs the
+transaction SDP prepares, and SDP broadcasts it once you call `/submit`. It
+can be your wallet or one connected to your app, and it must support v0
+transactions.
+
+The owner pays by default. You can name a separate `feePayer` that also signs,
+or [request SDP sponsorship](/docs/guides/embedded-yield#sponsor-the-network-fee).
+The owner must still sign when SDP pays. A program-derived address shows up in
+positions and activity, but neither it nor an invoked program can sign as owner
+or fee payer.
 
 For `source.walletId`, [review the custody transaction](/docs/earn/integration-details#review-a-custody-transaction)
 and submit without `signedTransaction`. Your
@@ -32,17 +35,9 @@ may also require approval or broadcast the transaction itself.
 Some real-world-asset funds accept only
 [issuer-approved wallets](/docs/earn/integration-details#provider-eligibility).
 
-For `sign_transaction`, sign the exact message SDP prepared. Call `/submit`
-with the signed transaction for SDP to broadcast it.
-
-`completed` means SDP verified the outcome. For a withdrawal, that's a payout
-or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),
-which returns shares or releases held tokens instead of the deposit token. A
-signature, confirmed request or escrow balance alone doesn't prove a payout or
-recovery.
-
-Keep polling while settlement is pending. Check [final outcomes](/docs/earn/api-overview#operation)
-before retrying a failed withdrawal.
+Show a payout only when a withdrawal is `completed` with
+`result.settlementOutcome` `delivered`. A signature or escrow balance alone
+doesn't prove one. See [final outcomes](/docs/earn/api-overview#operation).
 
 ## Follow the funds
 
@@ -53,15 +48,15 @@ program, which issues shares to the owner's token account:
 
 - **Owner's wallet**
 
-  Signs the reviewed transaction.
+  Signs the transaction.
 
 - **Provider's program and asset accounts**
 
-  Take the deposit and issue shares under the protocol's rules.
+  Take the deposit and issue shares.
 
 - **Owner's share token account**
 
-  Holds the shares that represent the position.
+  Holds the shares.
 
 </EarnFlow>
 
@@ -71,26 +66,11 @@ then, its shares can sit in escrow. SDP keeps no omnibus wallet or pool and only
 records these movements. Any pooling happens at the provider, which can also
 upgrade its program or restrict redemptions.
 
-For example, Kamino's K-Vault program is
-`KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd` on mainnet and
-`devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY` on devnet. The strategy's
-`providerReference` is the vault account, and its `shareMint` is the receipt
-token. A deposit calls that program to mint shares to the owner. A withdrawal
-burns them and pays the owner from the vault.
-
-Before signing, you can check that the transaction calls that program and pays
-into that vault. The
+Before signing, check that the transaction calls the provider's program and
+uses the strategy's `providerReference` vault. SDP runs the same checks every
+time it builds a transaction. For Kamino, the
 [program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/kamino-programs.ts)
-lists the program on each cluster. Once the transaction confirms, it shows the
-shares the owner received. SDP runs the same checks against the strategy or
-position every time it builds a transaction.
-
-Some funds work through orders instead of a vault. A subscription sends the
-deposit token to a wallet the issuer operates, and the issuer delivers the fund
-tokens later. A redemption sends the fund tokens back to an issuer wallet and
-waits for the payout. Earn doesn't mint those tokens or control their backing.
-Check how each strategy works instead of assuming every real-world asset is a
-vault.
+lists the program on each cluster.
 
 ## One integration, many wallets
 
@@ -112,27 +92,16 @@ a request. A public balance alone doesn't prove control.
 
 ### Customer balances in the dashboard
 
-When your project prepares a deposit for an owner address, Earn watches that
-wallet in the selected strategy. If the wallet holds two strategies and your
-project prepared a deposit only for the first, Customers shows only the first.
-Withdrawing from the second through SDP doesn't add it to Customers.
+**Customers** lists a wallet's strategy once your project prepares a deposit
+into it and SDP sees a balance there. That includes funds from outside SDP,
+even if the owner never signs. Withdrawing doesn't add a strategy.
 
-**Wallet holdings** includes all funds in the selected strategy, including
-earlier deposits and funds added outside SDP. An existing balance can appear even if
-the owner never signs.
+SDP keeps checking after the blockhash expires. If the balance is still zero
+after 24 hours, SDP stops watching. A new preparation restarts it, but
+replaying the old request doesn't. A full withdrawal through any app removes
+the holding.
 
-Earn keeps checking after the original blockhash expires. Checks get less
-frequent over time. After 24 hours, Earn makes one final check and retries
-if it can't read the balance. If the balance is still zero, prepare a new
-deposit to restart the watch. Replaying the same request doesn't extend it.
-
-Once Earn sees a balance, Customers reads it live. A full withdrawal through
-any app removes the holding when Earn reads zero. The wallet disappears when
-its last holding closes.
-
-A balance alone can't establish cost basis or earnings. Use
-`POST /v1/operations/{operationId}/submit` for transaction history. Earn can
-also record a wallet-broadcast
-[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
-[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
-after verifying the finalized transaction.
+A balance alone can't establish cost basis or earnings. Those come from
+transactions sent through `/submit`, or
+[wallet broadcasts](/docs/earn/deposits#broadcast-from-your-wallet) SDP
+verifies.

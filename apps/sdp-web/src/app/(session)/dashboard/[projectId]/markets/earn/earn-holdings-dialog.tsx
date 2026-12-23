@@ -5,22 +5,21 @@ import type { Operation } from "@sdp/types/operations";
 import { Modal } from "@sdp/ui/modal";
 import { Loader2Icon } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import { useSWRConfig } from "swr";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, observeInEarnFeed } from "@/lib/earn-operations";
-import { positionDisplayName } from "./earn-format";
+import { earnCancelHref } from "@/lib/earn-routes";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
-import { earnMovementHolding } from "./earn-movement-status";
+import { earnMovementHolding, earnMovementStrategy } from "./earn-movement-status";
+import { cancellationUnderWay } from "./earn-pending-exit";
 import { earnQueryKeys } from "./earn-query-key";
-import { type EarnWithdrawalRecovery, reviewRecoveryPosition } from "./earn-withdrawal-recovery";
-import { isOpenVaultPosition } from "./holdings/holdings-allocation";
 
 /**
- * Activity's one dialog: a movement's review, opened from its row, and the recovery its Recovery
- * options opens. A new deposit or withdrawal is never a dialog: it is drawn in place on its
- * strategy's page (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`).
+ * Activity's one dialog: a movement's review, opened from its row. A deposit, a withdrawal or a
+ * cancellation is never started in one: each is drawn in place on its strategy's page
+ * (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`, `earn-cancel-section.tsx`).
  */
 
 /** The dialog's footprint while its code loads, at the width the dialog opens at. */
@@ -48,40 +47,6 @@ const EarnOperationReviewModal = dynamic(
     ),
   { loading: EarnReviewModalLoading, ssr: false }
 );
-
-const EarnWithdrawalRecoveryModal = dynamic(
-  () =>
-    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-operation-review").then(
-      (module) => module.EarnWithdrawalRecoveryModal
-    ),
-  { loading: EarnReviewModalLoading, ssr: false }
-);
-
-/** Activity's open dialog: a movement's review, or the recovery pressed in one. */
-export type EarnHoldingsDialog =
-  | { kind: "review"; operation: Operation }
-  | { kind: "recover"; position: EarnVaultPosition; fromOperationId: string };
-
-/**
- * The one dialog Activity has open, and what opens each kind. Recovery options replaces the
- * review it was pressed in.
- *
- * @returns The open dialog and what opens or closes it.
- */
-export function useEarnHoldingsDialogState() {
-  const [dialog, setDialog] = useState<EarnHoldingsDialog | null>(null);
-  const closeDialog = useCallback(() => setDialog(null), []);
-  const openReview = useCallback(
-    (operation: Operation) => setDialog({ kind: "review", operation }),
-    []
-  );
-  const openRecovery = useCallback(
-    (position: EarnVaultPosition, fromOperationId: string) =>
-      setDialog({ kind: "recover", position, fromOperationId }),
-    []
-  );
-  return { dialog, closeDialog, openReview, openRecovery };
-}
 
 /**
  * What a review or an action section reports back: each new observation of its operation goes
@@ -112,95 +77,47 @@ export function useEarnOperationUpdates(refreshSettledHoldings: (operation: Oper
 }
 
 /**
- * A queued exit can escrow every share, which takes its position off every holdings list while
- * the provider request is open, including after it expires unfilled. Those positions stay
- * recoverable: a withdrawal of All, where the API offers any recovery route. A viewer gets none.
+ * Activity's one dialog: the review of the movement its row opened. It follows the feed's newest
+ * read of it, and while a withdrawal is being cancelled it shows the cancellation, so whatever
+ * that waits on (a custody approval) can be acted on. A member who cannot write reads it and
+ * closes it.
  *
- * @param positions - The custody positions read, undefined while it loads.
- * @returns The recovery offer, or undefined for a viewer.
+ * @param props.movement - The movement under review, null while none is.
  */
-export function useEarnWithdrawalRecovery(
-  positions: readonly EarnVaultPosition[] | undefined
-): EarnWithdrawalRecovery<EarnVaultPosition> | undefined {
-  const canWrite = useCanWrite();
-  return useMemo(
-    () =>
-      canWrite
-        ? {
-            positions: (positions ?? []).filter(
-              (position) => position.closedAt === null && !isOpenVaultPosition(position)
-            ),
-          }
-        : undefined,
-    [canWrite, positions]
-  );
-}
-
-/**
- * The open dialog, drawn. The review follows the feed's newest read of its movement, so the
- * strategy it names and the recovery it offers keep up while it stays open; a member who cannot
- * write reads it and closes it. Its Recovery options replaces it with the recovery's withdrawal.
- */
-export function EarnHoldingsDialogs({
-  dialog,
+export function EarnMovementReviewDialog({
+  movement,
   onClose,
-  onRecover,
   onUpdated,
   operations,
   positions,
   strategies,
-  withdrawalRecovery,
 }: {
-  dialog: EarnHoldingsDialog | null;
+  movement: Operation | null;
   onClose: () => void;
-  /** Opens the recovery's withdrawal for a position the review offers it for. */
-  onRecover: (position: EarnVaultPosition, fromOperationId: string) => void;
   onUpdated: (operation: Operation) => void;
   operations: readonly Operation[] | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   strategies: readonly EarnStrategy[] | undefined;
-  withdrawalRecovery: EarnWithdrawalRecovery<EarnVaultPosition> | undefined;
 }) {
   const canWrite = useCanWrite();
-  switch (dialog?.kind) {
-    case undefined:
-      return null;
-    case "review": {
-      const reviewing =
-        operations?.find(({ id }) => id === dialog.operation.id) ?? dialog.operation;
-      const holding = earnMovementHolding(reviewing, strategies, positions);
-      const recovery = reviewRecoveryPosition(reviewing, withdrawalRecovery, positions);
-      return (
-        <EarnOperationReviewModal
-          canAct={canWrite}
-          name={holding?.name}
-          onClose={onClose}
-          onRecover={recovery ? () => onRecover(recovery, reviewing.id) : undefined}
-          onUpdated={onUpdated}
-          operation={reviewing}
-          position={holding?.position}
-          provider={holding?.strategy?.provider ?? holding?.position?.provider}
-          shareMint={holding?.position?.shareMint ?? holding?.strategy?.shareMint}
-        />
-      );
-    }
-    case "recover": {
-      const { position } = dialog;
-      return (
-        <EarnWithdrawalRecoveryModal
-          fromOperationId={dialog.fromOperationId}
-          name={positionDisplayName(position)}
-          onClose={onClose}
-          onUpdated={onUpdated}
-          position={position}
-          provider={position.provider}
-          shareMint={position.shareMint}
-        />
-      );
-    }
-    default: {
-      const exhaustive: never = dialog;
-      throw new Error(`Unhandled Earn dialog: ${JSON.stringify(exhaustive)}`);
-    }
-  }
+  if (movement === null) return null;
+  const current = operations?.find(({ id }) => id === movement.id) ?? movement;
+  const { name, position, strategy } = earnMovementHolding(current, strategies, positions);
+  return (
+    <EarnOperationReviewModal
+      canAct={canWrite}
+      cancelHref={earnCancelHref(
+        current.id,
+        earnMovementStrategy(current, strategies, positions)?.id
+      )}
+      name={name}
+      onClose={onClose}
+      onUpdated={onUpdated}
+      operation={cancellationUnderWay(current, operations) ?? current}
+      position={position}
+      provider={strategy?.provider ?? position?.provider}
+      rowId={movement.id}
+      shareMint={position?.shareMint ?? strategy?.shareMint}
+    />
+  );
 }

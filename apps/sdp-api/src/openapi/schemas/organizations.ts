@@ -1,6 +1,9 @@
 import { ALERT_EMAIL_TOPICS } from "@sdp/types/admin-alerts";
 import { COUNTRY_CODES } from "@sdp/types/countries";
-import { MAINNET_ACCESS_STATES } from "@sdp/types/mainnet-access";
+import {
+  MAINNET_ACCESS_STATES,
+  organizationTermsSchema as organizationTermsSchemaBase,
+} from "@sdp/types/mainnet-access";
 import { ORGANIZATION_STATUSES, ORGANIZATION_TIERS } from "@sdp/types/organizations";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
 import { z } from "zod";
@@ -11,6 +14,7 @@ import {
 } from "@/routes/members/schemas";
 import { sendFeedbackSchema as sendFeedbackSchemaBase } from "@/routes/organization-feedback/schemas";
 import { requestMainnetAccessSchema as requestMainnetAccessSchemaBase } from "@/routes/organization-mainnet-access/schemas";
+import { acceptTermsSchema as acceptTermsSchemaBase } from "@/routes/organization-terms/schemas";
 import {
   createOrganizationSchema as createOrganizationSchemaBase,
   updateOrgSchema as updateOrgSchemaBase,
@@ -118,6 +122,22 @@ const organizationMemberSchema = z
   })
   .openapi({ description: "Organization member record." });
 
+export const organizationTermsSchema = z
+  .object({
+    version: withOpenApi(organizationTermsSchemaBase.shape.version, {
+      description: "The current SDP Terms of Use version.",
+      example: "2026-12-22",
+    }),
+    acceptanceRequired: withOpenApi(organizationTermsSchemaBase.shape.acceptanceRequired, {
+      description:
+        "True until an admin accepts this version for the organization. The dashboard waits for it once the version is enforced; API requests don't.",
+      example: false,
+    }),
+  })
+  .openapi("OrganizationTerms", {
+    description: "The organization's standing with the current SDP Terms of Use.",
+  });
+
 export const memberRoleSchema = z
   .object({
     memberId: memberIdParamSchema,
@@ -127,8 +147,14 @@ export const memberRoleSchema = z
       description: "The Organization Role, held only by SDP and read on every request.",
       example: "member",
     }),
+    terms: organizationTermsSchema,
   })
   .openapi({ description: "A membership in the authenticated organization and its role." });
+
+export const acceptTermsRequestSchema = acceptTermsSchemaBase.openapi("AcceptTermsRequest", {
+  description: "The SDP Terms of Use version the admin read and accepted for the organization.",
+  example: { termsVersion: "2026-12-22", acceptTerms: true },
+});
 
 const ALERT_EMAIL_TOPICS_DESCRIPTION =
   "The alert email topics the caller turned off: `api_keys` (a key created, rotated or revoked), `custody_wallets` (a custody wallet created or removed) and `custody_policy` (a custody provider's policy refused a payment, a recurring collection or an Earn operation). Every other alert (membership, money movement, mainnet access, custody connections and the IP allowlist) is always sent to every admin.";

@@ -1,4 +1,5 @@
 import { type ComponentProps, type ComponentType, type LazyExoticComponent, lazy } from "react";
+import type { EarnCancelSection } from "./earn-cancel-section";
 import type { EarnDepositSection } from "./earn-deposit-section";
 import type { EarnWithdrawSection } from "./earn-withdraw-section";
 
@@ -51,6 +52,7 @@ export function splitSection<P extends object>(
 
 export type DepositSectionProps = ComponentProps<typeof EarnDepositSection>;
 export type WithdrawSectionProps = ComponentProps<typeof EarnWithdrawSection>;
+export type CancelSectionProps = ComponentProps<typeof EarnCancelSection>;
 
 /** The deposit section, split from the pages that open it. */
 export const earnDepositSection = splitSection<DepositSectionProps>(() =>
@@ -60,6 +62,11 @@ export const earnDepositSection = splitSection<DepositSectionProps>(() =>
 /** The withdraw section, split the same way. */
 export const earnWithdrawSection = splitSection<WithdrawSectionProps>(() =>
   import("./earn-withdraw-section").then((module) => module.EarnWithdrawSection)
+);
+
+/** The cancel section, split the same way. */
+export const earnCancelSection = splitSection<CancelSectionProps>(() =>
+  import("./earn-cancel-section").then((module) => module.EarnCancelSection)
 );
 
 /**
@@ -75,8 +82,13 @@ export function preloadEarnWithdrawSection(): void {
   earnWithdrawSection.preload().catch(() => undefined);
 }
 
+/** Loads the cancel section's code ahead of its first open (`preloadEarnDepositSection`). */
+export function preloadEarnCancelSection(): void {
+  earnCancelSection.preload().catch(() => undefined);
+}
+
 /**
- * Loads both sections' code once the browser is idle, on a page where a member who can act may
+ * Loads the sections' code once the browser is idle, on a page where a member who can act may
  * open one.
  *
  * @returns Cancels the load if it has not started, for a page that leaves first.
@@ -85,6 +97,7 @@ export function preloadEarnSectionsWhenIdle(): () => void {
   const start = () => {
     preloadEarnDepositSection();
     preloadEarnWithdrawSection();
+    preloadEarnCancelSection();
   };
   if (typeof window.requestIdleCallback === "function") {
     const handle = window.requestIdleCallback(start, { timeout: 2000 });

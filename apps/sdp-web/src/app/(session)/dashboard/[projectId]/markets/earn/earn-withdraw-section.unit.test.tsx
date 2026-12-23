@@ -93,9 +93,6 @@ const reservePosition = () =>
     tokenValue: "40",
   });
 
-/** A position whose every share sits in a queued request's escrow. */
-const escrowed = () => position({ shares: "0", withdrawableShares: "0", tokenValue: "0" });
-
 /** A position that holds its par intermediate, `free` of it redeemable now. */
 function intermediatePosition(free: string): EarnVaultPosition {
   return position({
@@ -1209,7 +1206,7 @@ describe("Earn withdraw review", () => {
       "Estimated proceeds",
       "You accept less",
       "Payment can start after",
-      "Get shares back after",
+      "Can cancel after",
       "Paid to",
       "Solana network fee",
       "Account rent",
@@ -1220,10 +1217,10 @@ describe("Earn withdraw review", () => {
     expect(screen.queryByText("No fee")).toBeNull();
     // Under review, the dates count from now: 3 days, then the 5-day window to fill.
     expect(row("Payment can start after")).toBe(utc("2026-12-13T12:00:00.000Z"));
-    expect(row("Get shares back after")).toBe(utc("2026-12-18T12:00:00.000Z"));
+    expect(row("Can cancel after")).toBe(utc("2026-12-18T12:00:00.000Z"));
     expect(
       screen.getByText(
-        "Your shares are set aside while the provider completes the withdrawal. If it doesn't, you can get your shares back after the date shown."
+        "Your shares are reserved until payment. If the withdrawal expires, cancel it to get your shares back."
       )
     ).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1240,136 +1237,7 @@ describe("Earn withdraw review", () => {
     );
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
     expect(row("Payment can start after")).toBe("Not published");
-    expect(row("Get shares back after")).toBe("Not published");
-  });
-});
-
-describe("Earn get shares back", () => {
-  const recovery: OperationOption = {
-    id: "recover_expired_escrow:request",
-    label: "Recover expired escrowed shares",
-    settlement: "instant",
-    estimatedSeconds: null,
-    mechanism: "recover_expired_escrow",
-    amount: { mint: SHARES, value: "10" },
-    minimum: { mint: SHARES, value: "10" },
-  };
-
-  /** SDP's answer to Get shares back: the recovery on record beside the exit still open. */
-  function recoveryChoice(options: OperationOption[] = [recovery, directRoute]): Operation {
-    return withdrawal({
-      intent: {
-        kind: "earn.withdraw",
-        positionId: "position",
-        amount: { kind: "all" },
-        slippageBps: 50,
-      },
-      nextAction: { type: "select_option" },
-      terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options },
-    });
-  }
-
-  it("prepares All as it opens, takes the lone recovery, then waits for its own press", async () => {
-    const user = userEvent.setup();
-    const choice = recoveryChoice();
-    const prepared = withdrawal({
-      ...choice,
-      actionId: "recovery",
-      version: 2,
-      nextAction: { type: "submit" },
-      terms: { ...choice.terms, fees: WALLET_FEES, selectedOptionId: recovery.id },
-    });
-    mocks.withdraw.mockResolvedValue(choice);
-    mocks.refresh.mockResolvedValue(prepared);
-    renderWithdraw({ recover: {}, initialPosition: escrowed() });
-    expect(screen.getByRole("region", { name: "Get shares back" })).toBeDefined();
-    // Nothing to fill in: SDP prepares All as the section opens.
-    expect(screen.queryByLabelText("Amount")).toBeNull();
-    expect(screen.getByText("Preparing the terms")).toBeDefined();
-    expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
-      { positionId: "position", amount: { kind: "all" }, slippageBps: 50 },
-      expect.any(String)
-    );
-    // The member asked for the shares, so SDP's one recovery is prepared for review.
-    expect(await screen.findByRole("button", { name: "Get shares back" })).toBeDefined();
-    expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
-      "operation",
-      { actionId: "action", version: 1, optionId: recovery.id },
-      expect.any(String)
-    );
-    expect(row("You get back")).toBe("10.00 shares");
-    expect(row("Returned to")).toBe("Treasury");
-    expect(mocks.submit).not.toHaveBeenCalled();
-    mocks.submit.mockResolvedValue(
-      withdrawal({
-        ...prepared,
-        status: "submitted",
-        nextAction: { type: "wait", reason: "Confirming" },
-      })
-    );
-    await user.click(screen.getByRole("button", { name: "Get shares back" }));
-    expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
-      "operation",
-      { actionId: "recovery", version: 2 },
-      expect.any(String)
-    );
-    // Its toast reads Returning shares from here; the section closes.
-    expect(handedOff().operation.status).toBe("submitted");
-    expect(mocks.onClose).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the terms it prepared when a later read stops valuing the position", async () => {
-    const choice = recoveryChoice();
-    mocks.withdraw.mockResolvedValue(choice);
-    mocks.refresh.mockResolvedValue(
-      withdrawal({
-        ...choice,
-        actionId: "recovery",
-        version: 2,
-        nextAction: { type: "submit" },
-        terms: { ...choice.terms, fees: WALLET_FEES, selectedOptionId: recovery.id },
-      })
-    );
-    const { rerender } = renderWithdraw({ recover: {}, initialPosition: escrowed() });
-    expect(await screen.findByRole("button", { name: "Get shares back" })).toBeDefined();
-    // A recovery asks for every share, so a read that counts in shares leaves its terms be.
-    const unvalued = position({ shares: "0", withdrawableShares: "0", tokenValue: undefined });
-    rerender(withdraw({ recover: {}, initialPosition: unvalued }));
-    expect(screen.getByRole("button", { name: "Get shares back" })).toBeDefined();
-    expect(row("You get back")).toBe("10.00 shares");
-    expect(mocks.withdraw).toHaveBeenCalledOnce();
-  });
-
-  it("leaves the choice to the member when SDP offers more than one recovery", async () => {
-    const release: OperationOption = {
-      id: "release_current_redemption:request",
-      label: "Release current pending redemption",
-      settlement: "instant",
-      estimatedSeconds: null,
-      mechanism: "release_current_redemption",
-    };
-    mocks.withdraw.mockResolvedValue(recoveryChoice([recovery, release, directRoute]));
-    renderWithdraw({ recover: {}, initialPosition: escrowed() });
-    const routes = within(await screen.findByRole("group", { name: "Choose how to withdraw" }));
-    await act(async () => {});
-    expect(routes.getAllByRole("button")).toHaveLength(3);
-    expect(mocks.refresh).not.toHaveBeenCalled();
-    // A route still to be chosen names only where the money stands.
-    expect(labels()).toEqual(["From"]);
-    expect(row("From")).toBe("Treasury");
-  });
-
-  it("shows the API's refusal when nothing is recoverable yet, and retries the same request", async () => {
-    const user = userEvent.setup();
-    mocks.withdraw.mockRejectedValue(new Error("Withdrawals are unavailable right now."));
-    renderWithdraw({ recover: {}, initialPosition: escrowed() });
-    expect(await screen.findByText("Withdrawals are unavailable right now.")).toBeDefined();
-    // The API stores no 400, so the same key prepares afresh once the escrow expires.
-    await user.click(review());
-    expect(mocks.withdraw).toHaveBeenCalledTimes(2);
-    expect(mocks.withdraw.mock.calls[1]).toEqual(mocks.withdraw.mock.calls[0]);
-    expect(mocks.refresh).not.toHaveBeenCalled();
-    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(row("Can cancel after")).toBe("Not published");
   });
 });
 

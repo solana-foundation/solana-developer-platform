@@ -236,14 +236,26 @@ export function assertOwnerTokenUsable(
   requiredAmount?: bigint
 ): { amount: bigint; frozen: false } {
   if (!account) {
-    throw new SdpHastraError(code, `${label} does not exist.`);
+    throw new SdpHastraError(
+      code,
+      `${label} does not exist.`,
+      code === "DEPOSIT_REFUSED" && requiredAmount !== undefined
+        ? { depositShortfall: { mint, kind: "missing_token_account" } }
+        : undefined
+    );
   }
   const decoded = decodeTokenAccount(account, label, mint, owner);
   if (decoded.frozen) {
     throw new SdpHastraError(code, `${label} is frozen and cannot move tokens.`);
   }
   if (requiredAmount !== undefined && decoded.amount < requiredAmount) {
-    throw new SdpHastraError(code, `${label} does not hold the requested amount.`);
+    throw new SdpHastraError(
+      code,
+      `${label} does not hold the requested amount.`,
+      code === "DEPOSIT_REFUSED" && requiredAmount !== undefined
+        ? { depositShortfall: { mint, kind: "insufficient_balance" } }
+        : undefined
+    );
   }
   return { amount: decoded.amount, frozen: false };
 }

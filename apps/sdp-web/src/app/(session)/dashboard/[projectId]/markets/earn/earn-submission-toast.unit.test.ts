@@ -33,7 +33,7 @@ function submitted(changes: Partial<Operation> = {}): Operation {
 const depositing: EarnSectionOutcome = {
   tone: "pending",
   title: "Deposit of 250 USDC requested",
-  note: "Veda counts it once it reads it onchain. You can leave this page.",
+  note: "Waiting for Veda to confirm your deposit. You can leave this page.",
 };
 
 const OWNER_SIGNATURE = {
@@ -94,7 +94,7 @@ describe("earnSubmissionToast", () => {
     expect(earnSubmissionToast(submitted(), depositing, LIVE, FORMAT)).toEqual({
       stage: "moving",
       title: "Deposit of 250 USDC requested",
-      note: "Veda counts it once it reads it onchain. You can leave this page.",
+      note: "Waiting for Veda to confirm your deposit. You can leave this page.",
       action: undefined,
     });
   });

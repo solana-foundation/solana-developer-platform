@@ -2,6 +2,7 @@
 
 import type { Operation } from "@sdp/types/operations";
 import { useSyncExternalStore } from "react";
+import { movementRecoveryRoute } from "./earn-movement-status";
 
 /**
  * The deposits and withdrawals this tab submitted whose toast still follows them. A section hands
@@ -122,7 +123,8 @@ export function useEarnSubmissions(): readonly EarnSubmission[] {
 
 /**
  * Whether SDP is moving a deposit into the strategy, or a withdrawal from one of its positions,
- * that this tab submitted. Redeeming intermediate tokens has its own record action.
+ * that this tab submitted. Redeeming intermediate tokens and cancelling a withdrawal each have
+ * their own record action.
  *
  * @param strategyId - The record's strategy.
  * @param positionIds - Its positions, which a withdrawal names.
@@ -131,8 +133,9 @@ export function useEarnSubmissions(): readonly EarnSubmission[] {
 export function useEarnSubmissionsMoving(
   strategyId: string,
   positionIds: ReadonlySet<string>
-): { deposit: boolean; withdraw: boolean; redeem: boolean } {
+): { cancel: boolean; deposit: boolean; withdraw: boolean; redeem: boolean } {
   const followed = useEarnSubmissions();
+  let cancel = false;
   let deposit = false;
   let withdraw = false;
   let redeem = false;
@@ -141,11 +144,12 @@ export function useEarnSubmissionsMoving(
     const { intent } = operation;
     if (intent.kind === "earn.deposit" && intent.strategyId === strategyId) deposit = true;
     if (intent.kind === "earn.withdraw" && positionIds.has(intent.positionId)) {
-      if (intent.amount.kind === "intermediate") redeem = true;
+      if (movementRecoveryRoute(operation) !== undefined) cancel = true;
+      else if (intent.amount.kind === "intermediate") redeem = true;
       else withdraw = true;
     }
   }
-  return { deposit, withdraw, redeem };
+  return { cancel, deposit, withdraw, redeem };
 }
 
 /** Test seam: the submissions followed now. */

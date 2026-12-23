@@ -17,6 +17,7 @@ const OWNER = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const SOURCE = getBase58Decoder().decode(new Uint8Array(64).fill(1));
 const DESTINATION = getBase58Decoder().decode(new Uint8Array(64).fill(2));
 const OTHER = getBase58Decoder().decode(new Uint8Array(64).fill(3));
+const OTHER_DESTINATION = getBase58Decoder().decode(new Uint8Array(64).fill(4));
 const ctx: EarnRuntimeContext = {
   environment: "production",
   env: {
@@ -171,10 +172,41 @@ describe("WisdomTree shared settlement capability", () => {
 
   it.each([403, 404])("keeps an inaccessible or unrecorded order pending (%i)", async (status) => {
     connect(order(), status);
-    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+    const result = await client().readProviderSettlement(ctx, deposit);
+    expect(result).toMatchObject({
       destinationSignature: null,
       phase: "processing",
       observation: { reason: "not_visible", httpStatus: status },
+    });
+    expect(result.expectedAmount).toBeUndefined();
+  });
+
+  it("answers each of one wallet's open purchases from its own order alone", async () => {
+    const second = { ...deposit, sourceSignature: OTHER };
+    const orders = new Map([[SOURCE, order()]]);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/o/token/")
+        return Response.json({ access_token: "token", expires_in: 600 });
+      const found = orders.get(pathname.replace("/api/orders/hash/", ""));
+      return found ? Response.json(found) : Response.json({}, { status: 404 });
+    });
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: DESTINATION,
+    });
+    expect(await client().readProviderSettlement(ctx, second)).toMatchObject({
+      destinationSignature: null,
+      observation: { reason: "not_visible", httpStatus: 404 },
+    });
+    orders.set(OTHER, {
+      ...order(),
+      conversion_order_hash: OTHER,
+      deposit_hash: OTHER,
+      issuer_order_hash: OTHER_DESTINATION,
+    });
+    expect(await client().readProviderSettlement(ctx, second)).toMatchObject({
+      sourceSignature: OTHER,
+      destinationSignature: OTHER_DESTINATION,
     });
   });
 

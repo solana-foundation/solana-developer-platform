@@ -301,6 +301,11 @@ export interface VedaQueuedWithdrawalRequest {
   status: Exclude<VedaQueuedWithdrawalRequestStatus, "closedOrUnknown">;
 }
 
+/** A cancellation and the live request it takes back, both from one read. */
+export interface VedaQueuedWithdrawalCancelPlan extends VedaInstructionPlan {
+  request: VedaQueuedWithdrawalRequest;
+}
+
 export type VedaQueuedWithdrawalRequestLookup =
   | {
       requestAddress: Address;

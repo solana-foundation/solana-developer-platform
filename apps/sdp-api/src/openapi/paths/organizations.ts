@@ -2,6 +2,7 @@ import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
 import { errorResponseSchema, orgIdParamSchema } from "@/openapi/schemas/base";
 import {
+  acceptTermsRequestSchema,
   createOrganizationRequestSchema,
   requestMainnetAccessRequestSchema,
   sendFeedbackRequestSchema,
@@ -12,6 +13,7 @@ import {
   createOrganizationResponse,
   mainnetAccessResponse,
   organizationResponse,
+  organizationTermsResponse,
   sendFeedbackResponse,
 } from "./responses";
 
@@ -140,6 +142,27 @@ export function registerOrganizationPaths(registry: OpenAPIRegistry) {
       200: { description: "Request sent", content: jsonContent(mainnetAccessResponse) },
       ...errorResponses(errorResponseSchema, [401, 403, 409, 500, 503], {
         409: "No request is on file or the original email was already sent.",
+      }),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/organizations/{orgId}/terms-acceptance",
+    tags: ["Organizations"],
+    summary: "Accept the Terms of Use",
+    operationId: "acceptTerms",
+    description:
+      "Records that a signed-in admin accepted the current SDP Terms of Use for the organization. Accepting the same version again changes nothing.",
+    security: [{ clerkBearerAuth: [] }],
+    request: {
+      params: z.object({ orgId: orgIdParamSchema }),
+      body: { required: true, content: jsonContent(acceptTermsRequestSchema) },
+    },
+    responses: {
+      200: { description: "Terms accepted", content: jsonContent(organizationTermsResponse) },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 409, 500], {
+        409: "`termsVersion` isn't the current version. `details.currentTermsVersion` names it.",
       }),
     },
   });

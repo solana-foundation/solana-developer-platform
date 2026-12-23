@@ -240,7 +240,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         createPostgresEarnMovementsRepository(db),
         { ...tenant, projectId },
         [],
-        new Map(),
+        { holdings: [], live: new Map() },
         Date.parse("2026-09-16T00:00:00Z")
       );
     await db.execute("UPDATE earn_movements SET created_at = ? WHERE id = ?", [

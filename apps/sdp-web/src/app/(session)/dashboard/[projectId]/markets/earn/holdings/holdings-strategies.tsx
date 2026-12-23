@@ -237,12 +237,15 @@ function HoldingsStrategyRowView({
   const { position, strategy } = row;
   const asset = earnStrategyAsset(strategy);
   const stated = position !== undefined && !position.unrecorded && position.count > 0;
+  const awaitsPayout = position?.awaitsPayout === true;
   const unavailable =
     position === undefined ||
     position.unrecorded === true ||
-    (position.count > 0 && position.value === undefined);
+    (position.count > 0 && position.value === undefined && !awaitsPayout);
   let held = "—";
-  if (stated) {
+  if (awaitsPayout) {
+    held = t("DashboardMarkets.treasury.positionPendingUnpriced");
+  } else if (stated) {
     held = asset
       ? formatTokenValue(position.value, asset.mint, locale)
       : formatProviderAmount(position.value, locale);
@@ -260,7 +263,11 @@ function HoldingsStrategyRowView({
       strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
-        <span className="block whitespace-normal wrap-anywhere">{held}</span>
+        <span
+          className={cn("block whitespace-normal wrap-anywhere", awaitsPayout && "text-tertiary")}
+        >
+          {held}
+        </span>
         {unavailable ? (
           <span className="block truncate text-tertiary">
             {t("DashboardMarkets.treasury.positionValueUnavailable")}

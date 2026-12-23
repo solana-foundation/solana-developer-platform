@@ -3,7 +3,9 @@
 import { Suspense, useState } from "react";
 import { EarnActionSectionSkeleton } from "./earn-action-section";
 import {
+  type CancelSectionProps,
   type DepositSectionProps,
+  earnCancelSection,
   earnDepositSection,
   earnWithdrawSection,
   type SplitSection,
@@ -41,4 +43,9 @@ export function LazyEarnDepositSection(props: DepositSectionProps) {
 /** The withdraw section, split the same way. */
 export function LazyEarnWithdrawSection(props: WithdrawSectionProps) {
   return <SplitSectionMount section={earnWithdrawSection} sectionProps={props} />;
+}
+
+/** The cancel section, split the same way. */
+export function LazyEarnCancelSection(props: CancelSectionProps) {
+  return <SplitSectionMount section={earnCancelSection} sectionProps={props} />;
 }

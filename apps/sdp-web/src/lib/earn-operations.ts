@@ -3,6 +3,7 @@
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import { withWithdrawalsTakenBack } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import {
   earnQueryKeys,
   isEarnFilteredMovementKey,
@@ -165,11 +166,11 @@ export function observeInEarnFeed(
 }
 
 /**
- * Walk only active work, all of it or one strategy's; terminal history is one explicit page at a
- * time.
+ * Walk only active work, all of it or one strategy's or wallet's; terminal history is one explicit
+ * page at a time.
  */
 export async function walkActiveOperations(
-  narrowing: Pick<EarnOperationsQuery, "kind" | "strategyId"> = {}
+  narrowing: Pick<EarnOperationsQuery, "kind" | "strategyId" | "walletId" | "ownerAddress"> = {}
 ): Promise<Operation[]> {
   const operations: Operation[] = [];
   const seen = new Set<string>();
@@ -190,6 +191,28 @@ export async function walkActiveOperations(
   throw new Error("Earn operation pagination exceeded its safety limit");
 }
 
+/** The most operations one read can name. */
+const OPERATIONS_PER_READ = 100;
+
+/** Reads the operations named, in as many requests as they take. */
+async function readOperations(ids: readonly string[]): Promise<Operation[]> {
+  const signal = AbortSignal.timeout(10_000);
+  const batches = Array.from({ length: Math.ceil(ids.length / OPERATIONS_PER_READ) }, (_, index) =>
+    ids.slice(index * OPERATIONS_PER_READ, (index + 1) * OPERATIONS_PER_READ)
+  );
+  const pages = await Promise.all(
+    batches.map((batch) =>
+      earnDashboardClient.operations(
+        { operationIds: batch.join(","), limit: OPERATIONS_PER_READ },
+        signal
+      )
+    )
+  );
+  if (pages.some(({ nextCursor }) => nextCursor !== null))
+    throw new Error("Incomplete operation observation");
+  return pages.flatMap(({ operations }) => operations);
+}
+
 const operationObservers = new WeakMap<
   ReturnType<typeof useSWRConfig>["cache"],
   EarnOperationObserver
@@ -200,29 +223,28 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   if (existing) return existing;
   const observer = new EarnOperationObserver({
     visible: () => !document.hidden,
-    read: async (ids) => {
-      const page = await earnDashboardClient.operations(
-        { operationIds: ids.join(","), limit: 100 },
-        AbortSignal.timeout(10_000)
-      );
-      if (page.nextCursor !== null) throw new Error("Incomplete operation observation");
-      return page.operations;
+    read: (ids) => {
+      // SAFETY: only the feed writes this key, always with an EarnOperationsFeed.
+      const feed = cache.get(earnQueryKeys.operations())?.data as EarnOperationsFeed | undefined;
+      return readOperations(withWithdrawalsTakenBack(ids, feed?.operations));
     },
+    // Written in one tick, so one draw shows it all: a toast reads its operation and a list reads
+    // the feed, and neither may show an ending before the other.
     publish: async (operations) => {
-      await Promise.all(
-        operations.map((operation) =>
+      await Promise.all([
+        ...operations.map((operation) =>
           mutate<Operation>(
             earnQueryKeys.operation(operation.id),
             (current) => preferredObservation(current, operation),
             { revalidate: false }
           )
-        )
-      );
-      await mutate<EarnOperationsFeed>(
-        earnQueryKeys.operations(),
-        (current) => (current ? observeInEarnFeed(current, operations) : current),
-        { revalidate: false }
-      );
+        ),
+        mutate<EarnOperationsFeed>(
+          earnQueryKeys.operations(),
+          (current) => (current ? observeInEarnFeed(current, operations) : current),
+          { revalidate: false }
+        ),
+      ]);
     },
     reportProgress: async (progress) => {
       await mutate<EarnObservationProgress>(earnQueryKeys.operationProgress(), progress, {
@@ -311,10 +333,14 @@ export function useEarnOperations() {
       ended: recordEnded(previous?.ended ?? [], previous?.operations ?? [], observed),
     };
   }
-  const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
-    refreshInterval: OPERATIONS_POLL_MS,
-    revalidateOnFocus: true,
-  });
+  const { data, error, isLoading, mutate } = useSWR<EarnOperationsFeed, Error>(
+    key,
+    () => readFeed(),
+    {
+      refreshInterval: OPERATIONS_POLL_MS,
+      revalidateOnFocus: true,
+    }
+  );
   async function loadMore(): Promise<void> {
     const cursor = currentFeed()?.nextCursor;
     const { generation, stage } = currentPaging();
@@ -361,6 +387,8 @@ export function useEarnOperations() {
   return {
     operations: data?.operations,
     activeIds: data?.activeIds,
+    /** A failed refresh can leave stale operations in SWR. Older pages are independent. */
+    activeError: error,
     /** What the feed watched end, kept after it lets those rows go (`EarnOperationsFeed`). */
     ended: data?.ended,
     error:

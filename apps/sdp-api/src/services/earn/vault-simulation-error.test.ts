@@ -7,6 +7,49 @@ const partnerFeePayer = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const callerProvided = { kind: "caller-provided", feePayer: partnerFeePayer } as const;
 
 describe("describeVaultSimulationError", () => {
+  it.each([walletPays, { kind: "provider-executed" } as const, callerProvided])(
+    "identifies the SOL payer for $kind",
+    (fee) => {
+      const payer =
+        fee.kind === "caller-provided"
+          ? { payer: "feePayer", feePayer: partnerFeePayer }
+          : { payer: "owner" };
+      for (const error of [
+        "AccountNotFound",
+        "InsufficientFundsForFee",
+        "InvalidAccountForFee",
+        { InsufficientFundsForRent: { account_index: 0 } },
+      ]) {
+        expect(describeVaultSimulationError(error, fee).refusal).toEqual({
+          reason: "insufficient_sol",
+          ...payer,
+        });
+        expect(describeVaultSimulationError(error, sponsored)).toMatchObject({ fault: "sponsor" });
+        expect(describeVaultSimulationError(error, sponsored).refusal).toBeUndefined();
+      }
+    }
+  );
+
+  it.each([
+    { InsufficientFundsForRent: { account_index: 3 } },
+    { InstructionError: [0, { Custom: 3012 }] },
+    { InstructionError: [0, { Custom: 1 }] },
+  ])("does not guess a funding reason for %j", (error) => {
+    expect(describeVaultSimulationError(error, walletPays).refusal).toBeUndefined();
+  });
+
+  it.each([
+    ["VaultDepositCapReached", 7062],
+    ["DepositExceedsCap", 6050],
+  ] as const)("recognizes %s when capacity changes after quoting", (name, code) => {
+    const log = `Program log: AnchorError occurred. Error Code: ${name}. Error Number: ${code}. Error Message: Deposit cap exceeded.`;
+    const error = { InstructionError: [0, { Custom: code }] };
+    expect(describeVaultSimulationError(error, walletPays, [log]).refusal).toEqual({
+      reason: "deposit_limit_exceeded",
+    });
+    expect(describeVaultSimulationError(error, walletPays, []).refusal).toBeUndefined();
+  });
+
   it("tells a wallet-pays customer their wallet has no SOL on AccountNotFound", () => {
     const { message, fault, raw } = describeVaultSimulationError("AccountNotFound", walletPays);
     expect(message).toContain("the wallet holds no SOL");
@@ -27,7 +70,8 @@ describe("describeVaultSimulationError", () => {
   });
 
   it("uses neutral fee-payer wording when the fee mode is unknown", () => {
-    const { message, fault } = describeVaultSimulationError("AccountNotFound");
+    const { message, fault, refusal } = describeVaultSimulationError("AccountNotFound");
+    expect(refusal).toEqual({ reason: "insufficient_sol" });
     expect(message).toContain("the fee payer holds no SOL");
     expect(fault).toBe("caller");
   });
@@ -56,7 +100,7 @@ describe("describeVaultSimulationError", () => {
     // older runtimes a non-system payer: the copy must hold for both.
     const wallet = describeVaultSimulationError("InvalidAccountForFee", walletPays);
     expect(wallet.message).toBe(
-      "the wallet cannot pay the network fee. Send SOL to the wallet and retry."
+      "the wallet cannot pay the network fee. Check that the fee payer is a signing wallet and has enough SOL for fees. Then try again."
     );
     expect(wallet.raw).toBe('"InvalidAccountForFee"');
     expect(wallet.fault).toBe("caller");
@@ -71,7 +115,9 @@ describe("describeVaultSimulationError", () => {
     expect(partner.message).toContain(
       `the provided fee payer (${partnerFeePayer}) cannot pay the network fee`
     );
-    expect(partner.message).toContain("Fund the fee payer and retry.");
+    expect(partner.message).toContain(
+      "Check that the fee payer is a signing wallet and has enough SOL for fees. Then try again."
+    );
     expect(partner.fault).toBe("caller");
 
     const neutral = describeVaultSimulationError("InvalidAccountForFee");
@@ -161,7 +207,13 @@ describe("describeVaultSimulationError", () => {
         describeVaultSimulationError(error, walletPays, [
           `Program log: AnchorError thrown in programs/kvault/src/operations/vault_operations.rs:325. Error Code: ${name}. Error Number: ${code}. Error Message: Amount below minimum.`,
         ])
-      ).toEqual({ message, standalone: true, raw: JSON.stringify(error), fault: "caller" });
+      ).toEqual({
+        message,
+        standalone: true,
+        raw: JSON.stringify(error),
+        fault: "caller",
+        refusal: { reason: "provider_refused" },
+      });
     });
 
     it("reads a provider-defined code from the program's own AnchorError log line", () => {
@@ -442,6 +494,12 @@ describe("log-refined instruction failures", () => {
     const { message, fault } = describeVaultSimulationError(custom1, callerProvided, rentLogs);
     expect(message).toContain(`the provided fee payer (${partnerFeePayer})`);
     expect(message).toContain("0.001918899 more");
+    expect(describeVaultSimulationError(custom1, callerProvided, rentLogs).refusal).toEqual({
+      reason: "insufficient_sol",
+      payer: "feePayer",
+      feePayer: partnerFeePayer,
+      shortfall: "0.001918899",
+    });
     expect(message).toContain("Fund the fee payer and retry.");
     expect(fault).toBe("caller");
   });

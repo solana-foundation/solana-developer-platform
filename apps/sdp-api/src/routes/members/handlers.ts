@@ -1,3 +1,4 @@
+import { type OrganizationTerms, SDP_TERMS } from "@sdp/types/mainnet-access";
 import { INVITATION_STATUSES, INVITEE_NOT_ALLOWED_REASON } from "@sdp/types/organizations";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
 import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
@@ -5,6 +6,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
+import { hasAcceptedTerms } from "@/db/repositories/organization-terms.repository";
 import { createOrganizationRepository } from "@/db/repositories/repository-factory";
 import {
   AppError,
@@ -14,6 +16,7 @@ import {
   notFound,
   unauthorized,
 } from "@/lib/errors";
+import { isOrganizationAdmitted } from "@/lib/production-entitlement";
 import { created, noContent, success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
 import { requireHumanActor } from "@/middleware/human-session";
@@ -140,14 +143,25 @@ interface PendingInvitationRow {
 
 export const getCurrentMember = async (c: AppContext) => {
   const { organizationId, userId } = resolveActor(c);
-  const member = await createOrganizationRepository(c.env).findActiveMember({
-    organizationId,
-    userId,
-  });
+  const [member, accepted] = await Promise.all([
+    createOrganizationRepository(c.env).findActiveMember({ organizationId, userId }),
+    hasAcceptedTerms(getDb(c.env), organizationId, SDP_TERMS.version),
+  ]);
   if (!member) {
     throw unauthorized("Organization membership is inactive");
   }
-  return success(c, { memberId: member.memberId, userId, organizationId, role: member.role });
+  const isTestAutomation = c.get("organizationEntitlements")?.testAutomationOrg === true;
+  const terms: OrganizationTerms = {
+    version: SDP_TERMS.version,
+    acceptanceRequired: !accepted && !isTestAutomation && isOrganizationAdmitted(c),
+  };
+  return success(c, {
+    memberId: member.memberId,
+    userId,
+    organizationId,
+    role: member.role,
+    terms,
+  });
 };
 
 export const listMembers = async (c: AppContext) => {

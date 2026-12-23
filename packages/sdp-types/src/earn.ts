@@ -99,6 +99,21 @@ export function suggestedEarnPayoutMint(
   return earnSwapSourceTokens(cluster).some((token) => token.mint === first) ? first : null;
 }
 
+/** Provider quote issues with a specific preparation remedy. */
+export const DEPOSIT_CAP_EXCEEDED = "DEPOSIT_CAP_EXCEEDED";
+export const INSUFFICIENT_WITHDRAWAL_LIQUIDITY = "INSUFFICIENT_WITHDRAWAL_LIQUIDITY";
+
+/** Shared preparation refusals. Eligibility and route availability retain their own details. */
+export const EARN_PREPARATION_REFUSAL = {
+  sol: "insufficient_sol",
+  tokens: "insufficient_token_balance",
+  depositLimit: "deposit_limit_exceeded",
+  withdrawalLimit: "withdrawal_limit_exceeded",
+  provider: "provider_refused",
+} as const satisfies Record<string, Lowercase<string>>;
+export type EarnPreparationRefusal =
+  (typeof EARN_PREPARATION_REFUSAL)[keyof typeof EARN_PREPARATION_REFUSAL];
+
 /**
  * `details.reason` of the 400 a withdrawal answers when it can't pay out in the requested
  * stablecoin. `details.cause` says why, one of {@link EARN_PAYOUT_SWAP_CAUSES}. The same
@@ -449,6 +464,10 @@ export const EARN_OWNER_SCAN_TERMINAL_STATUSES = [
   "completed",
   "held",
 ] as const satisfies readonly EarnOwnerTransactionScanStatus[];
+/** Any unrecorded build may explain a live balance change, including a held receipt. */
+export const EARN_OWNER_UNRECORDED_STATUSES = EARN_OWNER_SCAN_STATUSES.filter(
+  (status) => status !== "completed"
+);
 /** A matched receipt not yet in the ledger withholds earnings; a held one does for good. */
 export const EARN_OWNER_WITHHOLDING_STATUSES = [
   ...EARN_OWNER_RECEIPT_STATUSES,
@@ -823,6 +842,27 @@ export const EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES = [
 ] as const;
 export type EarnVaultWithdrawalRequestStatus =
   (typeof EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)[number];
+
+/** Who settles a delayed withdrawal, as `earn_vault_withdrawal_requests.mechanism` stores it. */
+export type EarnVaultWithdrawalMechanism = "solver_queue" | "operator_redemption";
+
+/**
+ * The one status each provider's request can be cancelled from: an operator redemption for as
+ * long as it is open, a solver's queued request only once its payment window has passed.
+ */
+export const EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS = {
+  operator_redemption: "pending",
+  solver_queue: "expired_cancelable",
+} as const satisfies Record<EarnVaultWithdrawalMechanism, EarnVaultWithdrawalRequestStatus>;
+
+/**
+ * A solver cancellation attempt can precede its action row in either state.
+ * For a closed escrow, only the matching finalized signature can recover it.
+ */
+export const EARN_SOLVER_CANCEL_ATTEMPT_REQUEST_STATUSES = [
+  EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS.solver_queue,
+  "cancelled",
+] as const satisfies readonly EarnVaultWithdrawalRequestStatus[];
 
 /** Requests that never change again: paid, cancelled, or never landed. */
 export const EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES = [

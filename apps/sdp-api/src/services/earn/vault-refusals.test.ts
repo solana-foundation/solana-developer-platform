@@ -1,5 +1,6 @@
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcTimeoutError, RpcUnavailableError, SdpRpcError } from "@sdp/rpc/errors";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
 
@@ -18,6 +19,8 @@ class TestProviderError extends Error {
  */
 const STATUS_BY_CODE = {
   INVALID_AMOUNT: 400,
+  DEPOSIT_LIMIT_EXCEEDED: 400,
+  WITHDRAWAL_LIMIT_EXCEEDED: 400,
   DEPOSIT_REFUSED: 400,
   WITHDRAW_REFUSED: 400,
   REDEMPTION_REFUSED: 400,
@@ -49,6 +52,38 @@ describe("rethrowVaultProviderFailure", () => {
     }
   });
 
+  it.each([
+    ["DEPOSIT_LIMIT_EXCEEDED", "deposit_limit_exceeded"],
+    ["WITHDRAWAL_LIMIT_EXCEEDED", "withdrawal_limit_exceeded"],
+    ["WITHDRAW_REFUSED", "provider_refused"],
+  ])("normalizes a %s build refusal", (code, reason) => {
+    expect(() =>
+      rethrowVaultProviderFailure(new TestProviderError(code, "Try another amount."))
+    ).toThrow(expect.objectContaining({ statusCode: 400, details: { reason } }));
+  });
+
+  it("requires a direct deposit and the proven source mint before attributing a shortfall", () => {
+    const mint = WELL_KNOWN_TOKENS.USDC.mints.mainnet.address;
+    const error = Object.assign(
+      new TestProviderError("DEPOSIT_REFUSED", "Missing deposit source"),
+      {
+        depositShortfall: { kind: "missing_token_account", mint },
+      }
+    );
+    expect(() => rethrowVaultProviderFailure(error, mint)).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        details: { reason: "insufficient_token_balance", mint, cause: "missing_token_account" },
+      })
+    );
+    expect(() => rethrowVaultProviderFailure(error)).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        details: { reason: "provider_refused" },
+      })
+    );
+  });
+
   it("carries a provider refusal's own sentence to the caller", () => {
     expect(() =>
       rethrowVaultProviderFailure(
@@ -59,6 +94,7 @@ describe("rethrowVaultProviderFailure", () => {
         code: "BAD_REQUEST",
         statusCode: 400,
         message: "provider refused the request",
+        details: { reason: "provider_refused" },
       })
     );
   });
@@ -75,7 +111,8 @@ describe("rethrowVaultProviderFailure", () => {
       expect.objectContaining({
         code: "CONFLICT",
         statusCode: 409,
-        message: "The queued withdrawal no longer exists or is already closed",
+        message: "This withdrawal can't be cancelled now. SDP keeps tracking its outcome.",
+        details: { reason: "operation_not_cancellable" },
       })
     );
   });

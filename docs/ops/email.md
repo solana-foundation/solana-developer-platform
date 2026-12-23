@@ -2,7 +2,7 @@
 
 > **Maintainers only.**
 
-SDP sends email through Iterable, the Foundation's sender for its email domains. Today that covers the mainnet access request email to SDP operators (HOO-2427), copied to Slack, and admin alerts (HOO-2299).
+SDP sends email through Iterable, the Foundation's sender for its email domains. Today that covers the mainnet access request email to SDP operators (HOO-2427), copied to Slack, admin alerts (HOO-2299) and the updated terms email, sent once per organization and version from the terms' `enforcedFrom` date (Back office operations, `terms-notice-check`, counts who it has yet to reach).
 
 ## How it works
 

@@ -10,11 +10,9 @@ import {
   DropdownMenuTrigger,
 } from "@sdp/ui/dropdown-menu";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
-import { ToggleSwitch } from "@sdp/ui/toggle-switch";
 import {
   ArrowUpRightIcon,
   BookOpenIcon,
-  BugIcon,
   ChevronsUpDownIcon,
   LogOutIcon,
   type LucideIcon,
@@ -30,7 +28,6 @@ import { usePathname } from "next/navigation";
 import { docsHref } from "@/components/dashboard-nav";
 import { UserAvatar } from "@/components/user-avatar";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import { useNetworkDebug } from "@/contexts/network-debug-context";
 import { THEME_PREFERENCES, type ThemePreference, useTheme } from "@/contexts/theme-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
@@ -44,7 +41,7 @@ import { userDisplayName } from "@/lib/user-display-name";
 
 // The sidebar footer: one profile row that carries the signed-in identity and
 // opens the account menu — account settings, the colour theme, API docs,
-// feedback, the API debug-log switch, and sign out.
+// feedback, and sign out.
 const MENU_ITEM_CLASS = "gap-2.5 font-normal";
 
 export function SidebarUserMenu({ collapsed }: { collapsed: boolean }) {
@@ -149,7 +146,6 @@ export function SidebarUserMenu({ collapsed }: { collapsed: boolean }) {
             <ArrowUpRightIcon className="size-4 shrink-0 text-tertiary" />
           </a>
         </DropdownMenuItem>
-        <NetworkDebugMenuItem />
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className={MENU_ITEM_CLASS}
@@ -171,10 +167,10 @@ const THEME_PREFERENCE_PRESENTATIONS = {
   dark: { icon: MoonIcon, labelKey: "DashboardCustody.themeDark" },
 } as const satisfies Record<ThemePreference, { icon: LucideIcon; labelKey: MessageKey }>;
 
-// The colour theme as one row, like the debug switch beside it: the label on
-// the left and a three-icon segmented control on the right. Each segment sets
-// its preference directly; selecting the row itself (keyboard) cycles to the
-// next one. Neither closes the menu, so the change is visible where it was made.
+// The colour theme as one row: the label on the left and a three-icon
+// segmented control on the right. Each segment sets its preference directly;
+// selecting the row itself (keyboard) cycles to the next one. Neither closes
+// the menu, so the change is visible where it was made.
 function ThemeMenuItem() {
   const t = useTranslations();
   const { preference, setPreference } = useTheme();
@@ -221,39 +217,6 @@ function ThemeMenuItem() {
           );
         })}
       </span>
-    </DropdownMenuItem>
-  );
-}
-
-// The API debug-log switch. The row is the control — selecting it flips the
-// state without closing the menu — and the switch inside it is an inert visual
-// so the menu item stays the only interactive element.
-function NetworkDebugMenuItem() {
-  const t = useTranslations();
-  const { available, enabled, setEnabled } = useNetworkDebug();
-
-  if (!available) {
-    return null;
-  }
-  return (
-    <DropdownMenuItem
-      role="menuitemcheckbox"
-      aria-checked={enabled}
-      className={MENU_ITEM_CLASS}
-      onSelect={(event) => {
-        event.preventDefault();
-        setEnabled(!enabled);
-      }}
-    >
-      <BugIcon className="size-4 shrink-0 text-secondary" />
-      <span className="min-w-0 flex-1">{t("Shared.SharedComponents.apiDebugLogs")}</span>
-      <ToggleSwitch
-        checked={enabled}
-        onChange={setEnabled}
-        tabIndex={-1}
-        aria-hidden="true"
-        className="pointer-events-none h-5 w-9 data-[state=checked]:[&>span]:translate-x-4 [&>span]:size-4"
-      />
     </DropdownMenuItem>
   );
 }

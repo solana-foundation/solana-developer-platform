@@ -1,4 +1,5 @@
 import type { EarnVaultDirectProvider, EarnVaultPositionSnapshot } from "@sdp/earn/types";
+import { observeRpcRead } from "@sdp/rpc/read-context";
 import type { EarnPositionsResponse } from "@sdp/types/earn-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -209,8 +210,9 @@ describe("wallet position reads", () => {
     });
     await settleSeededMovements(positionId);
     readVaultPositions.mockImplementation(
-      async (_ctx: unknown, input: { owner: string; providerReferences: string[] }) =>
-        input.providerReferences.map((providerReference) => ({
+      async (_ctx: unknown, input: { owner: string; providerReferences: string[] }) => {
+        observeRpcRead({ method: "getMultipleAccounts" }, { result: { context: { slot: 200 } } });
+        return input.providerReferences.map((providerReference) => ({
           providerReference,
           owner: input.owner,
           cluster: "devnet",
@@ -219,7 +221,8 @@ describe("wallet position reads", () => {
           tokenValue: "0",
           tokenMint: USDC,
           shareMint: SHARE,
-        }))
+        }));
+      }
     );
 
     // The observing read closes the holding and omits it immediately.
@@ -227,6 +230,12 @@ describe("wallet position reads", () => {
     expect(first.status).toBe(200);
     await expect(first.json()).resolves.toMatchObject({ data: { positions: [] } });
     expect(await closedAtOf(positionId)).not.toBeNull();
+    expect(
+      await getDb(env).queryMany(
+        "SELECT shares, newest_slot::text AS slot FROM earn_position_observations WHERE position_id = ?",
+        [positionId]
+      )
+    ).toEqual([{ shares: "0", slot: "200" }]);
 
     const second = await get(`/v1/earn/positions?sourceType=address&ownerAddress=${OWNER_A}`);
     await expect(second.json()).resolves.toMatchObject({ data: { positions: [] } });
@@ -241,8 +250,9 @@ describe("wallet position reads", () => {
       label: "USDC vault",
     });
     readVaultPositions.mockImplementation(
-      async (_ctx: unknown, input: { owner: string; providerReferences: string[] }) =>
-        input.providerReferences.map((providerReference) => ({
+      async (_ctx: unknown, input: { owner: string; providerReferences: string[] }) => {
+        observeRpcRead({ method: "getMultipleAccounts" }, { result: { context: { slot: 200 } } });
+        return input.providerReferences.map((providerReference) => ({
           providerReference,
           owner: input.owner,
           cluster: "devnet",
@@ -251,7 +261,8 @@ describe("wallet position reads", () => {
           tokenValue: "0",
           tokenMint: USDC,
           shareMint: SHARE,
-        }))
+        }));
+      }
     );
 
     const response = await get(`/v1/earn/positions?sourceType=address&ownerAddress=${OWNER_A}`);

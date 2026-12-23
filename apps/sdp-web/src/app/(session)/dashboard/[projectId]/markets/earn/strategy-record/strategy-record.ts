@@ -9,22 +9,29 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import type { EarnVaultDepositAvailability } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
+  type EarnMovement,
+  type EarnMovementWord,
   earnMovementStatus,
+  earnWithdrawalPositionIds,
   isEarnMovement,
   isEarnMovementInFlight,
+  movementSettlement,
   movementTokenAmount,
+  type ProviderRequestState,
+  providerRequestState,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import { pendingExitAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import {
   earnStrategyRateValue,
   earnStrategyReferenceKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
-import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import {
-  awaitsProviderRequest,
-  earnWithdrawalPositionIds,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
+  type EarnVaultTotal,
+  totalEarnVaultHoldings,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import {
   type HoldingsAllocationPosition,
+  hasPendingExit,
   holdingsEarnedPending,
   isOpenVaultPosition,
   strategyPositionValue,
@@ -113,6 +120,7 @@ export interface StrategyRecordPositionInput extends HoldingsAllocationPosition 
   provider: string;
   providerReference: string;
   createdAt: string | null;
+  periodStartedAt?: string;
   costBasis: string | null;
   earned: string | null;
 }
@@ -156,7 +164,9 @@ export type StrategyRecordState =
       readonly kind: "withdrawing";
       /** Withdrawals under way. */
       readonly count: number;
-      /** What they take out, when every one names a token amount in one mint. */
+      /** How the newest one reads in every list. */
+      readonly word: EarnMovementWord;
+      /** What they take out, asked or quoted, when every one has an amount in one mint. */
       readonly amount: RecordAmount | undefined;
     }
   | { readonly kind: "active" }
@@ -253,28 +263,18 @@ export function strategyRecordWithdrawals(
   operations: readonly Operation[] | undefined,
   strategy: Pick<HoldingsStrategy, "id">,
   positionIds: ReadonlySet<string>
-): Operation[] {
+): EarnMovement[] {
   return (operations ?? []).filter(
-    (operation) =>
+    (operation): operation is EarnMovement =>
       isEarnMovementInFlight(operation) &&
       isStrategyCustodyWithdrawal(operation, strategy, positionIds)
   );
 }
 
-/** Where a provider withdrawal request stands, as the record's Withdrawal requests block says. */
+/** Where a pending withdrawal stands, as the record's Withdrawal requests block says. */
 export type StrategyRecordRequestState =
-  /** Its payment window ended unpaid (`expired_cancelable`): its shares can come back. */
-  | "ready"
-  /** Its shares are set aside and the provider has not paid (`awaitsProviderRequest`). */
-  | "waiting"
-  /**
-   * It closed with no outcome SDP could identify yet (`closed_or_unknown`): paid or returned,
-   * so the record promises neither.
-   */
-  | "checking"
-  /** Its shares are on their way back (`cancelling`). */
-  | "returning"
-  /** The request was cancelled and its shares came back, with no payout (Shares returned). */
+  | ProviderRequestState
+  /** It was cancelled, with no payout. */
   | "returned";
 
 /** The order the block lists requests in: the one that needs someone first. */
@@ -286,7 +286,7 @@ const REQUEST_STATE_ORDER: readonly StrategyRecordRequestState[] = [
   "returned",
 ];
 
-/** One provider withdrawal request out of the project's holding in the strategy. */
+/** One withdrawal the provider holds, or held, out of the project's holding in the strategy. */
 export interface StrategyRecordRequest {
   readonly operation: Operation;
   readonly state: StrategyRecordRequestState;
@@ -297,28 +297,13 @@ export interface StrategyRecordRequest {
    * (ready) or when it was asked (returned). Undefined until SDP observes the request.
    */
   readonly date: string | undefined;
-  /** The position its shares are set aside from, while it is still open: Get shares back's. */
-  readonly positionId: string | undefined;
 }
 
-/**
- * A request's state: the request's own last recorded status while its withdrawal settles, as
- * the API projects it (`result.withdrawalRequest`), never a deadline compared with a clock.
- */
-function providerRequestState(operation: Operation): StrategyRecordRequestState | undefined {
-  if (awaitsProviderRequest(operation)) {
-    switch (operation.result?.withdrawalRequest?.status) {
-      case "expired_cancelable":
-        return "ready";
-      case "cancelling":
-        return "returning";
-      case "closed_or_unknown":
-        return "checking";
-      default:
-        return "waiting";
-    }
-  }
-  return isEarnMovement(operation) && earnMovementStatus(operation).word === "sharesReturned"
+/** A request's state while its provider holds it (`providerRequestState`), then its return. */
+function recordRequestState(operation: Operation): StrategyRecordRequestState | undefined {
+  const open = providerRequestState(operation);
+  if (open !== undefined) return open;
+  return isEarnMovement(operation) && movementSettlement(operation) === "returned"
     ? "returned"
     : undefined;
 }
@@ -347,10 +332,9 @@ function providerRequestDate(
 }
 
 /**
- * The provider withdrawal requests out of the project's holding in the strategy: one whose
- * payment window ended unpaid first, then those waiting on payment, those whose outcome SDP is
- * still checking, those returning their shares and those whose shares came back, each newest
- * first.
+ * The withdrawals the provider holds, or held, out of the project's holding in the strategy: one
+ * whose payment window ended unpaid first, then those waiting on payment, those whose outcome SDP
+ * is still checking, those being cancelled and those cancelled, each newest first.
  *
  * @param operations - The shared feed's operations and the ones it watched end.
  * @param strategy - The record's strategy.
@@ -360,33 +344,25 @@ function providerRequestDate(
 export function strategyRecordRequests(
   operations: readonly Operation[] | undefined,
   strategy: Pick<HoldingsStrategy, "id">,
-  positions: readonly Pick<StrategyRecordPositionInput, "id" | "custodyWalletId" | "closedAt">[]
+  positions: readonly Pick<StrategyRecordPositionInput, "id" | "custodyWalletId">[]
 ): StrategyRecordRequest[] {
   const walletByPosition = new Map(
     positions.map(({ id, custodyWalletId }) => [id, custodyWalletId])
   );
   const positionIds = new Set(walletByPosition.keys());
-  const openPositionIds = new Set(
-    positions.filter(({ closedAt }) => closedAt === null).map(({ id }) => id)
-  );
   const requests: StrategyRecordRequest[] = [];
   for (const operation of operations ?? []) {
     if (!isStrategyCustodyWithdrawal(operation, strategy, positionIds)) continue;
-    const state = providerRequestState(operation);
+    const state = recordRequestState(operation);
     if (state === undefined) continue;
-    const named = earnWithdrawalPositionIds(operation);
     const source = operation.result?.source;
     const walletId =
       source !== undefined && "walletId" in source
         ? source.walletId
-        : named.map((id) => walletByPosition.get(id)).find((id) => id !== undefined);
-    requests.push({
-      operation,
-      state,
-      walletId,
-      date: providerRequestDate(operation, state),
-      positionId: named.find((id) => openPositionIds.has(id)),
-    });
+        : earnWithdrawalPositionIds(operation)
+            .map((id) => walletByPosition.get(id))
+            .find((id) => id !== undefined);
+    requests.push({ operation, state, walletId, date: providerRequestDate(operation, state) });
   }
   // A stable sort keeps the feed's newest-first order within each state.
   return requests.sort(
@@ -463,8 +439,24 @@ function signedSum(values: readonly (string | null)[]): string | undefined {
   return sumSignedDecimalAmounts(values);
 }
 
+/** A total as the record states it. */
+function totalFigure(total: EarnVaultTotal): RecordFigure<string> {
+  switch (total.kind) {
+    case "known":
+      return figure(total.value);
+    case "awaitsPayout":
+      return SETTLING;
+    case "unread":
+      return UNREAD;
+    default: {
+      const exhaustive: never = total;
+      throw new Error(`Unhandled holdings total: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
 /**
- * Each wallet's part of the open positions given, largest first.
+ * Each wallet's part of the open positions given, largest first, in one order while they refresh.
  *
  * @param positions - The strategy's open positions.
  * @param incoming - Deposits on their way, by wallet (`strategyRecordIncoming`).
@@ -482,27 +474,23 @@ function recordWallets(
     if (group) group.push(position);
     else byWallet.set(position.custodyWalletId, [position]);
   }
-  const wallets = [...byWallet].map(([walletId, held]): StrategyRecordWallet => {
-    const values = held.map(earnVaultHoldingValue);
-    let value: RecordFigure<string> = UNREAD;
-    if (refreshing) value = PENDING;
-    else if (values.every((amount) => amount !== undefined)) {
-      const sum = sumDecimalStrings(values);
-      if (sum !== undefined) value = figure(sum);
-    }
-    return {
-      walletId,
-      value,
-      earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
-      since: earliestDate(held.map((position) => position.createdAt)),
-      incoming: incoming.get(walletId) ?? [],
-    };
-  });
-  return sortByOptionalDecimal(
+  const wallets = [...byWallet].map(([walletId, held]) => ({
+    walletId,
+    held,
+    total: totalEarnVaultHoldings(held),
+  }));
+  const largestFirst = sortByOptionalDecimal(
     wallets,
-    ({ value }) => (value.kind === "value" ? value.value : undefined),
+    ({ total }) => (total.kind === "known" ? total.value : undefined),
     "descending"
   );
+  return largestFirst.map(({ walletId, held, total }) => ({
+    walletId,
+    value: refreshing ? PENDING : totalFigure(total),
+    earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
+    since: earliestDate(held.map((position) => position.periodStartedAt ?? position.createdAt)),
+    incoming: incoming.get(walletId) ?? [],
+  }));
 }
 
 type StrategySummaryRead = Pick<
@@ -546,7 +534,8 @@ function withheldCostBasis(
  * Earned and net principal for the strategy, by the rule the summaries follow: a figure the
  * latest full read states (net principal also while a targeted read withholds it:
  * `withheldCostBasis`), else refreshing while the API withholds it only for a settlement
- * (`holdingsEarnedPending`), else unread.
+ * (`holdingsEarnedPending`), else unread. Neither is stated without a position its provider holds
+ * (`hasPendingExit`), which the value beside them counts.
  */
 function ledgerFigures(
   reads: Pick<
@@ -565,7 +554,9 @@ function ledgerFigures(
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
   if (reads.positionsError) return { earned: UNREAD, deposited: UNREAD };
   if (reads.refreshing) return { earned: PENDING, deposited: PENDING };
-  const total = strategyTokenTotal(reads.summary, strategy, tokenMint);
+  const total = hasPendingExit(open)
+    ? undefined
+    : strategyTokenTotal(reads.summary, strategy, tokenMint);
   const costBasis = total?.costBasis ?? withheldCostBasis(reads, open, tokenMint);
   const key = earnStrategyReferenceKey(strategy.provider, strategy.providerReference);
   const waiting = holdingsEarnedPending({
@@ -621,6 +612,7 @@ export function strategyRecordHoldings(
   const pending = reads.refreshing || (position.unrecorded && reads.witnessPending);
   let value: RecordFigure<string> = UNREAD;
   if (pending) value = PENDING;
+  else if (position.awaitsPayout) value = SETTLING;
   else if (!position.unrecorded && position.value !== undefined) value = figure(position.value);
 
   const shareCounts = open.map((held) => held.shares);
@@ -657,17 +649,19 @@ export function strategyRecordHoldings(
 export function strategyRecordState(
   availability: EarnVaultDepositAvailability,
   holdings: StrategyRecordHoldings,
-  withdrawals: readonly Operation[]
+  withdrawals: readonly EarnMovement[]
 ): StrategyRecordState {
-  if (withdrawals.length > 0) {
-    // A withdrawal of shares or of everything names no token amount until its payout lands.
-    const amounts = withdrawals.map(movementTokenAmount);
-    const totals = amounts.every((amount) => amount !== undefined)
-      ? amountsByMint(amounts)
-      : undefined;
+  const [newest] = withdrawals;
+  if (newest !== undefined) {
+    // One its provider prices as it pays still names what it asked for in a token.
+    const amounts = withdrawals.map(
+      (withdrawal) => pendingExitAmount(withdrawal) ?? movementTokenAmount(withdrawal)
+    );
+    const totals = amounts.every((amount) => amount != null) ? amountsByMint(amounts) : undefined;
     return {
       kind: "withdrawing",
       count: withdrawals.length,
+      word: earnMovementStatus(newest).word,
       amount: totals?.length === 1 ? totals[0] : undefined,
     };
   }

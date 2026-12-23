@@ -70,22 +70,56 @@ export function parseSdpTermsMarkdown(markdown: string): SdpTermsSection[] {
  * The SDP Terms of Use: the text the public `/terms` page and the mainnet access request
  * (HOO-2427) show, and the version the API records when an organization accepts them. A request
  * naming any other version is refused, so an admin always agrees to this text. Legal's text is
- * binding in English, so it is not a translated catalog.
+ * binding in English, so it is not a translated catalog. An organization that accepted an earlier
+ * version is asked again (`OrganizationTerms`).
  *
- * Changing a word means a new `version`: `apps/sdp-api/src/services/sdp-terms.test.ts` pins each
+ * Changing a word means a new `version` and a new `enforcedFrom`: `apps/sdp-api/src/services/sdp-terms.test.ts` pins each
  * version to a hash of its text.
  */
 export const SDP_TERMS: {
   version: string;
   title: string;
   effectiveDate: string;
+  /**
+   * The instant (UTC) this version is enforced from: the dashboard then holds every organization
+   * that has not accepted it, and the API Worker emails their admins. Before it, an admin can
+   * already accept at `ACCEPT_TERMS_PATH`. Leave a few days, so both apps serve the version first.
+   * Null enforces nothing and emails nobody.
+   */
+  enforcedFrom: string | null;
   sections: readonly SdpTermsSection[];
 } = {
-  version: "2026-11-03",
+  version: "2026-12-22",
   title: "Terms of Use",
-  effectiveDate: "Last Modified: November 3, 2026",
+  effectiveDate: "Last Modified: December 22, 2026",
+  enforcedFrom: "2027-01-04T17:00:00.000Z",
   sections: parseSdpTermsMarkdown(SDP_TERMS_MARKDOWN),
 };
+
+/** Whether the current terms are enforced at `now` (`SDP_TERMS.enforcedFrom`). */
+export function isTermsAcceptanceEnforced(now: Date): boolean {
+  return SDP_TERMS.enforcedFrom !== null && Date.parse(SDP_TERMS.enforcedFrom) <= now.getTime();
+}
+
+/** Where an admin accepts the current terms for their organization; the updated-terms email links it. */
+export const ACCEPT_TERMS_PATH = "/accept-terms";
+
+/** {@link ACCEPT_TERMS_PATH} for one Clerk organization, which the page makes active first. */
+export function acceptTermsHref(clerkOrganizationId: string): string {
+  return `${ACCEPT_TERMS_PATH}?${new URLSearchParams({ organization: clerkOrganizationId })}`;
+}
+
+/** Where the caller's organization stands with the current terms, on `GET /v1/members/me`. */
+export const organizationTermsSchema = z.object({
+  /** The version the API holds current, `SDP_TERMS.version`. */
+  version: z.string(),
+  /**
+   * True until an admin accepts that version. False too for an organization waiting for mainnet on
+   * a deployment that serves only mainnet: it accepts the terms with its request.
+   */
+  acceptanceRequired: z.boolean(),
+});
+export type OrganizationTerms = z.infer<typeof organizationTermsSchema>;
 
 /**
  * The Solana Foundation's email domain. A mainnet request names its Foundation contact (PRO-2481)

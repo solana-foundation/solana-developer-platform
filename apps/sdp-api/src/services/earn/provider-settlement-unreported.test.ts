@@ -1,0 +1,414 @@
+import { resetWisdomTreeTokenCache } from "@sdp/earn/providers/wisdomtree/connect";
+import { runInClusterScope } from "@sdp/rpc/scope";
+import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
+import { EARN_MOVEMENT_DIRECTIONS, type EarnMovementDirection } from "@sdp/types/earn";
+import { providerReportStatusFromData } from "@sdp/types/earn-provider-orders";
+import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
+import { getBase58Decoder } from "@solana/kit";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDb } from "@/db/client";
+import { getLogger } from "@/runtime/logger";
+import {
+  enableCorroboratingTestRpc,
+  installClusterRpcResponder,
+  type JsonRpcResult,
+} from "@/test/helpers/cluster-rpc";
+import {
+  WISDOMTREE_ORDER_FUND as FUND,
+  seedOpenWisdomTreeOrder,
+} from "@/test/helpers/earn-provider-orders";
+import { env } from "@/test/helpers/env";
+import { seedDefaultProjects } from "@/test/helpers/projects";
+import { seedTestDatabase } from "@/test/mocks/db";
+import { reconcileEarnProviderOrders } from "./provider-settlement.service";
+
+const ORG = "org_wt_unreported";
+const USER = "usr_wt_unreported";
+const PROJECT = "prj_wt_unreported_production";
+const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+const CONNECT = "https://api.wisdomtreeconnect.com";
+
+const signatureOf = (byte: number) => getBase58Decoder().decode(new Uint8Array(64).fill(byte));
+const SOURCE = signatureOf(1);
+const DELIVERY = signatureOf(2);
+const SECOND_SOURCE = signatureOf(3);
+const SECOND_DELIVERY = signatureOf(4);
+/** A credit to the same wallet that no SDP order paid for. */
+const UNRELATED = signatureOf(5);
+
+const rpc = installClusterRpcResponder();
+/** Connect's answer per source hash. A hash without one is a 404, as for another tenant's order. */
+const orders = new Map<string, { status: number; body: Record<string, string | null> }>();
+const orderReads: string[] = [];
+/** Statuses for the next logins, in order. A login without one succeeds. */
+const failedLogins: number[] = [];
+let logins = 0;
+const receipts = new Map<string, JsonRpcResult>();
+
+beforeEach(async () => {
+  resetWisdomTreeTokenCache();
+  orders.clear();
+  receipts.clear();
+  orderReads.length = 0;
+  failedLogins.length = 0;
+  logins = 0;
+  enableCorroboratingTestRpc();
+  rpc.respond("getTransaction", ({ params }) => ({
+    result: receipts.get(String(params[0])) ?? null,
+  }));
+  const solana = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== CONNECT) return solana(input, init);
+    if (url.pathname === "/o/token/") {
+      logins += 1;
+      return Response.json(
+        { access_token: "test-only", expires_in: 300 },
+        { status: failedLogins.shift() ?? 200 }
+      );
+    }
+    orderReads.push(`${init?.method} ${url.pathname}`);
+    const answer = orders.get(url.pathname.replace("/api/orders/hash/", ""));
+    return Response.json(answer?.body ?? { message: "No matching order" }, {
+      status: answer?.status ?? 404,
+    });
+  };
+
+  await seedTestDatabase(env);
+  const db = getDb(env);
+  await db.batch([
+    db
+      .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
+      .bind(ORG, "WT unreported", "wt-unreported", "enterprise", "active"),
+    db
+      .prepare("INSERT INTO users (id, email, email_verified, status) VALUES (?, ?, 1, 'active')")
+      .bind(USER, "wt-unreported@example.com"),
+  ]);
+  await seedDefaultProjects(db, {
+    organizationId: ORG,
+    createdBy: USER,
+    members: [],
+    ids: { sandbox: "prj_wt_unreported_sandbox", production: PROJECT },
+  });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+/** An order whose source transaction is final and whose delivery SDP has not seen. */
+async function openOrder(direction: EarnMovementDirection, source = SOURCE) {
+  const { movementId, read } = await seedOpenWisdomTreeOrder({
+    organizationId: ORG,
+    projectId: PROJECT,
+    ownerAddress: OWNER,
+    direction,
+    source,
+    amount: "100",
+  });
+  receipts.set(source, {
+    slot: 41,
+    transaction: {
+      signatures: [source],
+      message: { accountKeys: [], instructions: [], recentBlockhash: OWNER },
+    },
+    meta: { err: null, fee: 5000, preBalances: [], postBalances: [] },
+  });
+
+  const setTime = (column: string, age: string) =>
+    getDb(env)
+      .prepare(
+        `UPDATE earn_movements SET ${column} = sdp_format_timestamp(now() - ?::interval) WHERE id = ?`
+      )
+      .bind(age, movementId)
+      .run();
+  return {
+    read,
+    report: async () => providerReportStatusFromData((await read()).provider_data),
+    /** Poll once with the source final for `age`, and the last check long enough ago to be due. */
+    pollAfter: async (age: string) => {
+      await setTime("chain_finalized_at", age);
+      await setTime("reconciliation_attempted_at", "2 hours");
+      await poll();
+    },
+    pollWithLastCheck: async (age: string) => {
+      await setTime("reconciliation_attempted_at", age);
+      await poll();
+    },
+  };
+}
+
+function poll() {
+  const runtime = {
+    ...env,
+    WISDOMTREE_API_KEY: JSON.stringify({
+      clientId: "wt-unreported-test",
+      clientSecret: "test-only",
+      username: "reader",
+      password: "test-only",
+    }),
+  };
+  return runInClusterScope({ projectId: null, environment: "production" }, () =>
+    reconcileEarnProviderOrders(runtime)
+  );
+}
+
+/** A finalized transaction minting whole shares to the owner. */
+async function credit(signature: string, tokens: number) {
+  const { mint, decimals } = FUND;
+  const program = SPL_TOKEN_PROGRAMS["token-2022"];
+  receipts.set(signature, {
+    slot: 42,
+    transaction: {
+      signatures: [signature],
+      message: {
+        recentBlockhash: OWNER,
+        accountKeys: [
+          {
+            pubkey: await deriveAssociatedTokenAddress(OWNER, mint, program),
+            signer: false,
+            writable: true,
+          },
+        ],
+        instructions: [{ programId: program, parsed: { type: "mintToChecked", info: {} } }],
+      },
+    },
+    meta: {
+      err: null,
+      fee: 5000,
+      preBalances: [0],
+      postBalances: [0],
+      preTokenBalances: [],
+      postTokenBalances: [
+        {
+          accountIndex: 0,
+          mint,
+          owner: OWNER,
+          uiTokenAmount: {
+            amount: `${tokens}${"0".repeat(decimals)}`,
+            decimals,
+            uiAmount: null,
+            uiAmountString: String(tokens),
+          },
+        },
+      ],
+      innerInstructions: [],
+    },
+  });
+}
+
+/** Connect's own view of a purchase for 100 USDC. */
+function reported(source: string, delivery: string, status = "Settled") {
+  return {
+    status: 200,
+    body: {
+      exchange_code: FUND.exchangeCode,
+      token_contract_address: FUND.mint,
+      blockchain: "Solana",
+      trade_type: "Purchase",
+      order_type: "Primary",
+      settlement_currency: "2",
+      settlement_currency_name: "USDC",
+      settlement_wallet_address: OWNER,
+      status,
+      conversion_order_hash: source,
+      deposit_hash: source,
+      issuer_order_hash: delivery,
+      token_amount: "100",
+      net_value: "100",
+    },
+  };
+}
+
+/** Transactions read from Solana; each is corroborated by two nodes. */
+const solanaReads = () =>
+  rpc.requests.filter(({ method }) => method !== "getGenesisHash").map(({ params }) => params[0]);
+
+const OPEN = {
+  status: "confirmed",
+  settled_at: null,
+  shares_out: null,
+  token_amount_settled: null,
+};
+
+describe("an order the provider does not report", () => {
+  it("never settles from a matching credit alone, and lets the order decide once it is reported", async () => {
+    const order = await openOrder("deposit");
+    await credit(DELIVERY, 100);
+    // A purchase made outside SDP credits the wallet exactly as this order's delivery does.
+    await credit(UNRELATED, 100);
+
+    await order.pollAfter("1 hour");
+    expect(await order.read()).toMatchObject(OPEN);
+    expect(await order.report()).toBe("expected");
+    await order.pollAfter("25 hours");
+    expect(await order.read()).toMatchObject(OPEN);
+    expect(await order.report()).toBe("unreported");
+    expect(solanaReads()).toEqual([]);
+
+    orders.set(SOURCE, reported(SOURCE, DELIVERY));
+    await order.pollAfter("26 hours");
+    expect(await order.report()).toBe("expected");
+    expect(solanaReads()).toEqual([DELIVERY, DELIVERY, SOURCE, SOURCE]);
+    expect(await order.read()).toMatchObject({
+      status: "finalized",
+      provider_data: { providerSettlement: { destinationSignature: DELIVERY, amount: "100" } },
+    });
+  });
+
+  it("settles one wallet's two open deposits each from its own order, never both from one receipt", async () => {
+    const first = await openOrder("deposit");
+    const second = await openOrder("deposit", SECOND_SOURCE);
+    await credit(DELIVERY, 100);
+    await credit(SECOND_DELIVERY, 100);
+
+    await poll();
+    expect([await first.read(), await second.read()]).toMatchObject([OPEN, OPEN]);
+    expect(solanaReads()).toEqual([]);
+
+    orders.set(SOURCE, reported(SOURCE, DELIVERY));
+    await first.pollAfter("25 hours");
+    expect(await first.read()).toMatchObject({ status: "finalized", shares_out: "100" });
+    await second.pollAfter("25 hours");
+    expect(await second.read()).toMatchObject(OPEN);
+    expect(await second.report()).toBe("unreported");
+
+    orders.set(SECOND_SOURCE, reported(SECOND_SOURCE, DELIVERY));
+    await expect(second.pollAfter("26 hours")).rejects.toThrow(
+      "Earn provider settlement reconciliation failed"
+    );
+    expect(await second.read()).toMatchObject(OPEN);
+
+    orders.set(SECOND_SOURCE, reported(SECOND_SOURCE, SECOND_DELIVERY));
+    await second.pollAfter("27 hours");
+    expect(await second.read()).toMatchObject({
+      status: "finalized",
+      provider_data: { providerSettlement: { destinationSignature: SECOND_DELIVERY } },
+    });
+  });
+
+  it.each(EARN_MOVEMENT_DIRECTIONS)(
+    "marks a %s only after a day, then checks it hourly with one provider request",
+    async (direction) => {
+      const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
+      const marksLogged = () =>
+        warn.mock.calls.filter((call) =>
+          JSON.stringify(call).includes("earn_provider_order_unreported")
+        );
+      const order = await openOrder(direction);
+      await order.pollAfter("23 hours 58 minutes");
+      expect(await order.report()).toBe("expected");
+      expect(marksLogged()).toEqual([]);
+
+      await order.pollAfter("24 hours 1 minute");
+      const marked = await order.read();
+      expect(await order.report()).toBe("unreported");
+      expect(marksLogged()).toHaveLength(1);
+
+      orderReads.length = 0;
+      await order.pollWithLastCheck("55 minutes");
+      expect(orderReads).toEqual([]);
+      await order.pollWithLastCheck("61 minutes");
+      expect(orderReads).toEqual([`GET /api/orders/hash/${SOURCE}`]);
+      expect(solanaReads()).toEqual([]);
+      // The first mark stands: later checks write and log nothing new.
+      expect(await order.read()).toMatchObject({
+        updated_at: marked.updated_at,
+        provider_data: marked.provider_data,
+      });
+      expect(marksLogged()).toHaveLength(1);
+    }
+  );
+
+  it("goes by the latest answer, so one late 404 marks even an order it has seen", async () => {
+    const order = await openOrder("deposit");
+    orders.set(SOURCE, reported(SOURCE, DELIVERY, "Order Received"));
+    await order.pollAfter("25 hours");
+    expect(await order.report()).toBe("expected");
+
+    orders.delete(SOURCE);
+    await order.pollWithLastCheck("61 seconds");
+    expect(await order.report()).toBe("unreported");
+
+    // The delivery is out, but SDP only looks again an hour after that 404.
+    orders.set(SOURCE, reported(SOURCE, DELIVERY));
+    await credit(DELIVERY, 100);
+    await order.pollWithLastCheck("10 minutes");
+    expect(await order.read()).toMatchObject(OPEN);
+    await order.pollWithLastCheck("61 minutes");
+    expect(await order.read()).toMatchObject({ status: "finalized", shares_out: "100" });
+  });
+
+  it("never marks an order SDP is refused, so lost access stays overdue", async () => {
+    const order = await openOrder("deposit");
+    orders.set(SOURCE, { status: 403, body: { message: "Not allowed for this user" } });
+    await order.pollAfter("25 hours");
+    expect(orderReads).toEqual([`GET /api/orders/hash/${SOURCE}`]);
+    expect(await order.report()).toBe("expected");
+    expect(await order.read()).toMatchObject(OPEN);
+  });
+
+  it.each([
+    { login: "first", order: null, reads: 0 },
+    { login: "replacement", order: { status: 401, body: {} }, reads: 1 },
+  ])(
+    "keeps an overdue order on minute checks while the $login login answers 404",
+    async ({ order: answer, reads }) => {
+      const order = await openOrder("deposit");
+      if (answer !== null) orders.set(SOURCE, answer);
+      // A cached token would skip the login under test.
+      const failNextLogin = () => {
+        resetWisdomTreeTokenCache();
+        failedLogins.push(...(answer === null ? [404] : [200, 404]));
+      };
+      failNextLogin();
+      await expect(order.pollAfter("25 hours")).rejects.toThrow(
+        "Earn provider settlement reconciliation failed"
+      );
+      expect(orderReads).toHaveLength(reads);
+      expect(await order.report()).toBe("expected");
+      expect(await order.read()).toMatchObject(OPEN);
+
+      const before = logins;
+      failNextLogin();
+      await expect(order.pollWithLastCheck("61 seconds")).rejects.toThrow(
+        "Earn provider settlement reconciliation failed"
+      );
+      expect(logins).toBeGreaterThan(before);
+      expect(await order.report()).toBe("expected");
+    }
+  );
+
+  it.each([
+    { answer: "a refused read", reply: { status: 403, body: {} } },
+    {
+      answer: "an order in progress",
+      reply: reported(SOURCE, DELIVERY, "Order Received"),
+    },
+    { answer: "a failed order", reply: reported(SOURCE, DELIVERY, "Failed") },
+  ])("drops the mark on $answer and goes back to checking every minute", async ({ reply }) => {
+    const order = await openOrder("deposit");
+    await order.pollAfter("25 hours");
+    expect(await order.report()).toBe("unreported");
+
+    orders.set(SOURCE, reply);
+    await order.pollWithLastCheck("61 minutes");
+    expect(await order.report()).toBe("expected");
+    expect(await order.read()).toMatchObject(OPEN);
+    orderReads.length = 0;
+    await order.pollWithLastCheck("61 seconds");
+    expect(orderReads).toHaveLength(1);
+  });
+
+  it.each(["a provider outage", "a failed login"])("keeps the mark through %s", async (failure) => {
+    const order = await openOrder("deposit");
+    await order.pollAfter("25 hours");
+    if (failure === "a failed login") {
+      resetWisdomTreeTokenCache();
+      failedLogins.push(404);
+    } else orders.set(SOURCE, { status: 500, body: {} });
+    await expect(order.pollWithLastCheck("61 minutes")).rejects.toThrow(
+      "Earn provider settlement reconciliation failed"
+    );
+    expect(await order.report()).toBe("unreported");
+    expect(await order.read()).toMatchObject(OPEN);
+  });
+});
