@@ -9,6 +9,7 @@ import {
   SelectExistingOrganizationPanel,
 } from "@/components/select-existing-organization-panel";
 import { termsAcceptanceGate } from "@/flags";
+import { hasOrganizationChoices } from "@/lib/organization-choices.server";
 import {
   requestMemberRole,
   requestOrganizationOwingTerms,
@@ -57,12 +58,18 @@ async function sdpAdmitsSession(): Promise<"admitted" | OrganizationRefusal> {
 }
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
-  const { orgId } = await getSdpAuth();
+  const { orgId, userId } = await getSdpAuth();
+  if (!userId) {
+    throw new Error("proxy.ts admits only signed-in people to the dashboard");
+  }
 
   if (!orgId) {
     return (
       <AuthPageShell action={null}>
-        <SelectExistingOrganizationPanel refusal={null} />
+        <SelectExistingOrganizationPanel
+          refusal={null}
+          hasChoices={await hasOrganizationChoices({ userId, refusedOrganizationId: null })}
+        />
       </AuthPageShell>
     );
   }
@@ -71,7 +78,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   if (admission !== "admitted") {
     return (
       <AuthPageShell action={null}>
-        <SelectExistingOrganizationPanel refusal={admission} />
+        <SelectExistingOrganizationPanel
+          refusal={admission}
+          hasChoices={await hasOrganizationChoices({ userId, refusedOrganizationId: orgId })}
+        />
       </AuthPageShell>
     );
   }

@@ -127,9 +127,31 @@ function entryCopy(
  */
 export function SelectExistingOrganizationPanel({
   refusal,
+  hasChoices,
 }: {
   refusal: OrganizationRefusal | null;
+  hasChoices: boolean;
 }) {
+  const t = useTranslations();
+  if (hasChoices) return <OrganizationChoices refusal={refusal} />;
+  return (
+    <section className="flex flex-col gap-8">
+      <EntryHeading {...entryCopy(refusal ?? "create", t)} />
+      <CreateOrganizationForm />
+    </section>
+  );
+}
+
+function EntryHeading({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h1 className="text-heading font-medium text-primary">{title}</h1>
+      <p className="text-body text-secondary">{description}</p>
+    </div>
+  );
+}
+
+function OrganizationChoices({ refusal }: { refusal: OrganizationRefusal | null }) {
   const t = useTranslations();
   const router = useRouter();
   const { userMemberships, userInvitations, setActive, isLoaded } = useOrganizationList({
@@ -156,10 +178,7 @@ export function SelectExistingOrganizationPanel({
 
   return (
     <section className="flex flex-col gap-8">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-heading font-medium text-primary">{copy.title}</h1>
-        <p className="text-body text-secondary">{copy.description}</p>
-      </div>
+      <EntryHeading {...copy} />
 
       <div
         className="flex flex-col gap-2"
