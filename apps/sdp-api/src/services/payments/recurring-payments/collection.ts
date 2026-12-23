@@ -14,10 +14,12 @@ import {
   hasRecoverableRecurringPaymentCollection,
   isCanceledRecurringPaymentStatus,
   isCollectableRecurringPaymentStatus,
+  isRecurringCollectionAttemptMetadata,
   isSuccessfulPaymentTransferStatus,
   type PaymentSubscriptionCollectionAttemptMetadata,
   type PaymentSubscriptionCollectionAttemptStatus,
   RECURRING_PAYMENT_COLLECTION_CONFIG,
+  type RecurringCollectionAttemptMetadata,
   type RecurringPaymentPauseReason,
 } from "@sdp/types/payments";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
@@ -201,8 +203,18 @@ function recoverableCollectionSignature(input: {
       });
 }
 
-function initialCollectionSource(
+/** A recurring payment's attempt metadata; a direct subscription's attempt never reaches here. */
+function recurringMetadataOf(
   metadata: PaymentSubscriptionCollectionAttemptMetadata
+): RecurringCollectionAttemptMetadata {
+  if (!isRecurringCollectionAttemptMetadata(metadata)) {
+    throw internalError("A direct subscription's collection attempt reached a recurring payment");
+  }
+  return metadata;
+}
+
+function initialCollectionSource(
+  metadata: RecurringCollectionAttemptMetadata
 ): RecurringCollectionSource {
   return metadata.source === "manual" || metadata.source === "automated"
     ? metadata.source
@@ -213,18 +225,18 @@ function initialCollectionMetadata(input: {
   recurringPaymentId: string;
   source: RecurringCollectionSource;
   initiatedByKeyId: string | null;
-}): PaymentSubscriptionCollectionAttemptMetadata {
+}): RecurringCollectionAttemptMetadata {
   return input.source === "manual"
     ? { ...input, source: "manual" }
     : { ...input, source: "automated" };
 }
 
 function retryCollectionMetadata(input: {
-  metadata: PaymentSubscriptionCollectionAttemptMetadata;
+  metadata: RecurringCollectionAttemptMetadata;
   transferId: string | null;
   error: string;
   retryAfterAt: string;
-}): PaymentSubscriptionCollectionAttemptMetadata {
+}): RecurringCollectionAttemptMetadata {
   return {
     source: "retry",
     recurringPaymentId: input.metadata.recurringPaymentId,
@@ -237,9 +249,9 @@ function retryCollectionMetadata(input: {
 }
 
 function linkedTransferCollectionMetadata(input: {
-  metadata: PaymentSubscriptionCollectionAttemptMetadata;
+  metadata: RecurringCollectionAttemptMetadata;
   transferId: string;
-}): PaymentSubscriptionCollectionAttemptMetadata {
+}): RecurringCollectionAttemptMetadata {
   return {
     source: "linked_transfer",
     recurringPaymentId: input.metadata.recurringPaymentId,
@@ -531,6 +543,10 @@ async function verifyRecurringPaymentCollection(input: {
   };
   const providerData = input.transfer.provider_data;
   const attemptMetadata = input.attempt.metadata;
+  // A direct subscription's attempt never proves a recurring payment's collection.
+  const attemptRecurringPaymentId = isRecurringCollectionAttemptMetadata(attemptMetadata)
+    ? attemptMetadata.recurringPaymentId
+    : null;
   const providerEvidenceMatches =
     providerData.recurringPaymentId === input.recurringPayment.id &&
     providerData.subscriptionId === input.subscription.id &&
@@ -541,7 +557,7 @@ async function verifyRecurringPaymentCollection(input: {
     input.attempt.due_at === input.dueAt &&
     input.attempt.token === input.recurringPayment.token &&
     input.attempt.amount === input.recurringPayment.amount &&
-    attemptMetadata.recurringPaymentId === input.recurringPayment.id &&
+    attemptRecurringPaymentId === input.recurringPayment.id &&
     (input.transfer.custody_wallet_id === null ||
       input.transfer.custody_wallet_id === input.recurringPayment.source_custody_wallet_id) &&
     input.transfer.wallet_id === input.recurringPayment.source_wallet_id &&
@@ -1369,7 +1385,7 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
   const failedAt = new Date().toISOString();
   const message = recurringPaymentErrorMessage(input.error);
   const metadata = retryCollectionMetadata({
-    metadata: input.attempt.metadata,
+    metadata: recurringMetadataOf(input.attempt.metadata),
     transferId: input.transfer?.id ?? null,
     ...collectionRetryMetadata(input.error),
   });
@@ -1424,7 +1440,7 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
         throw internalError("Confirmed collection is missing its transfer");
       }
       attemptMetadata = linkedTransferCollectionMetadata({
-        metadata: input.attempt.metadata,
+        metadata: recurringMetadataOf(input.attempt.metadata),
         transferId: input.transfer.id,
       });
     }
@@ -1526,7 +1542,7 @@ async function finalizeRecurringPaymentCollection(input: {
       signature: input.proof.signature,
       error: null,
       metadata: linkedTransferCollectionMetadata({
-        metadata: input.attempt.metadata,
+        metadata: recurringMetadataOf(input.attempt.metadata),
         transferId: input.transfer.id,
       }),
       updatedAt: finalizedAt,

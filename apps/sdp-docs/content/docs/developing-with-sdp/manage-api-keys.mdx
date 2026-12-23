@@ -31,7 +31,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `manage` | Create and edit records reversibly: drafts, pausing, canceling |
 | `execute` | Anything irreversible or that leaves SDP: onchain transactions, provider calls, moving money, and changing where money goes, such as a payout destination or a recurring amount |
 
-`manage` and `execute` each include the same module's `read`. Nothing else implies another action: `execute` doesn't include `manage`, and a grant on one module gives nothing on another. Some modules add verbs of their own. These are the actions a key can be granted on this deployment:
+`manage` and `execute` each include the same module's `read`. Nothing else implies another action: `execute` doesn't include `manage`, and a grant on one module gives nothing on another. Not every module has every verb: `subscriptions` has no `manage`, so drafting a plan and stopping a subscription need `subscriptions.execute`. Some modules add verbs of their own. These are the actions a key can be granted on this deployment:
 
 <ApiKeyGrantsTable />
 
@@ -64,17 +64,21 @@ SDP checks the scope each time it signs, together with the key's grants and whet
   before signing. To change the source, include both wallets in scope.
   Otherwise SDP returns `wallet_out_of_scope` before saving the change.
 
+For direct subscriptions the scope bounds the wallets that sign for them. A `selected` key may activate a subscription plan only when it lists both the plan's owner wallet and its collector wallet, and may collect or unpause a subscription only when it lists the plan's collector wallet. Anything else is refused with `wallet_out_of_scope` before anything is recorded or signed.
+
 For a key with `execute`, the dashboard defaults to **Selected wallets**.
 Leave it empty, or choose **No wallets**, for owner-signed transactions.
 Add the wallets your provider should sign with, or choose **All wallets**
 for the project.
 
-## Recurring payments outlive the key
+## Recurring payments and subscriptions outlive the key
 
 Recurring payments continue after you rotate or restrict a key. When you
 [revoke a key](#revoke-a-key), you can also cancel its schedules. Each
 collection uses the schedule's source wallet. The organization must still
 be able to move money.
+
+A direct subscription works the same way: SDP collects it on schedule with its plan's collector wallet, whichever key activated the plan or last collected it. Revoking that key doesn't stop its collections; to stop one, cancel the subscription.
 
 A schedule pays only the address it recorded at creation. If the account
 address changes, activation returns `409`. Archiving the counterparty
@@ -132,3 +136,5 @@ Deploy the new secret to every caller right after you rotate. To switch callers 
 Open the key's page and click **Revoke key…** under **Danger zone**. Type the key's name to confirm, then click **Revoke key**. The key stops working on its next request and can't be restored.
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.
+
+This option cancels recurring payments only. Direct subscriptions keep collecting, so cancel each one with `POST /v1/payments/subscriptions/{subscriptionId}/cancel`.

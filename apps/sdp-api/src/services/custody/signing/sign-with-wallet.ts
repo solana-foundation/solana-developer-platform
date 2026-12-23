@@ -13,6 +13,7 @@ import { getAbortablePromise, type SignatureBytes } from "@solana/kit";
 import { custodyPolicyRefused, signingBlocked } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
+import { SigningDeadlineError } from "./signing-timeout";
 
 /** How often a Custody Proposal is read while the request waits for its signature. */
 const PROPOSAL_READ_INTERVAL_MS = 1_000;
@@ -72,7 +73,7 @@ export interface SignWithWalletOptions {
 }
 
 export function signingTimedOut(timeoutMs: number): SigningError {
-  return new SigningError(`Custody signing timed out after ${timeoutMs}ms`, "NETWORK_ERROR");
+  return new SigningDeadlineError(`Custody signing timed out after ${timeoutMs}ms`);
 }
 
 /**

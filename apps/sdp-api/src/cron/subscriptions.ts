@@ -1,3 +1,8 @@
+import { isSubscriptionsEnabled } from "@/lib/feature-flags";
+import {
+  collectDueDirectSubscriptions,
+  recoverDirectCollections,
+} from "@/services/jobs/collect-direct-subscriptions";
 import { reconcileSubscriptions } from "@/services/jobs/reconcile-subscriptions";
 import type { Env } from "@/types/env";
 import { alwaysEnabled, defineCron } from "./define-cron";
@@ -18,4 +23,42 @@ export const subscriptionsReconcileCron = defineCron({
   effect: "finishes",
   enabled: alwaysEnabled,
   run: reconcileNow,
+});
+
+async function collectNow(env: Env): Promise<void> {
+  await collectDueDirectSubscriptions(env, new Date());
+}
+
+/**
+ * Direct subscription collection (PRO-2493): signs new pulls, each admitted through
+ * `assertMoneyStartAdmitted` as the subscription's mandate. It starts money, so it runs only where
+ * the release channel offers the module.
+ */
+export const subscriptionsCollectCron = defineCron({
+  name: "collect-subscriptions",
+  schedule: "*/5 * * * *",
+  scope: "cluster",
+  effect: "starts",
+  enabled: isSubscriptionsEnabled,
+  run: collectNow,
+});
+
+async function recoverCollectionsNow(env: Env): Promise<void> {
+  // Where collection runs, its own pass recovers first; this covers a channel that switched it off.
+  if (isSubscriptionsEnabled(env)) return;
+  await recoverDirectCollections(env, new Date());
+}
+
+/**
+ * Direct subscription collection recovery (PRO-2493): settles saved collection sends from the
+ * chain where the collect cron is off, so a pull sent before the release channel stopped offering
+ * the module is still recorded. It signs nothing, so it is always on, like every `finishes` cron.
+ */
+export const subscriptionsCollectionRecoveryCron = defineCron({
+  name: "recover-subscription-collections",
+  schedule: "*/5 * * * *",
+  scope: "cluster",
+  effect: "finishes",
+  enabled: alwaysEnabled,
+  run: recoverCollectionsNow,
 });

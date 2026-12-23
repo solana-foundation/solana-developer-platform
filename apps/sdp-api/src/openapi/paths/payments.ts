@@ -7,6 +7,7 @@ import {
   activateSubscriptionPlanRequestSchema,
   buildSubscriptionTransactionRequestSchema,
   cancelSubscriptionRequestSchema,
+  collectSubscriptionRequestSchema,
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
@@ -31,7 +32,6 @@ import {
   paymentTransferBatchIdParamsSchema,
   paymentTransferIdParamsSchema,
   paymentWalletIdParamsSchema,
-  prepareSubscriptionCollectionRequestSchema,
   simulateSandboxTransferRequestSchema,
   submitSubscriptionTransactionRequestSchema,
   updateRecurringPaymentRequestSchema,
@@ -57,12 +57,12 @@ import {
   paymentRequestListResponse,
   paymentRequestResponse,
   paymentSubscriptionCollectionAttemptListResponse,
+  paymentSubscriptionCollectionResponse,
   paymentSubscriptionListResponse,
   paymentSubscriptionPlanListResponse,
   paymentSubscriptionPlanResponse,
   paymentSubscriptionPreparedTransactionResponse,
   paymentSubscriptionResponse,
-  preparePaymentSubscriptionCollectionResponse,
   transferBatchEstimateResponse,
   transferBatchListResponse,
   transferBatchResponse,
@@ -1055,28 +1055,58 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscriptions/{subscriptionId}/collect/build-unsigned-transaction",
+    path: "/v1/payments/subscriptions/{subscriptionId}/collect",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build unsigned subscription collection transaction",
-    operationId: "buildPaymentSubscriptionCollectionUnsignedTransaction",
+    summary: "Collect subscription",
+    operationId: "collectPaymentSubscription",
     description:
-      "Builds an unsigned transaction to collect from an active subscription. The collector signs and submits it with the fee payer.",
+      "Collects the subscription's due period now, as SDP's scheduled job does. The plan's collector wallet signs and the program pulls at most the plan amount. Only a due `active` or `canceling` subscription is collected.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyRequiredRerunHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
-        required: true,
-        content: jsonContent(prepareSubscriptionCollectionRequestSchema),
+        required: false,
+        content: jsonContent(collectSubscriptionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription collection prepared",
-        content: jsonContent(preparePaymentSubscriptionCollectionResponse),
+        description: "Collect result",
+        content: jsonContent(paymentSubscriptionCollectionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
-        409: "For an organization wallet or a subscription tied to a recurring payment, collect through the recurring payment.",
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        409: "A recurring payment owns the subscription, or an SDP wallet pays it. Collect through the recurring payment.",
+      }),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/unpause",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Unpause subscription",
+    operationId: "unpausePaymentSubscription",
+    description:
+      "Resumes collections on a subscription SDP paused after failed collections, a custody refusal or an unavailable destination. The next collection is due at once. An `active` subscription answers as it is.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyAcceptedRerunHeaders,
+      params: paymentSubscriptionIdParamsSchema,
+      body: {
+        required: false,
+        content: jsonContent(cancelSubscriptionRequestSchema),
+      },
+    },
+    responses: {
+      200: {
+        description: "Subscription active",
+        content: jsonContent(paymentSubscriptionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
+        409: "The plan's destination is still unavailable: archive the plan and create a new one. A subscription the subscriber canceled cannot be unpaused.",
       }),
     },
   });

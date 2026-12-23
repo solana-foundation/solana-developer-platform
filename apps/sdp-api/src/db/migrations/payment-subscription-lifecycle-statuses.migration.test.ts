@@ -27,6 +27,7 @@ import {
 } from "@sdp/types/payments";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CRON_DEFINITIONS } from "@/cron/runner";
 import { env } from "@/test/helpers/env";
 
 /**
@@ -129,6 +130,16 @@ describe.each(LIFECYCLES)("$table lifecycle", (lifecycle) => {
     for (const status of lifecycle.terminal) expect(table[status]).toEqual([]);
     const ended = Object.entries(table).filter(([, targets]) => targets.length === 0);
     expect(ended.map(([status]) => status).sort()).toEqual([...lifecycle.terminal].sort());
+  });
+
+  it("names only registered cron jobs as an in-flight status's owners", () => {
+    const registered = CRON_DEFINITIONS.map((definition) => definition.name);
+    const inFlight: Record<string, { owners: readonly string[] }> = lifecycle.inFlight;
+    for (const [status, owner] of Object.entries(inFlight)) {
+      for (const name of owner.owners) {
+        expect(registered, `${lifecycle.table}.${status} owner ${name}`).toContain(name);
+      }
+    }
   });
 
   it("gives every in-flight status a way out, an owner and a timeout", () => {
