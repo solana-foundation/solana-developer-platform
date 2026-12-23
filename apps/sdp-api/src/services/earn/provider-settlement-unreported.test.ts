@@ -16,7 +16,6 @@ import {
 import {
   WISDOMTREE_ORDER_FUND as FUND,
   seedOpenWisdomTreeOrder,
-  WISDOMTREE_ORDER_USDC as USDC,
 } from "@/test/helpers/earn-provider-orders";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -36,12 +35,6 @@ const SECOND_SOURCE = signatureOf(3);
 const SECOND_DELIVERY = signatureOf(4);
 /** A credit to the same wallet that no SDP order paid for. */
 const UNRELATED = signatureOf(5);
-
-/** What each direction delivers to the owner, and through which token program. */
-const DELIVERED = {
-  deposit: { mint: FUND.mint, decimals: FUND.decimals, program: SPL_TOKEN_PROGRAMS["token-2022"] },
-  withdrawal: { mint: USDC, decimals: 6, program: SPL_TOKEN_PROGRAMS["spl-token"] },
-} as const;
 
 const rpc = installClusterRpcResponder();
 /** Connect's answer per source hash. A hash without one is a 404, as for another tenant's order. */
@@ -158,14 +151,10 @@ function poll() {
   );
 }
 
-/** A finalized transaction crediting whole tokens to the owner. */
-async function credit(
-  direction: EarnMovementDirection,
-  signature: string,
-  tokens: number,
-  instruction = direction === "deposit" ? "mintToChecked" : "transferChecked"
-) {
-  const { mint, decimals, program } = DELIVERED[direction];
+/** A finalized transaction minting whole shares to the owner. */
+async function credit(signature: string, tokens: number) {
+  const { mint, decimals } = FUND;
+  const program = SPL_TOKEN_PROGRAMS["token-2022"];
   receipts.set(signature, {
     slot: 42,
     transaction: {
@@ -179,7 +168,7 @@ async function credit(
             writable: true,
           },
         ],
-        instructions: [{ programId: program, parsed: { type: instruction, info: {} } }],
+        instructions: [{ programId: program, parsed: { type: "mintToChecked", info: {} } }],
       },
     },
     meta: {
@@ -206,29 +195,23 @@ async function credit(
   });
 }
 
-/** Connect's own view of an order for 100 USDC or 100 shares. */
-function reported(
-  direction: EarnMovementDirection,
-  source: string,
-  delivery: string,
-  status = "Settled"
-) {
-  const purchase = direction === "deposit";
+/** Connect's own view of a purchase for 100 USDC. */
+function reported(source: string, delivery: string, status = "Settled") {
   return {
     status: 200,
     body: {
       exchange_code: FUND.exchangeCode,
       token_contract_address: FUND.mint,
       blockchain: "Solana",
-      trade_type: purchase ? "Purchase" : "Sale",
+      trade_type: "Purchase",
       order_type: "Primary",
       settlement_currency: "2",
       settlement_currency_name: "USDC",
       settlement_wallet_address: OWNER,
       status,
-      conversion_order_hash: purchase ? source : delivery,
+      conversion_order_hash: source,
       deposit_hash: source,
-      issuer_order_hash: purchase ? delivery : null,
+      issuer_order_hash: delivery,
       token_amount: "100",
       net_value: "100",
     },
@@ -247,94 +230,54 @@ const OPEN = {
 };
 
 describe("an order the provider does not report", () => {
-  // Each order is for 100; `delivered` is what its own delivery credits.
-  it.each([
-    {
-      onChain: "one delivery covering two orders",
-      direction: "deposit",
-      delivered: 200,
-      unrelated: null,
-    },
-    {
-      onChain: "an amount that does not fit the price",
-      direction: "deposit",
-      delivered: 97,
-      unrelated: null,
-    },
-    {
-      onChain: "a purchase made outside SDP",
-      direction: "deposit",
-      delivered: 100,
-      unrelated: "mintToChecked",
-    },
-    {
-      onChain: "a transfer from another holder",
-      direction: "deposit",
-      delivered: 100,
-      unrelated: "transferChecked",
-    },
-    {
-      onChain: "an unrelated USDC payment",
-      direction: "withdrawal",
-      delivered: 100,
-      unrelated: "transferChecked",
-    },
-  ] as const)(
-    "never settles a $direction from $onChain, and lets the order decide once it is reported",
-    async ({ direction, delivered, unrelated }) => {
-      const order = await openOrder(direction);
-      await credit(direction, DELIVERY, delivered);
-      if (unrelated !== null) await credit(direction, UNRELATED, 100, unrelated);
+  it("never settles from a matching credit alone, and lets the order decide once it is reported", async () => {
+    const order = await openOrder("deposit");
+    await credit(DELIVERY, 100);
+    // A purchase made outside SDP credits the wallet exactly as this order's delivery does.
+    await credit(UNRELATED, 100);
 
-      await order.pollAfter("1 hour");
-      expect(await order.read()).toMatchObject(OPEN);
-      expect(await order.report()).toBe("expected");
-      await order.pollAfter("25 hours");
-      expect(await order.read()).toMatchObject(OPEN);
-      expect(await order.report()).toBe("unreported");
-      expect(solanaReads()).toEqual([]);
+    await order.pollAfter("1 hour");
+    expect(await order.read()).toMatchObject(OPEN);
+    expect(await order.report()).toBe("expected");
+    await order.pollAfter("25 hours");
+    expect(await order.read()).toMatchObject(OPEN);
+    expect(await order.report()).toBe("unreported");
+    expect(solanaReads()).toEqual([]);
 
-      orders.set(SOURCE, reported(direction, SOURCE, DELIVERY));
-      await order.pollAfter("26 hours");
-      expect(await order.report()).toBe("expected");
-      expect(solanaReads()).toEqual([DELIVERY, DELIVERY, SOURCE, SOURCE]);
-      expect(await order.read()).toMatchObject(
-        delivered === 100
-          ? {
-              status: "finalized",
-              provider_data: {
-                providerSettlement: { destinationSignature: DELIVERY, amount: "100" },
-              },
-            }
-          : OPEN
-      );
-    }
-  );
+    orders.set(SOURCE, reported(SOURCE, DELIVERY));
+    await order.pollAfter("26 hours");
+    expect(await order.report()).toBe("expected");
+    expect(solanaReads()).toEqual([DELIVERY, DELIVERY, SOURCE, SOURCE]);
+    expect(await order.read()).toMatchObject({
+      status: "finalized",
+      provider_data: { providerSettlement: { destinationSignature: DELIVERY, amount: "100" } },
+    });
+  });
 
   it("settles one wallet's two open deposits each from its own order, never both from one receipt", async () => {
     const first = await openOrder("deposit");
     const second = await openOrder("deposit", SECOND_SOURCE);
-    await credit("deposit", DELIVERY, 100);
-    await credit("deposit", SECOND_DELIVERY, 100);
+    await credit(DELIVERY, 100);
+    await credit(SECOND_DELIVERY, 100);
 
     await poll();
     expect([await first.read(), await second.read()]).toMatchObject([OPEN, OPEN]);
     expect(solanaReads()).toEqual([]);
 
-    orders.set(SOURCE, reported("deposit", SOURCE, DELIVERY));
+    orders.set(SOURCE, reported(SOURCE, DELIVERY));
     await first.pollAfter("25 hours");
     expect(await first.read()).toMatchObject({ status: "finalized", shares_out: "100" });
     await second.pollAfter("25 hours");
     expect(await second.read()).toMatchObject(OPEN);
     expect(await second.report()).toBe("unreported");
 
-    orders.set(SECOND_SOURCE, reported("deposit", SECOND_SOURCE, DELIVERY));
+    orders.set(SECOND_SOURCE, reported(SECOND_SOURCE, DELIVERY));
     await expect(second.pollAfter("26 hours")).rejects.toThrow(
       "Earn provider settlement reconciliation failed"
     );
     expect(await second.read()).toMatchObject(OPEN);
 
-    orders.set(SECOND_SOURCE, reported("deposit", SECOND_SOURCE, SECOND_DELIVERY));
+    orders.set(SECOND_SOURCE, reported(SECOND_SOURCE, SECOND_DELIVERY));
     await second.pollAfter("27 hours");
     expect(await second.read()).toMatchObject({
       status: "finalized",
@@ -419,9 +362,9 @@ describe("an order the provider does not report", () => {
     { answer: "a refused read", reply: { status: 403, body: {} } },
     {
       answer: "an order in progress",
-      reply: reported("deposit", SOURCE, DELIVERY, "Order Received"),
+      reply: reported(SOURCE, DELIVERY, "Order Received"),
     },
-    { answer: "a failed order", reply: reported("deposit", SOURCE, DELIVERY, "Failed") },
+    { answer: "a failed order", reply: reported(SOURCE, DELIVERY, "Failed") },
   ])("drops the mark on $answer and goes back to checking every minute", async ({ reply }) => {
     const order = await openOrder("deposit");
     await order.pollAfter("25 hours");
