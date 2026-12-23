@@ -52,6 +52,7 @@ describe("Earn API contract coverage", () => {
       expect(JSON.stringify(published)).not.toContain(`"${field}"`);
     }
     expect(published.paths["/v1/earn/customer-reference"]).toBeUndefined();
+    expect(published.paths["/v1/earn/customer-totals"]).toBeUndefined();
   });
 
   it("authenticates every Earn operation and publishes only the core group", () => {
@@ -115,7 +116,7 @@ describe("Earn API contract coverage", () => {
       }
     }
     expect([...groups].sort()).toEqual(Object.values(EARN_GROUPS).sort());
-    expect(operationCount).toBe(18);
+    expect(operationCount).toBe(19);
 
     const corePaths = Object.entries(internal.paths)
       .filter(

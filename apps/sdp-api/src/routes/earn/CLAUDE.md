@@ -7,8 +7,8 @@ program creation, allocation configuration or automation.
 
 ## Route contract
 
-`index.ts` mounts five core endpoints, two internal wallet routes and six
-internal WisdomTree onboarding operations.
+`index.ts` mounts five core endpoints, an internal deposit eligibility read,
+two dashboard-only customer routes and six WisdomTree onboarding operations:
 
 - `GET /discovery`: the Earn shelf (`EARN_SHELF`, `packages/sdp-types/src/earn-shelf.ts`),
   rates and execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
@@ -19,8 +19,6 @@ internal WisdomTree onboarding operations.
 - `GET /positions/:positionId` reads one tracked or discovered holding.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
-- `PUT /customer-reference` lets dashboard members with `earn.manage` set a
-  permanent owner wallet reference within the project and environment.
 - `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
   project's custody wallet and strategy. It shares live money-in admission; it
   never prepares or authorizes a transfer. `earn.read`,
@@ -28,6 +26,11 @@ internal WisdomTree onboarding operations.
   eligibility stays out of the pinned public OpenAPI contract. Dashboard
   route checks return verified mints in `swapMints` and inconclusive checks in
   `unverifiedSwapMints` so the picker can hold the input until its next read.
+- `PUT /customer-reference` and `GET /customer-totals`: dashboard sessions only.
+  An API key gets 403 even when it holds the action. Members with `earn.manage`
+  use the first to set a permanent owner wallet reference within the project and
+  environment. Customer totals checks the session before validating dates, so an
+  invalid date still returns 403.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
 
@@ -56,10 +59,10 @@ provider holds the withdrawal, because it then prepares a transaction.
 
 Earn and shared operations follow the same module release channel as the
 runtime. The public contract contains five core endpoints and five operation
-routes. Eligibility, customer references and onboarding stay internal.
-Keep the explicit public inventory
-in `openapi/spec.test.ts` aligned with the router and normal publication rules.
-Do not add rewrite-specific flags or preview visibility exceptions.
+routes; provider eligibility, the customer routes and onboarding stay internal.
+Keep the explicit public inventory in `openapi/spec.test.ts` aligned with the
+router and normal publication rules. Do not add rewrite-specific flags or
+preview visibility exceptions.
 
 Update OpenAPI descriptions, authored guides and dashboard clients together.
 Regenerate OpenAPI, route actions, served paths, playground, API reference,
@@ -531,6 +534,16 @@ queue withholds earnings. A change during or within `LIVE_READ_LEDGER_MARGIN_MS`
 of a read withholds valuation. Never treat an unpriced outflow as a loss or a
 positive balance change as profit. Balance observations cannot detect offsetting
 moves between reads. This is proportional attribution, not transaction history.
+
+`GET /customer-totals` sums what customers deposited and withdrew, and the
+network fees behind it, over whole UTC days. It reads the database only (0 RPC
+calls, pinned by its test) and apart from the positions summary, so new dates
+never re-read a balance. It values a movement with the ledger's own SQL over the
+positions Customers lists, so an open period equals the lifetime figures. A
+movement counts on its settlement day. Recorded fees use the block time.
+Quoted and unknown fees use the day SDP observed the outcome. `coverage`
+counts what the sums leave out or can't confirm. Never fold a gap into a zero.
+SDP keeps no balance history, so do not add earnings for a period.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts

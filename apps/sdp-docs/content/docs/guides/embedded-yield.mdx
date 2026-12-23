@@ -113,8 +113,28 @@ Use 1 to 128 letters, digits, underscores or hyphens, and keep personal
 details in your system. A wallet's first ID is permanent in that project and
 environment. Repeat it or omit it later, since a different one returns `409`.
 
-In the dashboard, **Earn → Customers** shows external wallets with their
-holdings and history, searchable by this ID. Members with `earn.manage` can
-add a missing ID there. **Activity** separates customer and organization
-movements, and a deposit the customer signs stays theirs even if you sponsor
+In the dashboard, **Earn → Customers** lists external wallets as **Active**,
+**Closed** or **All**, searchable by this ID. Open a wallet to see its
+strategies, settled amounts and history. Members with `earn.manage` can add a
+missing ID there. **Activity** separates customer and organization movements,
+and a deposit or withdrawal the customer signs stays theirs even if you sponsor
 the fee. See [customer balances](/docs/earn/concepts#customer-balances-in-the-dashboard).
+
+The **Deposits, withdrawals and fees** block covers all your customer
+wallets together, whichever view you select. Pick a preset, or set **From**
+and **To**. Both days are included, in UTC. The dates don't change the
+figures above the block or the wallets below it.
+
+Deposits and withdrawals count only for positions tracked in **Customers**,
+on the day they settle. Fees cover all external wallets. For example, if you
+withdraw through SDP from a position outside **Customers**, the fee counts
+even though the withdrawal amount doesn't.
+
+Recorded fees count on the day Solana charged them. Quoted and unknown fees
+count on the day SDP observed the outcome, which can be the next UTC day.
+
+Network fees are in SOL, with a row for what your customers, your fee payer
+and SDP each paid. If SDP has no record of a fee, the row shows the amount
+quoted before signing when available, labeled as quoted. A note under the
+totals counts quoted fees, unknown fees and unknown amounts. Activity outside
+SDP isn't included.
