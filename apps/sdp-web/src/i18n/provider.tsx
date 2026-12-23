@@ -4,11 +4,13 @@ import { UiI18nProvider, type UiTranslate } from "@sdp/ui/i18n";
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 import type { AppLocale } from "@/i18n/config";
 import type { MessageKey, Messages } from "@/i18n/messages";
+import type { PublicMessages } from "@/i18n/public-messages";
 import { type TranslationValues, translate } from "@/i18n/translate";
 
 type I18nContextValue = {
   locale: AppLocale;
-  messages: Messages;
+  /** The whole catalog under the `(session)` layout, its public part on every other page. */
+  messages: Messages | PublicMessages;
 };
 
 const I18nContext = createContext<I18nContextValue | null>(null);

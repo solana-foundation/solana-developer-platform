@@ -141,6 +141,20 @@ channel runs Earn, so promoting Earn to `stable` publishes it at
 platform.solana.com/earn and turns the bar's and the footer's Markets link into
 it (`release-gate.ts`).
 
+A public page is a visitor's first load, so it carries only what it uses:
+
+- The root layout sends the browser `publicMessages` (`src/i18n/public-messages.ts`), a small part
+  of the catalog. The `(session)` layout sends the rest and holds the toaster, so a toast needs a
+  signed-in page. `public-messages.unit.test.ts` fails on a key a public page's browser code names
+  and is not sent.
+- `not-found.tsx` and `global-error.tsx` are in every page's first load. They take
+  `buttonClassName` (`@sdp/ui/button-class`), not `Button`, and never the whole catalog.
+- Code few visitors reach (the contact form, the language menu) is imported ahead of the click and
+  rendered once it has arrived, not through `React.lazy`: that throws a failed load at the nearest
+  error boundary, and outside `(session)` the only one replaces the whole page.
+- A loop stops while it is off screen (`LoopGate`, `useLoops`). What it moves, it moves in
+  `transform` and `opacity`, which the browser animates without painting.
+
 The production build loads CSS modules in another order than the dev server, so
 of two rules with equal specificity in different modules, one can win on dev and
 the other in production. Override another module's rule by naming the parent too

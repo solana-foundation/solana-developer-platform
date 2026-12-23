@@ -23,40 +23,47 @@ const NOSCRIPT_CSS = [
   "[data-state=hidden] [data-form-phrase]::before{opacity:1!important}",
 ].join("");
 
-/** The public pages' links into the product, resolved for this visitor and deployment. */
-export async function loadHomepageLinks(): Promise<HomepageLinks> {
-  const [t, openSignup, hostedSandbox, { userId }] = await Promise.all([
+/**
+ * What a public page asks for before it renders, in one round: its links into the product for this
+ * visitor and deployment, and the badge beside the wordmark (Beta on the hosted sandbox).
+ */
+export async function loadSite(): Promise<{ links: HomepageLinks; brandBadge: string | null }> {
+  const [t, openSignup, hostedSandbox, beta, { userId }] = await Promise.all([
     getTranslations(),
     homepageOpenSignup(),
     sandboxOnBeta(),
+    betaLabel(),
     auth(),
   ]);
-  return resolveHomepageLinks({
-    signedIn: Boolean(userId),
-    openSignup,
-    hostedSandbox,
-    createAccountLabel: t("Homepage.cta.createAccount"),
-    joinWaitlistLabel: t("Homepage.cta.joinWaitlist"),
-    dashboardLabel: t("Homepage.cta.dashboard"),
-    trySandboxLabel: t("Homepage.cta.trySandbox"),
-  });
+  return {
+    links: resolveHomepageLinks({
+      signedIn: Boolean(userId),
+      openSignup,
+      hostedSandbox,
+      createAccountLabel: t("Homepage.cta.createAccount"),
+      joinWaitlistLabel: t("Homepage.cta.joinWaitlist"),
+      dashboardLabel: t("Homepage.cta.dashboard"),
+      trySandboxLabel: t("Homepage.cta.trySandbox"),
+    }),
+    brandBadge: beta ? t("Shared.authShell.beta") : null,
+  };
 }
 
 /** What every public page stands in: the site's palette, its bar and its footer. */
-export async function SiteFrame({
+export function SiteFrame({
   page,
   links,
+  brandBadge,
   className,
   children,
 }: {
   page: SitePage;
   links: HomepageLinks;
+  brandBadge: string | null;
   /** The page's own scale, on its content alone. */
   className?: string;
   children: ReactNode;
 }) {
-  const [t, beta] = await Promise.all([getTranslations(), betaLabel()]);
-
   return (
     <div
       className={cn(styles.root, page === "earn" && styles.wideMargins)}
@@ -66,11 +73,7 @@ export async function SiteFrame({
       <noscript>
         <style>{NOSCRIPT_CSS}</style>
       </noscript>
-      <HomepageNav
-        page={page}
-        links={links}
-        brandBadge={beta ? t("Shared.authShell.beta") : null}
-      />
+      <HomepageNav page={page} links={links} brandBadge={brandBadge} />
       <main id="main" className={className}>
         {children}
       </main>

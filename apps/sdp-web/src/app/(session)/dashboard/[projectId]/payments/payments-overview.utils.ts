@@ -12,6 +12,7 @@ import { isAddress } from "@solana/kit";
 import { toTitleCase } from "@/app/(session)/dashboard/[projectId]/activity-format-utils";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatDayAndTime } from "@/lib/date-format";
 import { formatExactAmount, formatListTokenAmount } from "@/lib/token-amount-format";
 import type { PaymentsIssuedTokenSymbol } from "./payments-page.data";
 
@@ -287,22 +288,7 @@ export function formatTimestamp(
   locale: string,
   timeZone: string
 ): string {
-  if (!value) {
-    return t("DashboardPayments.pending");
-  }
-
-  const timestampMs = parseStoredTimestamp(value);
-  if (Number.isNaN(timestampMs)) {
-    return t("DashboardPayments.pending");
-  }
-
-  return new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  }).format(timestampMs);
+  return formatDayAndTime(locale, timeZone, value) ?? t("DashboardPayments.pending");
 }
 
 export function formatRampQuoteTimeRemaining(

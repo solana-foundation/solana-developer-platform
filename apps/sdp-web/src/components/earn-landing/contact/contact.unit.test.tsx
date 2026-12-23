@@ -43,8 +43,16 @@ function wait(ms: number) {
   });
 }
 
-function openForm() {
+/** The fields load apart from the page, and the card turns to them once they are there. */
+async function loadFields() {
+  await act(async () => {
+    await import("./contact-form");
+  });
+}
+
+async function openForm() {
   fireEvent.click(screen.getByRole("button", { name: t("EarnLanding.contact.open") }));
+  await loadFields();
   wait(FOCUS_AFTER_TURN_MS);
 }
 
@@ -77,9 +85,10 @@ describe("contact links", () => {
     expect(shownFace()).toBe(t("EarnLanding.contact.title"));
   });
 
-  it("open its fields when asked to, focusing the first once the page has glided there", () => {
+  it("open its fields when asked to, focusing the first once the page has glided there", async () => {
     renderCard();
     fireEvent.click(screen.getByRole("link", { name: "Talk to us" }));
+    await loadFields();
 
     expect(shownFace()).toBe(t("EarnLanding.contact.form.title"));
     wait(FOCUS_AFTER_GLIDE_MS - 1);
@@ -90,9 +99,9 @@ describe("contact links", () => {
 });
 
 describe("ContactCard", () => {
-  it("turns to its fields and back, the focus going along", () => {
+  it("turns to its fields and back, the focus going along", async () => {
     renderCard();
-    openForm();
+    await openForm();
     expect(document.activeElement).toBe(nameField());
 
     fireEvent.keyDown(nameField(), { key: "Escape" });
@@ -104,7 +113,7 @@ describe("ContactCard", () => {
   it("marks what is missing, focuses the first of it and sends nothing", async () => {
     const request = vi.spyOn(contactRequest, "sendContactRequest");
     renderCard();
-    openForm();
+    await openForm();
     fillIn({ name: ADA.name, email: "not an address" });
     await send();
 
@@ -118,7 +127,7 @@ describe("ContactCard", () => {
   it("says so when the request did not get through, and keeps what was typed", async () => {
     vi.spyOn(contactRequest, "sendContactRequest").mockResolvedValue(false);
     renderCard();
-    openForm();
+    await openForm();
     fillIn(ADA);
     await send();
 
@@ -130,7 +139,7 @@ describe("ContactCard", () => {
   it("thanks the sender once the team has the request", async () => {
     const request = vi.spyOn(contactRequest, "sendContactRequest").mockResolvedValue(true);
     renderCard();
-    openForm();
+    await openForm();
     fillIn({ ...ADA, name: `  ${ADA.name} ` });
     await send();
 

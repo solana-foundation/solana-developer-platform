@@ -9,7 +9,7 @@ import { MarketsSection } from "@/components/homepage/markets-section";
 import { NetworkSection } from "@/components/homepage/network-section";
 import { publicPageMetadata } from "@/components/homepage/page-metadata";
 import { PaymentsSection } from "@/components/homepage/payments-section";
-import { loadHomepageLinks, SiteFrame } from "@/components/homepage/site-frame";
+import { loadSite, SiteFrame } from "@/components/homepage/site-frame";
 import { StackSection } from "@/components/homepage/stack-section";
 import { StartSection } from "@/components/homepage/start-section";
 import { getTranslations } from "@/i18n/server";
@@ -23,10 +23,10 @@ export async function generateMetadata(
 }
 
 export default async function Home() {
-  const links = await loadHomepageLinks();
+  const { links, brandBadge } = await loadSite();
 
   return (
-    <SiteFrame page="home" links={links}>
+    <SiteFrame page="home" links={links} brandBadge={brandBadge}>
       <HeroSection links={links} />
       <StackSection />
       <NetworkSection />

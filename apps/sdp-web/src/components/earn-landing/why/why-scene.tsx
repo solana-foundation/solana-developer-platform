@@ -4,6 +4,7 @@ import Image from "next/image";
 import { type CSSProperties, useRef } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { useTurns } from "@/components/earn-landing/use-turns";
+import { useLoops } from "@/components/homepage/start/loop-gate";
 import { useTranslations } from "@/i18n/provider";
 import { FlowLines } from "./flow-lines";
 import styles from "./why.module.css";
@@ -36,6 +37,7 @@ const SECOND_HALF_MS = 1700;
 export function WhyScene() {
   const t = useTranslations();
   const drawing = useRef<HTMLDivElement>(null);
+  const running = useLoops(drawing) === "on";
   const { current, playing, pick } = useTurns(drawing, {
     count: REASONS.length,
     turnMs: TURN_MS,
@@ -57,7 +59,13 @@ export function WhyScene() {
             </li>
           ))}
         </ul>
-        <FlowLines className={styles.toHub} boxes={FOUR_ACROSS} into="hub" startMs={0} />
+        <FlowLines
+          className={styles.toHub}
+          boxes={FOUR_ACROSS}
+          into="hub"
+          startMs={0}
+          running={running}
+        />
         <div className={styles.hub}>
           <b className={page.itemTitle}>{t("EarnLanding.why.hub.title")}</b>
           <span>{t("EarnLanding.why.hub.body")}</span>
@@ -67,12 +75,14 @@ export function WhyScene() {
           boxes={FOUR_ACROSS}
           into="boxes"
           startMs={SECOND_HALF_MS}
+          running={running}
         />
         <FlowLines
           className={styles.toMarketsColumn}
           boxes={ONE_ACROSS}
           into="boxes"
           startMs={SECOND_HALF_MS}
+          running={running}
         />
         <ul className={styles.markets}>
           {MARKETS.map((market) => (

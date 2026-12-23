@@ -24,6 +24,11 @@
       "import": "./src/button.tsx",
       "default": "./src/button.tsx"
     },
+    "./button-class": {
+      "types": "./src/button-class.ts",
+      "import": "./src/button-class.ts",
+      "default": "./src/button-class.ts"
+    },
     "./callout": {
       "types": "./src/callout.tsx",
       "import": "./src/callout.tsx",

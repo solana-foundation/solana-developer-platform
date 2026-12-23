@@ -3,19 +3,28 @@
 import { cn } from "@sdp/ui/cn";
 import { useEffect, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
+import { useLoops } from "@/components/homepage/start/loop-gate";
 import { useTranslations } from "@/i18n/provider";
+import { useNearScreen } from "@/lib/use-scene-active";
 import styles from "./contact.module.css";
-import { CONTACT_CARD_ID, FOCUS_AFTER_TURN_MS, useContact } from "./contact-context";
-import { ContactForm } from "./contact-form";
+import { CONTACT_CARD_ID, FOCUS_AFTER_TURN_MS, loadForm, useContact } from "./contact-context";
 
 /** The way to the team: a card that turns from the offer to its fields, and then to the thanks. */
 export function ContactCard() {
   const t = useTranslations();
-  const { face, focusAfterMs, turnTo } = useContact();
+  const { face, focusAfterMs, Form, turnTo } = useContact();
   const [sentTo, setSentTo] = useState("");
+  const card = useRef<HTMLDivElement>(null);
+  const near = useNearScreen(card);
+  const loops = useLoops(card);
   const open = useRef<HTMLButtonElement>(null);
   const firstField = useRef<HTMLInputElement>(null);
   const thanks = useRef<HTMLDivElement>(null);
+
+  // Loaded ahead, so the card turns at once. If that fails, the turn tries again.
+  useEffect(() => {
+    if (near) loadForm().catch(() => undefined);
+  }, [near]);
 
   // The control that turned the card is on its hidden side now, so the new face takes the focus.
   useEffect(() => {
@@ -29,7 +38,7 @@ export function ContactCard() {
   }, [face, focusAfterMs]);
 
   return (
-    <div id={CONTACT_CARD_ID} className={cn(page.night, styles.card)}>
+    <div ref={card} id={CONTACT_CARD_ID} className={cn(page.night, styles.card)} data-loops={loops}>
       <div className={cn(styles.face, styles.ask)} data-current={face === "ask"}>
         <h3>{t("EarnLanding.contact.title")}</h3>
         <p className={page.text}>{t("EarnLanding.contact.body")}</p>
@@ -43,14 +52,16 @@ export function ContactCard() {
         </button>
       </div>
       <div className={styles.face} data-current={face === "form"}>
-        <ContactForm
-          firstField={firstField}
-          onSent={(email) => {
-            setSentTo(email);
-            turnTo("done", FOCUS_AFTER_TURN_MS);
-          }}
-          onBack={() => turnTo("ask", FOCUS_AFTER_TURN_MS)}
-        />
+        {Form ? (
+          <Form
+            firstField={firstField}
+            onSent={(email) => {
+              setSentTo(email);
+              turnTo("done", FOCUS_AFTER_TURN_MS);
+            }}
+            onBack={() => turnTo("ask", FOCUS_AFTER_TURN_MS)}
+          />
+        ) : null}
       </div>
       <div ref={thanks} className={styles.face} data-current={face === "done"} tabIndex={-1}>
         <h3>{t("EarnLanding.contact.done.title")}</h3>

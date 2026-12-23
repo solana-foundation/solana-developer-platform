@@ -1,61 +1,48 @@
 "use client";
 
 import { cn } from "@sdp/ui/cn";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@sdp/ui/dropdown-menu";
 import { LanguagesIcon } from "lucide-react";
-import { localeDisplayName, useSelectLocale } from "@/components/locale-selection";
-import { supportedLocales } from "@/i18n/config";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useState } from "react";
+import { useTranslations } from "@/i18n/provider";
+import type { LanguageMenu } from "./language-menu";
+
+const loadMenu = () => import("./language-menu").then((menu) => menu.LanguageMenu);
+/** Ahead of the click. If this fails, the click tries again. */
+const preloadMenu = () => void loadMenu().catch(() => undefined);
 
 /**
  * The language button: the landing page's. The dashboard's choice lives in Account → Preferences.
+ * Its menu loads as a visitor reaches for the button, which most never do.
  */
 export function LanguagePicker() {
-  const locale = useLocale();
   const t = useTranslations();
-  const selectLocale = useSelectLocale();
+  const [Menu, setMenu] = useState<typeof LanguageMenu | null>(null);
+  const label = t("Shared.dashboardShell.language");
 
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          title={t("Shared.dashboardShell.language")}
-          aria-label={t("Shared.dashboardShell.language")}
-          className={cn(
-            "flex items-center justify-center outline-none transition-colors focus-visible:ring-2",
-            "h-9 w-9 justify-center rounded-lg text-secondary hover:bg-fill-subtle hover:text-primary focus-visible:ring-border-strong"
-          )}
-        >
-          <LanguagesIcon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="bottom" sideOffset={8} className="w-64">
-        <DropdownMenuLabel className="px-2 py-1">
-          {t("Shared.dashboardShell.chooseLanguage")}
-        </DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={locale} onValueChange={selectLocale}>
-          {supportedLocales.map((supportedLocale) => (
-            <DropdownMenuRadioItem
-              key={supportedLocale}
-              value={supportedLocale}
-              className="pl-2.5 data-[state=checked]:bg-border-light data-[state=checked]:font-semibold [&>span:first-child]:hidden"
-            >
-              <span>{localeDisplayName(supportedLocale, supportedLocale)}</span>
-              <span className="ml-auto text-xs font-normal tracking-wide text-text-extra-low uppercase">
-                {supportedLocale}
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+  // Not React.lazy: it keeps a load that failed, and throws it at the whole page.
+  const openMenu = () =>
+    void loadMenu().then(
+      (menu) => setMenu(() => menu),
+      () => undefined
+    );
+
+  const button = (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-haspopup="menu"
+      className={cn(
+        "flex items-center justify-center outline-none transition-colors focus-visible:ring-2",
+        "h-9 w-9 justify-center rounded-lg text-secondary hover:bg-fill-subtle hover:text-primary focus-visible:ring-border-strong"
+      )}
+      onPointerEnter={preloadMenu}
+      onFocus={preloadMenu}
+      onClick={openMenu}
+    >
+      <LanguagesIcon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+    </button>
   );
+
+  return Menu ? <Menu trigger={button} /> : button;
 }

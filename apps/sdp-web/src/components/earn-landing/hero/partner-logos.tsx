@@ -1,6 +1,7 @@
 import { cn } from "@sdp/ui/cn";
 import type { CSSProperties } from "react";
 import shared from "@/components/homepage/homepage.module.css";
+import { LoopGate } from "@/components/homepage/start/loop-gate";
 import { getTranslations } from "@/i18n/server";
 import styles from "./hero.module.css";
 
@@ -45,7 +46,7 @@ export async function PartnerLogos() {
   const t = await getTranslations();
 
   return (
-    <div className={styles.logos}>
+    <LoopGate className={styles.logos}>
       <div className={cn(shared.wrap, styles.logosInner)}>
         <div className={styles.logoGroup}>
           <p>{t("EarnLanding.hero.logos.partners")}</p>
@@ -59,6 +60,6 @@ export async function PartnerLogos() {
           <LogoList logos={CUSTOMERS} />
         </div>
       </div>
-    </div>
+    </LoopGate>
   );
 }

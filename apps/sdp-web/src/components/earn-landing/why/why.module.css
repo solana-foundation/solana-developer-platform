@@ -122,22 +122,27 @@
 
 /* half a gap wider at each side, so even shares of it are the boxes' middles; as tall as the row,
    without giving the row its height */
-.toHub,
-.toMarkets,
-.toMarketsColumn {
+.flow {
   --line: #ffffff38;
   --dot: #4e4d54;
   --glow: none;
 
+  position: relative;
   width: calc(100% + var(--gap));
   height: 0;
   min-height: 100%;
-  overflow: visible;
-  fill: none;
   pointer-events: none;
 }
 
-.drawing[data-lit="hub"] > svg {
+.flow svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+}
+
+.drawing[data-lit="hub"] .flow {
   --dot: #9c9ba1;
 }
 
@@ -162,43 +167,18 @@
   stroke-linecap: round;
 }
 
+/* centred on the point flow-dot.tsx moves it to */
 .dot {
-  fill: var(--dot);
+  position: absolute;
+  top: -3.5px;
+  left: -3.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dot);
   filter: var(--glow);
   opacity: 0;
-  transition: fill 400ms;
-  animation: flow 4400ms linear infinite;
-}
-
-.section[data-loops="off"] .dot {
-  animation-play-state: paused;
-}
-
-/* a dot leaves one box, crosses at one speed and slows into the next, then waits for its turn */
-@keyframes flow {
-  0% {
-    offset-distance: 10%;
-    opacity: 0;
-    animation-timing-function: ease-in;
-  }
-
-  9% {
-    offset-distance: 24%;
-    opacity: 1;
-    animation-timing-function: linear;
-  }
-
-  31% {
-    offset-distance: 76%;
-    opacity: 1;
-    animation-timing-function: ease-out;
-  }
-
-  37%,
-  100% {
-    offset-distance: 90%;
-    opacity: 0;
-  }
+  transition: background 400ms;
 }
 
 /* ── the reasons ── */
@@ -341,11 +321,5 @@
     max-width: 38ch;
     font-size: 15px;
     line-height: 20px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dot {
-    animation: none;
   }
 }

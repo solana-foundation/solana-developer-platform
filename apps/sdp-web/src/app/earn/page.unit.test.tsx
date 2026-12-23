@@ -16,6 +16,8 @@ vi.mock("@/flags", () => ({
   sandboxOnBeta: async () => false,
 }));
 
+const props = { searchParams: Promise.resolve({}) };
+
 async function renderPage(): Promise<Document> {
   const { prelude } = await prerender(<EnglishI18n>{await EarnPage()}</EnglishI18n>);
   return new DOMParser().parseFromString(await new Response(prelude).text(), "text/html");
@@ -32,9 +34,10 @@ afterEach(() => {
 });
 
 describe("EarnPage", () => {
-  it("does not exist on a deployment that does not run Earn", async () => {
+  it("does not exist on a deployment that does not run Earn, nor does its title", async () => {
     vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
     await expect(EarnPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(generateMetadata(props, layoutMetadata())).rejects.toThrow("NEXT_NOT_FOUND");
   });
 
   it("reads as one h1 and a h2 for each section", async () => {
@@ -70,10 +73,7 @@ describe("EarnPage", () => {
 
 describe("Earn page metadata", () => {
   it("has its own title and description, in the page, the card and the share", async () => {
-    const metadata = await generateMetadata(
-      { searchParams: Promise.resolve({}) },
-      layoutMetadata()
-    );
+    const metadata = await generateMetadata(props, layoutMetadata());
     const words = {
       title: translateEnglish("EarnLanding.metadata.title"),
       description: translateEnglish("EarnLanding.metadata.description"),
@@ -87,10 +87,7 @@ describe("Earn page metadata", () => {
 
   it("names production's page as the one to list, whichever deployment serves it", async () => {
     vi.stubEnv("NEXT_PUBLIC_SDP_WEB_URL", "https://platform-devnet.solana.com");
-    const { alternates } = await generateMetadata(
-      { searchParams: Promise.resolve({}) },
-      layoutMetadata()
-    );
+    const { alternates } = await generateMetadata(props, layoutMetadata());
     expect(alternates?.canonical).toBe("https://platform.solana.com/earn");
   });
 });

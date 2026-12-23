@@ -95,6 +95,10 @@
   animation: ring 2800ms ease-out 1s infinite;
 }
 
+.card[data-loops="off"] .go {
+  animation-play-state: paused;
+}
+
 @keyframes ring {
   0% {
     box-shadow: 0 0 0 0 #fbfaf959;

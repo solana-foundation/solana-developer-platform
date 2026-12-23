@@ -14,7 +14,7 @@ import { WhySection } from "@/components/earn-landing/why-section";
 import { EARN_PAGE_PATH } from "@/components/homepage/homepage-links";
 import { publicPageMetadata } from "@/components/homepage/page-metadata";
 import { servesEarnPage } from "@/components/homepage/release-gate";
-import { loadHomepageLinks, SiteFrame } from "@/components/homepage/site-frame";
+import { loadSite, SiteFrame } from "@/components/homepage/site-frame";
 import { Close } from "@/components/homepage/start/close";
 import { getTranslations } from "@/i18n/server";
 
@@ -22,6 +22,7 @@ export async function generateMetadata(
   _props: { searchParams: Promise<Record<string, string | string[] | undefined>> },
   parent: ResolvingMetadata
 ): Promise<Metadata> {
+  if (!servesEarnPage()) notFound();
   const t = await getTranslations();
   const metadata = await publicPageMetadata(parent, {
     title: t("EarnLanding.metadata.title"),
@@ -37,11 +38,11 @@ export async function generateMetadata(
 /** Solana Earn's landing page. A deployment that does not run Earn has no such page. */
 export default async function EarnPage() {
   if (!servesEarnPage()) notFound();
-  const [t, links] = await Promise.all([getTranslations(), loadHomepageLinks()]);
+  const [t, { links, brandBadge }] = await Promise.all([getTranslations(), loadSite()]);
   const sandbox = earnSandboxLink(links, t("EarnLanding.sandbox"));
 
   return (
-    <SiteFrame page="earn" links={links} className={styles.page}>
+    <SiteFrame page="earn" links={links} brandBadge={brandBadge} className={styles.page}>
       <ContactProvider>
         <HeroSection links={links} />
         <WhySection />

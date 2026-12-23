@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { intersect, stubIntersectionObserver } from "@/test/visibility";
 import { ContactLink } from "./contact/contact-link";
@@ -39,10 +39,10 @@ describe("StickyLink", () => {
     expect(shown()).toBe("true");
   });
 
-  it("makes room for the contact card's fields", () => {
+  it("makes room for the contact card's fields", async () => {
     renderPage();
     intersect(false);
     fireEvent.click(screen.getByRole("link", { name: "Talk to the team" }));
-    expect(shown()).toBe("false");
+    await waitFor(() => expect(shown()).toBe("false"));
   });
 });

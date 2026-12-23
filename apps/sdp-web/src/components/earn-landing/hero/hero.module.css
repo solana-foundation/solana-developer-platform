@@ -285,6 +285,7 @@
   animation: marquee 36s linear infinite;
 }
 
+.logos[data-loops="off"] .logoList,
 .marquee:hover .logoList {
   animation-play-state: paused;
 }
