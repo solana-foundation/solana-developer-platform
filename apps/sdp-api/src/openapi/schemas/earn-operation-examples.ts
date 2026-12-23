@@ -238,6 +238,7 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
       "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
     settledAmount: null,
     settlementOutcome: null,
+    requestAmount: QUEUED_EXIT.amount,
     withdrawalRequest: {
       status: "expired_cancelable",
       paymentCanStartAt: "2026-11-22T09:30:45.000Z",

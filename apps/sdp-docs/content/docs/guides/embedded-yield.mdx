@@ -97,9 +97,11 @@ withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
 using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
-quoted `terms.providerFee` or queue discount. After delivery, show the
-verified `result.settledAmount` or leave the payout unknown if it's `null`.
-Keep token amounts as decimal strings.
+quoted `terms.providerFee` or queue discount. Once `result.settlementOutcome`
+is `delivered`, show `result.settledPayout` for a
+[payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and
+`result.settledAmount` otherwise. Leave a `null` payout unknown. Keep token
+amounts as decimal strings.
 
 For a queued withdrawal, show the [request state and dates](/docs/earn/withdrawals#track-a-queued-request).
 Track it until settlement. [Check the original operation](/docs/earn/integration-details#retries-and-idempotency)

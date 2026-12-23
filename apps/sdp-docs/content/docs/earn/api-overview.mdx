@@ -213,7 +213,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
 | `canCancel` | Whether `/cancel` works now: before the operation is sent, during custody approval, or while a provider holds a [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal). `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
+| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` before showing a payout. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
@@ -235,7 +235,7 @@ Check the final outcome before acting.
 
 | Outcome | What to do |
 | --- | --- |
-| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
+| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. Use `result.settledPayout` for a [payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and `result.settledAmount` otherwise. A `null` amount is unknown. |
 | `completed` with `result.settlementOutcome: "recovered"` | A cancellation finished, and the withdrawal it took back ends `cancelled`. Don't show it as a payout. |
 | `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
 | `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |

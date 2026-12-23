@@ -32,7 +32,7 @@ export function registerEarnPaths(registry: OpenAPIRegistry) {
         description: "Saved customer reference.",
         content: jsonContent(successResponseSchema(z.object({ reference: z.string() }))),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 413, 422, 500, 503]),
     },
   });
 }

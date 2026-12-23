@@ -175,12 +175,15 @@ function constraintsOf(schema: SchemaObject, document: OpenAPIObject, where: str
 }
 
 /**
- * zod writes a nullable union (`z.union([...]).nullable()`) with a `{ nullable: true }` variant,
- * which OpenAPI 3.0 gives no type, so the model makes the union nullable instead.
+ * Render both Zod's nullable marker and an explicit null-only enum as
+ * nullability on the union, never as an extra action a caller can take.
  */
 function isNullVariant(input: SchemaObject | ReferenceObject, document: OpenAPIObject): boolean {
   const variant = dereferenceSchema(input, document);
-  return variant.nullable === true && Object.keys(variant).length === 1;
+  return (
+    variant.nullable === true &&
+    (Object.keys(variant).length === 1 || (variant.enum?.length === 1 && variant.enum[0] === null))
+  );
 }
 
 function variantModeOf(schema: SchemaObject, where: string): ApiSchema["variantMode"] {

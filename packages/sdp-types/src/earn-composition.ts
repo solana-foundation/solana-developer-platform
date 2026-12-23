@@ -22,7 +22,7 @@ export const EARN_COMPOSITION_OFF_CHAIN_RESERVE = "off-chain";
 /** Percent units, not a fraction: "90" means 90% of all vault assets. */
 export const earnCompositionPercentageSchema = z
   .string()
-  .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+  .regex(/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/)
   .refine((value) => Number.isFinite(Number(value)) && Number(value) <= 100);
 
 /** Cumulative vault-wide commitments, never a quote for one investor. */

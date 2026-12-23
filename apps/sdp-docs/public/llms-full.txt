@@ -1372,8 +1372,10 @@ Some real-world-asset funds accept only
 For `sign_transaction`, sign the exact message SDP prepared. Call `/submit`
 with the signed transaction for SDP to broadcast it.
 
-`completed` means SDP verified the outcome. For a withdrawal, that's the payout.
-A signature, confirmed request or escrow balance alone doesn't prove one. Until
+For a withdrawal, check for `completed` and `result.settlementOutcome` of
+`delivered` before showing a payout. A separate operation that returns
+assets from a pending withdrawal reports `recovered`. A signature or
+escrow balance alone proves neither. Until
 a delayed withdrawal pays, you can [cancel
 it](/docs/earn/withdrawals#cancel-a-pending-withdrawal) while `canCancel` is
 `true`.
@@ -1688,7 +1690,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
 | `canCancel` | Whether `/cancel` works now: before the operation is sent, during custody approval, or while a provider holds a [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal). `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
+| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` before showing a payout. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
@@ -1710,7 +1712,7 @@ Check the final outcome before acting.
 
 | Outcome | What to do |
 | --- | --- |
-| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
+| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. Use `result.settledPayout` for a [payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and `result.settledAmount` otherwise. A `null` amount is unknown. |
 | `completed` with `result.settlementOutcome: "recovered"` | A cancellation finished, and the withdrawal it took back ends `cancelled`. Don't show it as a payout. |
 | `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
 | `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |
@@ -1743,6 +1745,7 @@ type Strategy = { id: string; fundable: boolean; capabilities: { deposit: boolea
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
+if (!response.ok) throw new Error(`Discovery failed (${response.status})`);
 const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
 const open = strategies.filter((strategy) => strategy.capabilities.deposit && strategy.fundable);
 ```
@@ -1755,8 +1758,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 ```
 
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
-`liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
-most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
+`liquidityTerm`, `minApy` or `maxApy`. Use `page` (starting at 1) and
+`pageSize` (default 20, maximum 100) to paginate. [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value. For `depositMint`, use the token's base58 Solana
 mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
@@ -1892,7 +1895,7 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
   stated redemption delay in days, such as a lock after each deposit. It's
   absent when the provider states none.
 
-The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
+The [strategy object](/docs/earn/api-overview#strategy) shows an example. A
 rate isn't a promise of returns after costs. See
 [fees and rates](/docs/earn/integration-details#fees-and-rates). Discovery
 covers only the providers Earn integrates.
@@ -1918,6 +1921,7 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | --- | --- |
 | `strategyId` | From [discovery](/docs/earn/strategies). |
 | `source.ownerAddress` | The wallet that signs and owns the position. |
+| `externalId` | Optional top-level [customer reference](/docs/guides/embedded-yield#review-customer-activity) for `source.ownerAddress` only. An accepted preparation permanently links the ID to this wallet in the project and environment, even before signing. A different ID returns `409`. |
 | `source.walletId` | For custody, use the SDP `id` (`cwlt_…`) from `GET /v1/wallets`. Omit `source.ownerAddress` and `feePayer`. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
@@ -2166,6 +2170,7 @@ These examples use `api` and `headers` from the [quickstart](/docs/earn/quicksta
 const response = await fetch(`${api}/v1/earn/positions?ownerAddress=${ownerAddress}`, {
   headers,
 });
+if (!response.ok) throw new Error(`Position list failed (${response.status})`);
 const { positions } = (await response.json()).data;
 ```
 
@@ -2186,19 +2191,26 @@ Use the `id` of a [position](/docs/earn/api-overview#position) as `positionId` t
 | `sourceType=address` or `sourceType=wallet` | All visible positions of that type |
 | None | All positions your key can see in the project |
 
+If `walletId` names a wallet you can't access or one that doesn't exist,
+SDP returns `404`. To include recent movements, pass up to 100
+comma-separated `earn.movement` IDs in
+`afterMovementIds`. A missing movement or one outside the selected scope
+returns `404`. If SDP can't verify confirmation, it returns `503`.
+
 Holdings sort by creation time, newest first, then by descending position ID.
 SDP returns `createdAt` in UTC with milliseconds for tracked holdings on
 position lists, detail reads, and summaries.
 
-The list leaves out a holding once SDP closes it: after a full exit, or when a
-read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
-`true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
-read the next page.
+The list drops closed holdings after a full exit or when a read finds them
+empty with nothing pending. Set `limit` to 1–100 holdings per page (default
+20). When `hasMore` is `true`, the page has `limit` holdings. Pass
+`nextCursor` as `before` to read the next page.
 
 ## Read one position
 
-`GET /v1/earn/positions/{positionId}` returns one position, with the same fields
-as the list:
+`GET /v1/earn/positions/{positionId}` returns one holding. Where SDP offers
+[payout swaps](/docs/earn/withdrawals#receive-another-stablecoin), this read
+can also include `suggestedPayoutMint`.
 
 **TypeScript**
 
@@ -2206,6 +2218,7 @@ as the list:
 const response = await fetch(`${api}/v1/earn/positions/${encodeURIComponent(positionId)}`, {
   headers,
 });
+if (!response.ok) throw new Error(`Position read failed (${response.status})`);
 const position = (await response.json()).data;
 ```
 
@@ -2380,7 +2393,9 @@ narrow the list.
   waiting for a signature or a route choice.
 - `status=movement` for movement history. Preparations are excluded before
   pagination, so they never take a slot on a page of movements.
+- An exact [status](/docs/earn/api-overview#operation), such as `status=settling`.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
+- `positionId` for a single position's history.
 - `strategyId` for deposits into one strategy and withdrawals from its
   positions.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
@@ -2388,8 +2403,8 @@ narrow the list.
 - `movementId` for the operation behind one Earn movement, such as an Earn
   transaction's `moduleId`. A queued withdrawal's payout returns the withdrawal
   that requested it.
-- `limit` and `cursor`, set to the previous page's `nextCursor`, to page
-  through history.
+- `limit` sets the page size (default 50, maximum 100). Pass `nextCursor`
+  as `cursor` to read the next page.
 
 Use `status=active` to find pending operations even if newer, completed
 ones fill the first page of history. See
@@ -2508,8 +2523,10 @@ if the remaining share balance would be positive and below that amount.
 This threshold applies to the selected route at the quoted rate. The rate
 and available liquidity can change.
 
-After delivery, show the verified `result.settledAmount` in its own mint.
-Keep all significant decimals. If it's `null`, leave the payout unknown.
+When `result.settlementOutcome` is `delivered`, show `result.settledAmount`
+unless `terms.payout` specifies a [swap](#receive-another-stablecoin). For a
+swap, show `result.settledPayout`. Keep all significant decimals and leave
+the payout unknown if the relevant amount is `null`.
 
 ## Receive another stablecoin
 
@@ -2541,10 +2558,12 @@ If SDP can't swap the payout, preparation returns `400` with `details.reason`
 | `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
 | `short_payout` | The vault would pay less than the swap needs. |
 
-If the withdrawal pays less than quoted when it lands, the transaction fails
-and nothing moves. Either way, withdraw without `payoutMint`.
+If the vault pays less than the swap needs at execution, both steps fail.
+Network fees can still apply. After confirming the failure, you can prepare
+a withdrawal without `payoutMint`.
 
-A position read's `suggestedPayoutMint` names the stablecoin the position's
+On [position detail](/docs/earn/balances#read-one-position),
+`suggestedPayoutMint` names the stablecoin the position's
 deposits were swapped from, a good default for `payoutMint`. It's `null` when
 SDP can't name one, and absent where payout swaps aren't offered.
 
@@ -2673,8 +2692,9 @@ poll the [operation](/docs/earn/api-overview#operation):
   `settling` while SDP tracks its outcome. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step.
-- `completed` means SDP verified the payout. A `null` `result.settledAmount`
-  means there's no verified amount, so don't show it as zero.
+- Check `result.settlementOutcome` on a `completed` operation. `delivered`
+  confirms a payout. `recovered` means the cancellation returned assets to
+  the wallet without a payout.
 
 A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
 expired without landing. This differs from `expired_cancelable`, where shares
@@ -2702,11 +2722,11 @@ message intact. You can refresh the recent blockhash before signing.
 SDP checks finalized transactions that land within 24 hours of preparation.
 It verifies the prepared message, the shares taken from the owner, and the
 payout to the owner before it records the withdrawal. Check
-`result.signature` and `result.settledAmount` on the same operation. The
-last scan and receipt retries can finish later.
+`result.signature` and the [delivered amount](#receive-another-stablecoin)
+on the same operation. The last scan and receipt retries can finish later.
 
-Save the signature and check it on Solana before retrying or refreshing the
-operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
+Save the signature and check it on Solana before preparing another
+withdrawal. Tracking is best effort. Use `/submit` for delayed withdrawals,
 cancellations, and sponsored transactions.
 
 ### Track a queued request
@@ -2884,9 +2904,11 @@ withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
 using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
-quoted `terms.providerFee` or queue discount. After delivery, show the
-verified `result.settledAmount` or leave the payout unknown if it's `null`.
-Keep token amounts as decimal strings.
+quoted `terms.providerFee` or queue discount. Once `result.settlementOutcome`
+is `delivered`, show `result.settledPayout` for a
+[payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and
+`result.settledAmount` otherwise. Leave a `null` payout unknown. Keep token
+amounts as decimal strings.
 
 For a queued withdrawal, show the [request state and dates](/docs/earn/withdrawals#track-a-queued-request).
 Track it until settlement. [Check the original operation](/docs/earn/integration-details#retries-and-idempotency)
@@ -3157,12 +3179,13 @@ or program, or delivery at or before the source transaction's slot.
 
 Check `nextAction` and `canCancel` before changing an operation.
 
-- With an owner address, you already have the transaction and SDP can't revoke
-  it, so you can't refresh or cancel it. If you decline to sign, close the
-  prompt.
+- Once an owner has a transaction to sign, SDP can't revoke or refresh it.
+  To decline, close the signing prompt.
 - With a custody wallet, you can refresh or cancel before submission.
-- After submission, you can't refresh. You can still [cancel](#cancellation)
-  while `canCancel` is true.
+  During [custody approval](#cancellation), check `canCancel`.
+- After submission, you can't refresh. For either wallet type, if a provider
+  holds a withdrawal and `canCancel` is true, `/cancel` prepares a
+  [separate cancellation](/docs/earn/withdrawals#cancel-a-pending-withdrawal).
 
 Refresh returns new terms without signing or sending. Pass `optionId` to
 switch routes. Omitting it keeps the current route or returns `400` if the
@@ -3235,7 +3258,8 @@ leave SDP's signature slot empty.
 Generate a new `Idempotency-Key` for each distinct `POST`. Save it with the body
 before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
-Don't rebuild a retry from a newer quote or balance.
+Don't rebuild a retry from a newer quote or balance. A request body larger
+than 1 MiB returns `413 PAYLOAD_TOO_LARGE`.
 
 While the original request is running, a retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
 Wait for `Retry-After`. If a retry returns the same `5xx`, read the operation.
@@ -37628,13 +37652,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             Lending market or underlying asset name.
 
-          - **`actualPct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i`
+          - **`actualPct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$`
 
             Actual percentage of reported vault assets allocated to this holding, not its target weight or APY.
 
         - **`unallocated`** · `object` · required
 
-          - **`pct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i`
+          - **`pct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$`
 
             Percentage of reported vault assets held as liquid assets rather than allocated to yield holdings. Not necessarily available for instant redemption.
 
@@ -38471,6 +38495,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
       Request identifier for tracing.
 
 - **`403`** Forbidden. Requires the `earn.read` action. For `INSUFFICIENT_PERMISSIONS`, check `error.details.action`.
+
+  Same fields as `401`.
+
+- **`404`** The custody wallet is missing or inaccessible, or an `afterMovementIds` entry doesn't match the selected scope.
 
   Same fields as `401`.
 
@@ -39622,11 +39650,15 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. For `PARTNER_DEPOSIT_LIMIT` on API-key deposits from `source.ownerAddress`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For `VAULT_EXPOSURE_CAP`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).
+- **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. If the wallet already has a different `externalId`, omit it or repeat the original reference. For `PARTNER_DEPOSIT_LIMIT` on API-key deposits from `source.ownerAddress`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For `VAULT_EXPOSURE_CAP`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).
 
   Same fields as `401`.
 
-- **`422`** Unprocessable Entity
+- **`413`** The request body exceeds 1 MiB.
+
+  Same fields as `401`.
+
+- **`422`** For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.
 
   Same fields as `401`.
 
@@ -39672,7 +39704,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `200`, `202`, `404`, `413`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -40628,7 +40660,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`422`** Unprocessable Entity
+- **`413`** The request body exceeds 1 MiB.
+
+  Same fields as `401`.
+
+- **`422`** For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.
 
   Same fields as `401`.
 
@@ -40674,7 +40710,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `200`, `202`, `404`, `413`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -41713,6 +41749,10 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
           "signature": "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
           "settledAmount": null,
           "settlementOutcome": null,
+          "requestAmount": {
+            "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+            "value": "25.80"
+          },
           "withdrawalRequest": {
             "status": "expired_cancelable",
             "paymentCanStartAt": "2026-11-22T09:30:45.000Z",
@@ -41850,7 +41890,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`, including a failed cancellation that leaves the original withdrawal request open. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
+- **`200`** For a `delivered` withdrawal, use `result.settledPayout` for a [payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and `result.settledAmount` otherwise. Leave `null` amounts unknown. Never substitute a quote. `recovered` means assets returned without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). For a failed submission, `error.code` is `TRANSACTION_EXPIRED` when SDP proves the transaction expired without landing. A finalized execution error returns `TRANSACTION_FAILED`, including a failed cancellation that leaves the original withdrawal request open. See [retry guidance](/docs/earn/integration-details#transaction-expiry).
 
   - **`data`** · `object` · required
 
@@ -42550,6 +42590,10 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
         "signature": "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
         "settledAmount": null,
         "settlementOutcome": null,
+        "requestAmount": {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "value": "25.80"
+        },
         "withdrawalRequest": {
           "status": "expired_cancelable",
           "paymentCanStartAt": "2026-11-22T09:30:45.000Z",
@@ -42595,13 +42639,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Submit an operation
 Source: https://platform.solana.com/docs/reference/api/earn/submit-operation
 
-> Send signedTransaction even if the owner already broadcast the queued withdrawal cancellation.
+> Replace AQ== with the signed transaction in base64, even for a broadcast cancellation.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/submit`
 
-For custody wallets, omit it and follow the [approval instructions](/docs/earn/integration-details#async-custody-execution).
+For [custody](/docs/earn/integration-details#async-custody-execution), omit `signedTransaction`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -43199,7 +43243,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`422`** Unprocessable Entity
+- **`413`** The request body exceeds 1 MiB.
+
+  Same fields as `401`.
+
+- **`422`** For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.
 
   Same fields as `401`.
 
@@ -43245,7 +43293,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `202`, `404`, `413`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -43260,7 +43308,7 @@ curl -X POST 'https://sdp-api.solana.com/v1/operations/operation_example/submit'
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "actionId": "opa_example",
+    "actionId": "opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40",
     "version": 1,
     "signedTransaction": "AQ=="
   }'
@@ -43277,7 +43325,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/operations/operation_exam
     "Content-Type": "application/json"
   },
   body: JSON.stringify({
-    "actionId": "opa_example",
+    "actionId": "opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40",
     "version": 1,
     "signedTransaction": "AQ=="
   })
@@ -43292,7 +43340,7 @@ idempotency_key = str(uuid.uuid4())
 r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/submit",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
-    "actionId": "opa_example",
+    "actionId": "opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40",
     "version": 1,
     "signedTransaction": "AQ=="
   })
@@ -43999,7 +44047,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`422`** Unprocessable Entity
+- **`413`** The request body exceeds 1 MiB.
+
+  Same fields as `401`.
+
+- **`422`** For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.
 
   Same fields as `401`.
 
@@ -44045,7 +44097,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `202`, `404`, `413`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -44824,7 +44876,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
   Same fields as `401`.
 
-- **`422`** Unprocessable Entity
+- **`413`** The request body exceeds 1 MiB.
+
+  Same fields as `401`.
+
+- **`422`** For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.
 
   Same fields as `401`.
 
@@ -44870,7 +44926,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `200`, `202`, `404`, `413`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 

@@ -143,12 +143,13 @@ or program, or delivery at or before the source transaction's slot.
 
 Check `nextAction` and `canCancel` before changing an operation.
 
-- With an owner address, you already have the transaction and SDP can't revoke
-  it, so you can't refresh or cancel it. If you decline to sign, close the
-  prompt.
+- Once an owner has a transaction to sign, SDP can't revoke or refresh it.
+  To decline, close the signing prompt.
 - With a custody wallet, you can refresh or cancel before submission.
-- After submission, you can't refresh. You can still [cancel](#cancellation)
-  while `canCancel` is true.
+  During [custody approval](#cancellation), check `canCancel`.
+- After submission, you can't refresh. For either wallet type, if a provider
+  holds a withdrawal and `canCancel` is true, `/cancel` prepares a
+  [separate cancellation](/docs/earn/withdrawals#cancel-a-pending-withdrawal).
 
 Refresh returns new terms without signing or sending. Pass `optionId` to
 switch routes. Omitting it keeps the current route or returns `400` if the
@@ -221,7 +222,8 @@ leave SDP's signature slot empty.
 Generate a new `Idempotency-Key` for each distinct `POST`. Save it with the body
 before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
-Don't rebuild a retry from a newer quote or balance.
+Don't rebuild a retry from a newer quote or balance. A request body larger
+than 1 MiB returns `413 PAYLOAD_TOO_LARGE`.
 
 While the original request is running, a retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
 Wait for `Retry-After`. If a retry returns the same `5xx`, read the operation.

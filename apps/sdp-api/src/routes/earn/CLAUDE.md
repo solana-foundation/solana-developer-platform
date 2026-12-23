@@ -7,8 +7,8 @@ program creation, allocation configuration or automation.
 
 ## Route contract
 
-`index.ts` mounts five core endpoints, an internal deposit eligibility read,
-and six WisdomTree onboarding operations:
+`index.ts` mounts five core endpoints, two internal wallet routes and six
+internal WisdomTree onboarding operations.
 
 - `GET /discovery`: the Earn shelf (`EARN_SHELF`, `packages/sdp-types/src/earn-shelf.ts`),
   rates and execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
@@ -16,8 +16,11 @@ and six WisdomTree onboarding operations:
   It answers the project's own cluster. Only a dashboard session may pass
   `cluster` (the Strategies tab's mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
+- `GET /positions/:positionId` reads one tracked or discovered holding.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
+- `PUT /customer-reference` lets dashboard members with `earn.manage` set a
+  permanent owner wallet reference within the project and environment.
 - `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
   project's custody wallet and strategy. It shares live money-in admission; it
   never prepares or authorizes a transfer. `earn.read`,
@@ -53,7 +56,8 @@ provider holds the withdrawal, because it then prepares a transaction.
 
 Earn and shared operations follow the same module release channel as the
 runtime. The public contract contains five core endpoints and five operation
-routes; provider eligibility stays internal. Keep the explicit public inventory
+routes. Eligibility, customer references and onboarding stay internal.
+Keep the explicit public inventory
 in `openapi/spec.test.ts` aligned with the router and normal publication rules.
 Do not add rewrite-specific flags or preview visibility exceptions.
 

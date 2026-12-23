@@ -16,6 +16,7 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | --- | --- |
 | `strategyId` | From [discovery](/docs/earn/strategies). |
 | `source.ownerAddress` | The wallet that signs and owns the position. |
+| `externalId` | Optional top-level [customer reference](/docs/guides/embedded-yield#review-customer-activity) for `source.ownerAddress` only. An accepted preparation permanently links the ID to this wallet in the project and environment, even before signing. A different ID returns `409`. |
 | `source.walletId` | For custody, use the SDP `id` (`cwlt_…`) from `GET /v1/wallets`. Omit `source.ownerAddress` and `feePayer`. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |

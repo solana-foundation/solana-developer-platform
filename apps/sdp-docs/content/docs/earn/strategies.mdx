@@ -16,6 +16,7 @@ type Strategy = { id: string; fundable: boolean; capabilities: { deposit: boolea
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
+if (!response.ok) throw new Error(`Discovery failed (${response.status})`);
 const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
 const open = strategies.filter((strategy) => strategy.capabilities.deposit && strategy.fundable);
 ```
@@ -29,8 +30,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 </Tabs>
 
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
-`liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
-most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
+`liquidityTerm`, `minApy` or `maxApy`. Use `page` (starting at 1) and
+`pageSize` (default 20, maximum 100) to paginate. [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value. For `depositMint`, use the token's base58 Solana
 mint address. Sandbox strategies have no rate, so `minApy` and
 `maxApy` match none of them there.
@@ -166,7 +167,7 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
   stated redemption delay in days, such as a lock after each deposit. It's
   absent when the provider states none.
 
-The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
+The [strategy object](/docs/earn/api-overview#strategy) shows an example. A
 rate isn't a promise of returns after costs. See
 [fees and rates](/docs/earn/integration-details#fees-and-rates). Discovery
 covers only the providers Earn integrates.

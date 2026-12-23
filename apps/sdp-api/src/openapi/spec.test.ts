@@ -60,6 +60,7 @@ interface TestJsonSchema {
   not?: TestJsonSchema;
   nullable?: boolean;
   oneOf?: TestJsonSchema[];
+  pattern?: string;
   properties?: Record<string, TestJsonSchema>;
   required?: string[];
   type?: string;
@@ -431,6 +432,36 @@ describe("OpenAPI spec", () => {
             : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]
         );
       }
+    }
+  });
+
+  it("limits the null branch of nextAction to null on both operation reads", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    const detail = getJsonSchema(paths["/v1/operations/{operationId}"].get?.responses[200]);
+    const list = getJsonSchema(paths["/v1/operations"].get?.responses[200]);
+    for (const operation of [
+      detail.properties?.data?.properties?.operation,
+      list.properties?.data?.properties?.operations?.items,
+    ]) {
+      const branches = operation?.properties?.nextAction?.oneOf;
+      expect(branches).not.toContainEqual({ nullable: true });
+      expect(branches).toContainEqual({ type: "object", nullable: true, enum: [null] });
+    }
+  });
+
+  it("publishes usable decimal and exponent patterns for vault percentages", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    const page = getJsonSchema(paths["/v1/earn/discovery"].get?.responses[200]);
+    const composition =
+      page.properties?.data?.properties?.strategies?.items?.properties?.composition?.properties;
+    for (const pattern of [
+      composition?.allocations?.items?.properties?.actualPct?.pattern,
+      composition?.unallocated?.properties?.pct?.pattern,
+    ]) {
+      if (!pattern) throw new Error("Missing percentage pattern");
+      const percentage = new RegExp(pattern);
+      for (const value of ["0", "90.25", "1e-5", "1E-5"]) expect(value).toMatch(percentage);
+      expect("10%").not.toMatch(percentage);
     }
   });
 

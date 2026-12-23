@@ -18,6 +18,7 @@ These examples use `api` and `headers` from the [quickstart](/docs/earn/quicksta
 const response = await fetch(`${api}/v1/earn/positions?ownerAddress=${ownerAddress}`, {
   headers,
 });
+if (!response.ok) throw new Error(`Position list failed (${response.status})`);
 const { positions } = (await response.json()).data;
 ```
 </Tab>
@@ -39,19 +40,26 @@ Use the `id` of a [position](/docs/earn/api-overview#position) as `positionId` t
 | `sourceType=address` or `sourceType=wallet` | All visible positions of that type |
 | None | All positions your key can see in the project |
 
+If `walletId` names a wallet you can't access or one that doesn't exist,
+SDP returns `404`. To include recent movements, pass up to 100
+comma-separated `earn.movement` IDs in
+`afterMovementIds`. A missing movement or one outside the selected scope
+returns `404`. If SDP can't verify confirmation, it returns `503`.
+
 Holdings sort by creation time, newest first, then by descending position ID.
 SDP returns `createdAt` in UTC with milliseconds for tracked holdings on
 position lists, detail reads, and summaries.
 
-The list leaves out a holding once SDP closes it: after a full exit, or when a
-read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
-`true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
-read the next page.
+The list drops closed holdings after a full exit or when a read finds them
+empty with nothing pending. Set `limit` to 1–100 holdings per page (default
+20). When `hasMore` is `true`, the page has `limit` holdings. Pass
+`nextCursor` as `before` to read the next page.
 
 ## Read one position
 
-`GET /v1/earn/positions/{positionId}` returns one position, with the same fields
-as the list:
+`GET /v1/earn/positions/{positionId}` returns one holding. Where SDP offers
+[payout swaps](/docs/earn/withdrawals#receive-another-stablecoin), this read
+can also include `suggestedPayoutMint`.
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -59,6 +67,7 @@ as the list:
 const response = await fetch(`${api}/v1/earn/positions/${encodeURIComponent(positionId)}`, {
   headers,
 });
+if (!response.ok) throw new Error(`Position read failed (${response.status})`);
 const position = (await response.json()).data;
 ```
 </Tab>
@@ -234,7 +243,9 @@ narrow the list.
   waiting for a signature or a route choice.
 - `status=movement` for movement history. Preparations are excluded before
   pagination, so they never take a slot on a page of movements.
+- An exact [status](/docs/earn/api-overview#operation), such as `status=settling`.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
+- `positionId` for a single position's history.
 - `strategyId` for deposits into one strategy and withdrawals from its
   positions.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
@@ -242,8 +253,8 @@ narrow the list.
 - `movementId` for the operation behind one Earn movement, such as an Earn
   transaction's `moduleId`. A queued withdrawal's payout returns the withdrawal
   that requested it.
-- `limit` and `cursor`, set to the previous page's `nextCursor`, to page
-  through history.
+- `limit` sets the page size (default 50, maximum 100). Pass `nextCursor`
+  as `cursor` to read the next page.
 
 Use `status=active` to find pending operations even if newer, completed
 ones fill the first page of history. See

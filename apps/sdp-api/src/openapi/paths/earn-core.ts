@@ -66,6 +66,13 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
     },
   });
+  const positionErrors = earnErrorResponses(
+    [400, 401, 403, 404, 429, 500, 503],
+    "ownerAddress",
+    EARN_QUOTAS.positions
+  );
+  positionErrors[404].description =
+    "The custody wallet is missing or inaccessible, or an `afterMovementIds` entry doesn't match the selected scope.";
   registry.registerPath({
     ...common,
     method: "get",
@@ -83,7 +90,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           publicOnly ? earnPositionsResponseSchema : earnDashboardPositionsResponseSchema
         ),
       },
-      ...earnErrorResponses([400, 401, 403, 429, 500, 503], "ownerAddress", EARN_QUOTAS.positions),
+      ...positionErrors,
     },
   });
   registry.registerPath({
@@ -117,7 +124,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
     const errors = earnErrorResponses(
-      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 503],
       "amount.value",
       direction === "deposit" ? EARN_QUOTAS.deposit : undefined
     );
@@ -129,7 +136,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
-        description: `${earnDepositConflictResponse.description} For \`PARTNER_DEPOSIT_LIMIT\` on API-key deposits from \`source.ownerAddress\`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For \`VAULT_EXPOSURE_CAP\`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
+        description: `${earnDepositConflictResponse.description} If the wallet already has a different \`externalId\`, omit it or repeat the original reference. For \`PARTNER_DEPOSIT_LIMIT\` on API-key deposits from \`source.ownerAddress\`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For \`VAULT_EXPOSURE_CAP\`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
       };
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";

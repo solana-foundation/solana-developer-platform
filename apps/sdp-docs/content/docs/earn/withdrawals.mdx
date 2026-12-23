@@ -97,8 +97,10 @@ if the remaining share balance would be positive and below that amount.
 This threshold applies to the selected route at the quoted rate. The rate
 and available liquidity can change.
 
-After delivery, show the verified `result.settledAmount` in its own mint.
-Keep all significant decimals. If it's `null`, leave the payout unknown.
+When `result.settlementOutcome` is `delivered`, show `result.settledAmount`
+unless `terms.payout` specifies a [swap](#receive-another-stablecoin). For a
+swap, show `result.settledPayout`. Keep all significant decimals and leave
+the payout unknown if the relevant amount is `null`.
 
 ## Receive another stablecoin
 
@@ -130,10 +132,12 @@ If SDP can't swap the payout, preparation returns `400` with `details.reason`
 | `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
 | `short_payout` | The vault would pay less than the swap needs. |
 
-If the withdrawal pays less than quoted when it lands, the transaction fails
-and nothing moves. Either way, withdraw without `payoutMint`.
+If the vault pays less than the swap needs at execution, both steps fail.
+Network fees can still apply. After confirming the failure, you can prepare
+a withdrawal without `payoutMint`.
 
-A position read's `suggestedPayoutMint` names the stablecoin the position's
+On [position detail](/docs/earn/balances#read-one-position),
+`suggestedPayoutMint` names the stablecoin the position's
 deposits were swapped from, a good default for `payoutMint`. It's `null` when
 SDP can't name one, and absent where payout swaps aren't offered.
 
@@ -262,8 +266,9 @@ poll the [operation](/docs/earn/api-overview#operation):
   `settling` while SDP tracks its outcome. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step.
-- `completed` means SDP verified the payout. A `null` `result.settledAmount`
-  means there's no verified amount, so don't show it as zero.
+- Check `result.settlementOutcome` on a `completed` operation. `delivered`
+  confirms a payout. `recovered` means the cancellation returned assets to
+  the wallet without a payout.
 
 A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
 expired without landing. This differs from `expired_cancelable`, where shares
@@ -291,11 +296,11 @@ message intact. You can refresh the recent blockhash before signing.
 SDP checks finalized transactions that land within 24 hours of preparation.
 It verifies the prepared message, the shares taken from the owner, and the
 payout to the owner before it records the withdrawal. Check
-`result.signature` and `result.settledAmount` on the same operation. The
-last scan and receipt retries can finish later.
+`result.signature` and the [delivered amount](#receive-another-stablecoin)
+on the same operation. The last scan and receipt retries can finish later.
 
-Save the signature and check it on Solana before retrying or refreshing the
-operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
+Save the signature and check it on Solana before preparing another
+withdrawal. Tracking is best effort. Use `/submit` for delayed withdrawals,
 cancellations, and sponsored transactions.
 
 ### Track a queued request

@@ -75,7 +75,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     responses: {
       200: {
         description:
-          "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). " +
+          "For a `delivered` withdrawal, use `result.settledPayout` for a [payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and `result.settledAmount` otherwise. Leave `null` amounts unknown. Never substitute a quote. `recovered` means assets returned without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes). " +
           transactionFailure,
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get, publicOnly)),
       },
@@ -84,7 +84,11 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   });
   const bodies = {
     submit: withOpenApi(submitOperationSchema, {
-      example: { actionId: "opa_example", version: 1, signedTransaction: "AQ==" },
+      example: {
+        actionId: EARN_OPERATION_EXAMPLES.deposit.actionId,
+        version: EARN_OPERATION_EXAMPLES.deposit.version,
+        signedTransaction: "AQ==",
+      },
     }),
     refresh: withOpenApi(refreshOperationSchema, {
       example: {
@@ -98,7 +102,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses(
-      [400, 401, 403, 404, 409, 422, 429, 500, 501, 503],
+      [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 503],
       action === "submit" ? "signedTransaction" : "operationId",
       action === "refresh" ? EARN_QUOTAS.deposit : undefined
     );
@@ -128,7 +132,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     }
     const descriptions = {
       submit:
-        "Send `signedTransaction` even if the owner already broadcast the queued withdrawal cancellation. For custody wallets, omit it and follow the [approval instructions](/docs/earn/integration-details#async-custody-execution).",
+        "Replace `AQ==` with the signed transaction in base64, even for a broadcast cancellation. For [custody](/docs/earn/integration-details#async-custody-execution), omit `signedTransaction`.",
       refresh:
         "Updates terms or selects a withdrawal route. Review the new custody `terms.transactionSummary`. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:

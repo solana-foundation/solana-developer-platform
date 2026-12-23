@@ -232,6 +232,7 @@ describe("Earn position examples", () => {
     for (const position of positions) {
       expect(position.source).toEqual({ ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE });
     }
+    expect(result.requestAmount).toBeDefined();
     expect(intent.positionId).toBe(result.positionId);
     expect(positions).toContainEqual(
       expect.objectContaining({
