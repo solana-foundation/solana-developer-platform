@@ -158,7 +158,18 @@ it("prepares without signing and recovers a lost submit response through the sam
   expect(sign).toHaveBeenCalledTimes(1);
 });
 
-it("does not report a refusal that follows a lost submit attempt", async () => {
+it.each([
+  [
+    "a lost response",
+    async (): Promise<Response> => {
+      throw new TypeError("Lost response");
+    },
+  ],
+  [
+    "a reply it can't read",
+    async () => Response.json({ data: { operation: {} } }, { status: 202 }),
+  ],
+])("does not report a refusal that follows %s", async (_, firstAttempt) => {
   let submits = 0;
   const operation = {
     id: "operation",
@@ -198,7 +209,7 @@ it("does not report a refusal that follows a lost submit attempt", async () => {
     if (!new URL(url).pathname.endsWith("/submit"))
       return Response.json({ data: { operation } });
     submits += 1;
-    if (submits === 1) throw new TypeError("Lost response");
+    if (submits === 1) return firstAttempt();
     return Response.json({ error: { message: "Refused" } }, { status: 403 });
   });
   const response = await submit(
