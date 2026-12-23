@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
 import { testCancellation, testPendingWithdrawal } from "@/test/earn-operations";
 import { EarnMovementReviewDialog } from "./earn-holdings-dialog";
+import { earnReviewModal } from "./earn-section-preload";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
@@ -14,6 +15,10 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
 }));
 
+// Activity loads the review ahead too. Loaded on first open, it can outlast a query under load.
+beforeAll(async () => {
+  await earnReviewModal.preload();
+});
 beforeEach(() => {
   // The dialog follows the operations it is given; the shared feed's reads are not under test.
   vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((_id, initial) => ({
