@@ -1,6 +1,6 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  type EARN_OWNER_RECEIPT_STATUSES,
+  EARN_OWNER_RECEIPT_STATUSES,
   EARN_OWNER_SCAN_TERMINAL_STATUSES,
   EARN_OWNER_SCAN_TRANSITIONS,
   EARN_OWNER_UNRECORDED_STATUSES,
@@ -25,6 +25,12 @@ const ownerTransactionJoin = `JOIN earn_wallet_transactions b
           AND b.id = o.build_ref ->> 'id' AND b.organization_id = o.organization_id
           AND b.project_id = o.project_id AND b.environment = o.environment
           AND b.owner_address = o.source ->> 'ownerAddress'`;
+const unconsumedOwnerBuild = `b.status = 'active' AND b.movement_id IS NULL
+          AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'`;
+/** Acceptance commits before the operation transitions to queued. */
+const executionRequested = `EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
+                           AND a.execution_requested_at IS NOT NULL)`;
+
 /** An owner build still open to observation, however far its scan has got. */
 const preparedOwnerBuild = `(
             o.kind = 'earn.deposit' OR (o.kind = 'earn.withdraw'
@@ -32,8 +38,7 @@ const preparedOwnerBuild = `(
           ) AND o.status = 'prepared'
           AND o.next_action ->> 'type' = 'sign_transaction'
           AND (o.owner_scan_at IS NOT NULL OR ${preparedAt} >= now() - interval '24 hours')
-          AND b.status = 'active' AND b.movement_id IS NULL
-          AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'
+          AND ${unconsumedOwnerBuild}
           AND (
             (o.kind = 'earn.deposit' AND b.direction = 'deposit'
              AND b.strategy_id = o.intent ->> 'strategyId'
@@ -46,9 +51,6 @@ const preparedOwnerBuild = `(
  */
 const preparedOwnerTransaction = `${preparedOwnerBuild}
           AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
-/** Accepted by `/submit`, so its scan has stopped, and not recorded by the worker yet. */
-const unrecordedSubmission = `o.status <> 'prepared' AND b.status = 'active' AND b.movement_id IS NULL
-          AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'`;
 
 /** The holdings CTE includes both claims on a wallet. A prepared build blocks
  * inference of an outside transfer. A matched or held receipt also withholds
@@ -88,6 +90,7 @@ export interface OwnerTransactionScan {
   owner_scan_candidate_signature: string | null;
   owner_scan_candidate_slot: string | null;
   owner_scan_status: EarnOwnerTransactionScanStatus;
+  wait_seconds: number | null;
 }
 
 /**
@@ -113,8 +116,7 @@ export function claimOwnerTransactionScans(
           AND (o.claim_until IS NULL OR o.claim_until <= now())
           AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
           AND o.organization_id IN (${earnOrganizationIdsSql(previewOnly)})
-          AND NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
-                           AND a.execution_requested_at IS NOT NULL)
+          AND NOT ${executionRequested}
         ORDER BY ${due}, o.id LIMIT 64 FOR UPDATE OF o SKIP LOCKED
      )
      UPDATE operations o SET
@@ -130,15 +132,19 @@ export function claimOwnerTransactionScans(
                  extract(epoch FROM c.prepared)::double precision AS prepared_epoch,
                  extract(epoch FROM c.prepared + interval '24 hours')::double precision AS deadline_epoch,
                  o.owner_scan_at::text AS lease, o.owner_scan_before_signature,
-                 o.owner_scan_until_signature, o.owner_scan_head_signature,
+                 -- Only a complete cursor proves how far the pass searched.
+                 CASE WHEN o.owner_scan_until_slot IS NOT NULL
+                      THEN o.owner_scan_until_signature END AS owner_scan_until_signature,
+                 o.owner_scan_head_signature,
                  o.owner_scan_head_slot::text, o.owner_scan_until_slot::text,
                  o.owner_scan_candidate_signature, o.owner_scan_candidate_slot::text,
-                 o.owner_scan_status`,
+                 o.owner_scan_status,
+                 floor(extract(epoch FROM now() - o.owner_scan_waiting_since))::int AS wait_seconds`,
     [environment]
   );
 }
 
-/** A pass's newest signature. Its slot is unknown when the previous image read it. */
+/** The newest signature and slot in a scan pass. */
 export interface OwnerScanHead {
   signature: string;
   slot: string | null;
@@ -261,11 +267,12 @@ export async function waitsForEarlierDeposit(
       WHERE landed.id = ? AND landed.organization_id = ? AND landed.project_id = ?
         AND landed.environment = ?
         AND o.kind = 'earn.deposit' AND o.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
-        AND ((${preparedOwnerTransaction}) OR (${unrecordedSubmission}))
         AND b.owner_address = landed.owner_address AND b.provider = landed.provider
         AND b.vault_address = landed.vault_address
         AND ${preparedAt} < sdp_try_parse_timestamp(landed.created_at)
-        AND (o.owner_scan_until_slot IS NULL OR o.owner_scan_until_slot < ?)
+        AND ((${unconsumedOwnerBuild} AND ${executionRequested})
+          OR (${preparedOwnerTransaction}
+            AND (o.owner_scan_until_slot IS NULL OR o.owner_scan_until_slot < ?)))
       LIMIT 1`,
     [
       withdrawal.build_id,
@@ -275,5 +282,25 @@ export async function waitsForEarlierDeposit(
       landedSlot.toString(),
     ]
   );
-  return blocking !== null;
+  const waiting = blocking !== null;
+  // Only write when the wait starts or ends. Retries keep the original start.
+  const wasWaiting = withdrawal.wait_seconds !== null;
+  if (waiting !== wasWaiting) {
+    await db.execute(
+      `UPDATE operations SET owner_scan_waiting_since = CASE WHEN ? THEN now() END
+        WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
+          AND owner_scan_at = ? AND action_id = ? AND status = 'prepared'
+          AND owner_scan_status IN (${sqlLiteralList(EARN_OWNER_RECEIPT_STATUSES)})`,
+      [
+        waiting,
+        withdrawal.id,
+        withdrawal.organization_id,
+        withdrawal.project_id,
+        withdrawal.environment,
+        withdrawal.lease,
+        withdrawal.action_id,
+      ]
+    );
+  }
+  return waiting;
 }

@@ -481,9 +481,10 @@ owner and vault has recorded its deposit or searched through the withdrawal's
 slot (`owner_scan_until_slot`, 0329). A submitted deposit is no longer scanned,
 so it holds the withdrawal until the worker records or fails it. Recorded
 first, the withdrawal would import the holding with an unknown cost basis that
-the deposit never restores. Waiting reads no RPC and logs
-`sdp_api_earn_owner_withdrawal_waiting`, and an abandoned deposit holds it only
-until that scan's next full pass.
+the deposit never restores. An abandoned deposit holds it only until the
+next full pass. Waiting makes no receipt RPC and logs `wait_seconds` on
+`sdp_api_earn_owner_withdrawal_waiting`. After two hours, the operations
+queue reports the wait to the existing Earn processing delay alert.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.

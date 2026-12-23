@@ -61,8 +61,6 @@ function findCandidate(scan: OwnerTransactionScan, page: SignatureInfo[]) {
   const full = vaultRequestMemo(memoKind, scan.build_id, false);
   const compact = vaultRequestMemo(memoKind, scan.build_id, true);
   for (const entry of page) {
-    // A refresh includes the previous pass's head. It already checked this far.
-    if (entry.signature === scan.owner_scan_until_signature) return null;
     // Allow for skew between block time and the database clock.
     if (entry.blockTime !== null && Number(entry.blockTime) < scan.prepared_epoch - 300)
       return null;
@@ -71,17 +69,6 @@ function findCandidate(scan: OwnerTransactionScan, page: SignatureInfo[]) {
       return entry;
   }
   return page.length === PAGE_SIZE ? page[PAGE_SIZE - 1].signature : null;
-}
-
-/** A pass keeps its head. A new pass starts at the newest entry, or at the last
- * full pass when nothing is newer. The slot travels with the signature. */
-function passHead(scan: OwnerTransactionScan, page: SignatureInfo[]) {
-  if (scan.owner_scan_head_signature !== null)
-    return { signature: scan.owner_scan_head_signature, slot: scan.owner_scan_head_slot };
-  const [newest] = page;
-  return newest
-    ? { signature: newest.signature, slot: newest.slot.toString() }
-    : { signature: scan.owner_scan_until_signature, slot: scan.owner_scan_until_slot };
 }
 
 /** Share finalized pages and receipts within the batch. A final pass uses a
@@ -111,13 +98,11 @@ export async function observeOwnerTransactions(env: Env) {
       if (bank.blockTime === null || Number(bank.blockTime) <= scan.deadline_epoch) return null;
       minContextSlot = bank.slot;
     }
-    const { owner_address: owner, owner_scan_before_signature: before } = scan;
-    // The previous worker saved only a signature. On a quiet wallet an
-    // exclusive until would hide its slot and keep a withdrawal waiting.
-    const until =
-      scan.direction === "deposit" && before === null && scan.owner_scan_until_slot === null
-        ? null
-        : scan.owner_scan_until_signature;
+    const {
+      owner_address: owner,
+      owner_scan_before_signature: before,
+      owner_scan_until_signature: until,
+    } = scan;
     const key = JSON.stringify([owner, before, until, minContextSlot?.toString()]);
     return pages(key, () =>
       getSignaturesForAddress(rpc, address(owner), {
@@ -131,10 +116,8 @@ export async function observeOwnerTransactions(env: Env) {
   }
 
   async function nextStep(scan: OwnerTransactionScan) {
-    let head: { signature: string | null; slot: string | null } = {
-      signature: scan.owner_scan_head_signature,
-      slot: scan.owner_scan_head_slot,
-    };
+    let head = scan.owner_scan_head_signature;
+    let headSlot = scan.owner_scan_head_slot;
     const cursor = (
       status: EarnOwnerTransactionScanStatus,
       before: string | null,
@@ -146,8 +129,8 @@ export async function observeOwnerTransactions(env: Env) {
       fromStatus,
       status,
       before,
-      head: head.signature,
-      headSlot: head.slot,
+      head,
+      headSlot,
     });
     const check = (
       status: (typeof EARN_OWNER_RECEIPT_STATUSES)[number],
@@ -178,7 +161,10 @@ export async function observeOwnerTransactions(env: Env) {
       case "final_pass": {
         const page = await history(scan);
         if (page === null || (!page.length && stage === "ready")) return null;
-        head = passHead(scan, page);
+        if (head === null) {
+          head = page[0]?.signature ?? scan.owner_scan_until_signature;
+          headSlot = page[0]?.slot.toString() ?? scan.owner_scan_until_slot;
+        }
         const match = findCandidate(scan, page);
         const next = EARN_OWNER_SCAN_TRANSITIONS[stage];
         if (match === null) return cursor(next.exhausted, null);
@@ -192,7 +178,7 @@ export async function observeOwnerTransactions(env: Env) {
         const pinned = await pinOwnerCandidate(
           db,
           scan,
-          { signature: head.signature ?? match.signature, slot: head.slot },
+          { signature: head ?? match.signature, slot: headSlot },
           status,
           match
         );
@@ -217,6 +203,7 @@ export async function observeOwnerTransactions(env: Env) {
     if (waiting)
       logEvent("info", {
         event: "sdp_api_earn_owner_withdrawal_waiting",
+        wait_seconds: scan.wait_seconds ?? 0,
         operation_id: scan.id,
         environment: scan.environment,
         provider: built.provider,

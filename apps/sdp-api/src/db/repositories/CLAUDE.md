@@ -75,11 +75,11 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 `PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
 A full pass advances `owner_scan_until_slot` (0329) to the newest slot it
-searched. If the previous worker saved only a signature, the next deposit
-pass includes that signature once to recover its slot on a quiet wallet.
-`waitsForEarlierDeposit` holds back a withdrawal from discovered shares while an
-earlier deposit is unrecorded: until its scan searches past the withdrawal, or,
-once submitted, until the worker records or fails it.
+searched. Only a signature paired with a slot can bound the next pass.
+`waitsForEarlierDeposit` holds back a withdrawal from discovered shares until
+each earlier deposit scan searches through its slot. Once an attempt has
+`execution_requested_at`, the worker must record or fail the deposit first,
+even while the operation still says `prepared`.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
@@ -357,6 +357,11 @@ ledger scan. A failed query must not publish healthy zeros. Provider settlement
 holds leave the provider poll/delivery queues and appear in `provider_hold` with
 a persistent `held_count`. A malformed present hold throws; it never reads as
 an absent hold or authorizes automatic settlement.
+
+The `operations` queue includes pinned withdrawals waiting on earlier deposits.
+Their deadline is two hours after `owner_scan_waiting_since` (0340). Keep the
+predicate aligned with the partial index in 0341. A new scan lease never
+restarts the timer.
 
 ## Ramps: status pull queue
 

@@ -834,17 +834,16 @@ describe("Earn customer balances", () => {
     return { operation, entry, receipt, landed };
   }
 
+  const sweep = (environment: SdpEnvironment = "sandbox") =>
+    runWithSystemDatabaseIdentity("cron:reconcile-earn-vault-movements", () =>
+      runInClusterScope({ projectId: null, environment }, () => reconcileEarnVaultMovements(env))
+    );
+
   describe.each(["kamino", "veda"] as const)("late signed %s deposits", (provider) => {
     const advance = () =>
       runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
         runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
           reconcileOperations(env)
-        )
-      );
-    const sweep = () =>
-      runWithSystemDatabaseIdentity("cron:reconcile-earn-vault-movements", () =>
-        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-          reconcileEarnVaultMovements(env)
         )
       );
 
@@ -1377,44 +1376,123 @@ describe("Earn customer balances", () => {
     });
   });
 
-  it("keeps waiting for a submitted deposit until the worker records it", async () => {
+  it.each(["prepared", "queued"])(
+    "waits for the worker after acceptance while the deposit is %s",
+    async (status) => {
+      const db = getDb(env);
+      const deposit = await externalDeposit(false);
+      const withdrawal = await ownerWithdrawal(discoveredHolding());
+      clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, deposit.entry]);
+      clusterRpc.answer("getTransaction", withdrawal.receipt);
+      const accepted = await request(
+        `operations/${deposit.operation.id}/submit`,
+        "POST",
+        action(deposit.operation, deposit.landed.signed),
+        "submitted-deposit"
+      );
+      expect(accepted.status, await accepted.clone().text()).toBe(202);
+
+      // Acceptance commits before the queued transition. Even an exhausted scan
+      // can't release the withdrawal once the worker owns the deposit.
+      if (status === "prepared") {
+        await db.execute(
+          `UPDATE operations SET status = 'prepared', next_action = ?::jsonb,
+             owner_scan_status = 'completed', owner_scan_until_slot = ? WHERE id = ?`,
+          [
+            JSON.stringify(deposit.operation.nextAction),
+            withdrawal.entry.slot,
+            deposit.operation.id,
+          ]
+        );
+      }
+      const events = vi.spyOn(moneyPathEvents, "logEvent");
+      await observe();
+      expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+      expect(receiptReads()).toBe(0);
+      expect(events).toHaveBeenCalledWith(
+        "info",
+        expect.objectContaining({
+          event: "sdp_api_earn_owner_withdrawal_waiting",
+          operation_id: withdrawal.operation.id,
+        })
+      );
+
+      await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+          reconcileOperations(env)
+        )
+      );
+      expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+
+      await scanDue(withdrawal.operation.id, true);
+      await observe();
+      expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 2 });
+      expect(await db.queryOne("SELECT cost_basis_known FROM earn_positions")).toEqual({
+        cost_basis_known: true,
+      });
+    }
+  );
+
+  it("reports a prolonged wait from the first blocked scan and clears it on release", async () => {
     const db = getDb(env);
     const deposit = await externalDeposit(false);
     const withdrawal = await ownerWithdrawal(discoveredHolding());
-    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, deposit.entry]);
-    clusterRpc.answer("getTransaction", withdrawal.receipt);
-    const accepted = await request(
-      `operations/${deposit.operation.id}/submit`,
-      "POST",
-      action(deposit.operation, deposit.landed.signed),
-      "submitted-deposit"
-    );
-    expect(accepted.status, await accepted.clone().text()).toBe(202);
-
-    // Accepted, but nothing is recorded until the worker runs. Its scan has stopped.
     const events = vi.spyOn(moneyPathEvents, "logEvent");
+    const overdue = async (environment: SdpEnvironment) => {
+      const start = events.mock.calls.length;
+      await sweep(environment);
+      const health = events.mock.calls
+        .slice(start)
+        .find(
+          ([, payload]) =>
+            payload.event === "sdp_api_earn_recovery_health" &&
+            payload.environment === environment &&
+            payload.queue === "operations"
+        );
+      return health?.[1].overdue_seconds;
+    };
+    await scanDue(deposit.operation.id, false);
     await observe();
-    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
-    expect(receiptReads()).toBe(0);
     expect(events).toHaveBeenCalledWith(
       "info",
       expect.objectContaining({
         event: "sdp_api_earn_owner_withdrawal_waiting",
         operation_id: withdrawal.operation.id,
+        wait_seconds: 0,
       })
     );
-
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    expect(await overdue("sandbox")).toBe(0);
+    await db.execute(
+      "UPDATE operations SET owner_scan_waiting_since = now() - interval '119 minutes' WHERE id = ?",
+      [withdrawal.operation.id]
     );
-    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    expect(await overdue("sandbox")).toBe(0);
+    await db.execute(
+      `UPDATE operations SET owner_scan_waiting_since = now() - interval '2 hours 1 minute',
+         owner_scan_at = now() WHERE id = ?`,
+      [withdrawal.operation.id]
+    );
+    await observe();
+    expect(receiptReads()).toBe(0);
+    const waits = events.mock.calls.filter(
+      ([, payload]) => payload.event === "sdp_api_earn_owner_withdrawal_waiting"
+    );
+    expect(waits).toHaveLength(2);
+    expect(waits[1][1].wait_seconds).toBeGreaterThanOrEqual(7260);
+    expect(await overdue("sandbox")).toBeGreaterThanOrEqual(60);
+    expect(await overdue("production")).toBe(0);
 
+    await scanDue(deposit.operation.id, true);
+    await observe();
     await scanDue(withdrawal.operation.id, true);
     await observe();
-    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 2 });
-    expect(await db.queryOne("SELECT cost_basis_known FROM earn_positions")).toEqual({
-      cost_basis_known: true,
-    });
+    expect(receiptReads()).toBe(2);
+    expect(
+      await db.queryOne("SELECT owner_scan_waiting_since FROM operations WHERE id = ?", [
+        withdrawal.operation.id,
+      ])
+    ).toEqual({ owner_scan_waiting_since: null });
+    expect(await overdue("sandbox")).toBe(0);
   });
 
   it("stops waiting for an unsigned deposit once its scan searches past the withdrawal", async () => {
@@ -1457,12 +1535,12 @@ describe("Earn customer balances", () => {
     });
   });
 
-  it("refreshes a legacy deposit cursor once on a quiet wallet before recording the exit", async () => {
+  it("uses only a complete deposit cursor on a quiet wallet", async () => {
     const db = getDb(env);
     const deposit = await externalDeposit(false);
     const withdrawal = await ownerWithdrawal(discoveredHolding());
     const { signature, slot } = withdrawal.entry;
-    // The previous worker saw the withdrawal, but saved only its signature.
+    // A signature alone would exclude the only entry that proves the slot.
     await db.execute("UPDATE operations SET owner_scan_until_signature = ? WHERE id = ?", [
       signature,
       deposit.operation.id,
@@ -1472,13 +1550,8 @@ describe("Earn customer balances", () => {
     expect(receiptReads()).toBe(0);
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
 
-    // Nothing newer has landed. The old pass already checked the rest of the page.
-    const older = Array.from({ length: 199 }, (_, index) => ({
-      ...deposit.entry,
-      signature: sampleSignature(index + 1),
-      memo: null,
-    }));
-    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry, ...older]);
+    // Nothing newer has landed.
+    clusterRpc.answer("getSignaturesForAddress", [withdrawal.entry]);
     const history = solanaRpc.getSignaturesForAddress;
     const pages = vi
       .spyOn(solanaRpc, "getSignaturesForAddress")
