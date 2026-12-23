@@ -122,6 +122,16 @@ RPC data can still misstate holdings or settlement. Jupiter/program compromise
 or issuer action can lose or freeze funds; an output floor limits slippage, not
 those risks. Missing transaction history is not independent proof of absence.
 
+`readVaultPositionsForOwners` sends one `getMultipleAccounts` (jsonParsed) per
+100 owners for their USDY associated token accounts and never lists token
+accounts, so it counts only the associated account: `shares` is its balance,
+frozen or not, and `withdrawableShares` the same balance unless frozen. A
+missing account is zero; so is an address the Token program does not own, and
+a valid token account whose token owner was reassigned, as the single read
+would list neither. A token account that fails its checks is unreadable. The exit quote stays one per owner with a
+balance, eight at a time across the whole read. Measured 2026-12-22 on 20 mainnet holders: 20 `getTokenAccountsByOwner`
+per-owner reads became 1 `getMultipleAccounts`.
+
 Rent: deposits fund the USDY ATA from the owner (Jupiter's setup
 creates charge the taker), so a foreign `rentPayer` is refused; exits close
 nothing, so `rentRefundTo` is accepted and unused.

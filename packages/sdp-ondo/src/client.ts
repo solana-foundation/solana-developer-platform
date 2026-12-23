@@ -1,3 +1,4 @@
+import { readOwnerHoldings, toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import { OndoEarnClient } from "@sdp/earn/providers/ondo/client";
 import { buildSwapLegWithFloor, EarnSwapFloorError } from "@sdp/earn/swap-floor";
 import type {
@@ -12,6 +13,9 @@ import type {
   EarnVaultDirectProvider,
   EarnVaultInstruction,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultTransactionPlan,
@@ -101,6 +105,7 @@ function computeUnitLimitInstruction(units: number): EarnVaultInstruction {
 
 /** One reference deep: the position read never fans out unbounded. */
 const RPC_READ_TIMEOUT_MS = 30_000;
+const OWNER_QUOTE_CONCURRENCY = 8;
 
 interface OndoClusterConfig {
   cluster: SolanaCluster;
@@ -167,6 +172,7 @@ export class OndoVaultDirectClient
   extends OndoEarnClient
   implements
     EarnVaultDirectProvider,
+    EarnVaultOwnerBatchProvider,
     EarnVaultDepositQuoteProvider,
     EarnVaultWithdrawProvider,
     EarnVaultWithdrawQuoteProvider
@@ -558,42 +564,74 @@ export class OndoVaultDirectClient
           const spendable = accounts.find(
             (account) => account.address === associatedAddress && !account.frozen
           );
-          const withdrawableShares = formatDecimalAmount(spendable?.atoms ?? 0n, TOKEN_DECIMALS);
           if (readAllHoldings && atoms === 0n) continue;
-          const shares = formatDecimalAmount(atoms, TOKEN_DECIMALS);
-
-          let tokenValue: string | undefined;
-          if (atoms > 0n) {
-            try {
-              const quote = await swapPort.quoteSwap({
-                cluster: runtime.cluster,
-                inputMint: config.deployment.usdyMint,
-                outputMint: config.depositMint,
-                amount: shares,
-              });
-              tokenValue = quote.outAmount;
-            } catch {
-              // Valuation unavailable; the holding is still the truth.
-              tokenValue = undefined;
-            }
-          } else {
-            tokenValue = "0";
-          }
-
-          snapshots.push({
-            providerReference: reference,
-            owner: input.owner,
-            cluster: runtime.cluster,
-            shares,
-            // Jupiter spends only the initialized owner ATA; issuer-frozen and
-            // auxiliary token accounts remain holdings, not executable exits.
-            withdrawableShares,
-            ...(tokenValue === undefined ? {} : { tokenValue }),
-            tokenMint: config.depositMint,
-            shareMint: config.deployment.usdyMint,
-          });
+          snapshots.push(
+            await ondoPositionSnapshot(swapPort, runtime, config, {
+              owner: input.owner,
+              reference,
+              atoms,
+              withdrawableAtoms: spendable?.atoms ?? 0n,
+            })
+          );
         }
         return snapshots;
+      }
+    );
+  }
+
+  async readVaultPositionsForOwners(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    const swapPort = this.resolveSwapPort(ctx);
+    const valued = boundedConcurrency(OWNER_QUOTE_CONCURRENCY);
+    return this.withRuntime(
+      ctx,
+      "Reading Ondo positions",
+      async (runtime, config, assertActive) => {
+        const results = await readOwnerHoldings({
+          holdings: input.holdings,
+          assertActive,
+          derive: async ({ owner, providerReference }) => {
+            this.assertKnownReference(config, providerReference);
+            const shareAccount = await deriveAssociatedTokenAddress(
+              owner,
+              providerReference,
+              TOKEN_PROGRAM_ID
+            );
+            return { owner, providerReference, shareAccount, accounts: [shareAccount] };
+          },
+          fetch: (accounts) => this.accountsByAddress(runtime, accounts),
+          read: (holding, batch) => {
+            const account = associatedShareAccount(
+              batch,
+              holding.shareAccount,
+              holding.owner,
+              holding.providerReference
+            );
+            return valued(() => {
+              assertActive();
+              return ondoPositionSnapshot(swapPort, runtime, config, {
+                owner: holding.owner,
+                reference: holding.providerReference,
+                atoms: account?.atoms ?? 0n,
+                withdrawableAtoms: account && !account.frozen ? account.atoms : 0n,
+              });
+            });
+          },
+        });
+        return toOwnerPositionsRead(
+          input.holdings,
+          results,
+          (snapshot) => snapshot,
+          (cause) =>
+            new SdpOndoError(
+              "POSITION_UNREADABLE",
+              `Ondo could not read any of ${input.holdings.length} requested positions.`,
+              { cause }
+            )
+        );
       }
     );
   }
@@ -613,75 +651,204 @@ export class OndoVaultDirectClient
     owner: string,
     mint: string
   ): Promise<OndoTokenAccount[]> {
-    let response: Response;
-    try {
-      response = await contextAwareRpcFetch(runtime.rpcUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "getTokenAccountsByOwner",
-          params: [owner, { mint }, { encoding: "jsonParsed", commitment: "confirmed" }],
-        }),
-        signal: markRpcAttemptDeadline(AbortSignal.timeout(RPC_READ_TIMEOUT_MS)),
-      });
-    } catch (cause) {
-      throw new SdpOndoError("POSITION_UNREADABLE", "The Solana RPC read failed", { cause });
-    }
-    if (!response.ok) {
-      throw new SdpOndoError(
-        "POSITION_UNREADABLE",
-        `The Solana RPC answered HTTP ${response.status} reading token accounts`
-      );
-    }
-    let body: Record<string, unknown> | undefined;
-    try {
-      body = record(await response.json());
-    } catch (cause) {
-      throw new SdpOndoError(
-        "POSITION_UNREADABLE",
-        "The Solana RPC returned unreadable token accounts",
-        { cause }
-      );
-    }
-    const values = record(body?.result)?.value;
-    if (body?.error || !Array.isArray(values)) {
-      throw new SdpOndoError(
-        "POSITION_UNREADABLE",
-        "The Solana RPC returned an error reading token accounts"
-      );
-    }
+    const values = await rpcValues(runtime, "getTokenAccountsByOwner", [
+      owner,
+      { mint },
+      { encoding: "jsonParsed", commitment: "confirmed" },
+    ]);
     const seen = new Set<string>();
     return values.map((value: unknown) => {
       const entry = record(value);
-      const account = record(entry?.account);
-      const parsed = record(record(account?.data)?.parsed);
-      const info = record(parsed?.info);
-      const amount = record(info?.tokenAmount);
-      const raw = amount?.amount;
-      const accountAddress = entry?.pubkey;
-      if (
-        typeof accountAddress !== "string" ||
-        !isAddress(accountAddress) ||
-        seen.has(accountAddress) ||
-        account?.owner !== TOKEN_PROGRAM_ID ||
-        parsed?.type !== "account" ||
-        info?.owner !== owner ||
-        info?.mint !== mint ||
-        amount?.decimals !== TOKEN_DECIMALS ||
-        (info?.state !== "initialized" && info?.state !== "frozen") ||
-        typeof raw !== "string" ||
-        !/^\d{1,20}$/.test(raw) ||
-        BigInt(raw) > MAX_TOKEN_ATOMS
-      ) {
-        throw new SdpOndoError(
-          "POSITION_UNREADABLE",
-          `The Solana RPC returned an invalid token account for ${mint}; refusing a partial position`
-        );
-      }
-      seen.add(accountAddress);
-      return { address: accountAddress, atoms: BigInt(raw), frozen: info.state === "frozen" };
+      const account = ondoTokenAccount(entry?.pubkey, record(entry?.account), owner, mint);
+      if (seen.has(account.address)) throw invalidTokenAccount(mint);
+      seen.add(account.address);
+      return account;
     });
   }
+
+  private async accountsByAddress(
+    runtime: OndoRuntime,
+    addresses: readonly string[]
+  ): Promise<Map<string, Record<string, unknown> | null>> {
+    const values = await rpcValues(runtime, "getMultipleAccounts", [
+      addresses,
+      { encoding: "jsonParsed", commitment: "confirmed" },
+    ]);
+    if (values.length !== addresses.length) {
+      throw new SdpOndoError(
+        "POSITION_UNREADABLE",
+        "The Solana RPC returned the wrong number of token accounts"
+      );
+    }
+    return new Map(
+      addresses.map((accountAddress, index) => {
+        const value = values[index];
+        const account = value === null ? null : record(value);
+        if (account === undefined) {
+          throw new SdpOndoError(
+            "POSITION_UNREADABLE",
+            "The Solana RPC returned unreadable token accounts"
+          );
+        }
+        return [accountAddress, account];
+      })
+    );
+  }
+}
+
+function boundedConcurrency(limit: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async (task) => {
+    if (active < limit) active += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    }
+  };
+}
+
+async function rpcValues(
+  runtime: OndoRuntime,
+  method: "getTokenAccountsByOwner" | "getMultipleAccounts",
+  params: unknown[]
+): Promise<unknown[]> {
+  let response: Response;
+  try {
+    response = await contextAwareRpcFetch(runtime.rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: markRpcAttemptDeadline(AbortSignal.timeout(RPC_READ_TIMEOUT_MS)),
+    });
+  } catch (cause) {
+    throw new SdpOndoError("POSITION_UNREADABLE", "The Solana RPC read failed", { cause });
+  }
+  if (!response.ok) {
+    throw new SdpOndoError(
+      "POSITION_UNREADABLE",
+      `The Solana RPC answered HTTP ${response.status} reading token accounts`
+    );
+  }
+  let body: Record<string, unknown> | undefined;
+  try {
+    body = record(await response.json());
+  } catch (cause) {
+    throw new SdpOndoError(
+      "POSITION_UNREADABLE",
+      "The Solana RPC returned unreadable token accounts",
+      { cause }
+    );
+  }
+  const values = record(body?.result)?.value;
+  if (body?.error || !Array.isArray(values)) {
+    throw new SdpOndoError(
+      "POSITION_UNREADABLE",
+      "The Solana RPC returned an error reading token accounts"
+    );
+  }
+  return values;
+}
+
+function invalidTokenAccount(mint: string): SdpOndoError {
+  return new SdpOndoError(
+    "POSITION_UNREADABLE",
+    `The Solana RPC returned an invalid token account for ${mint}; refusing a partial position`
+  );
+}
+
+function ondoTokenAccount(
+  accountAddress: unknown,
+  account: Record<string, unknown> | undefined,
+  owner: string,
+  mint: string
+): OndoTokenAccount {
+  const parsed = record(record(account?.data)?.parsed);
+  const info = record(parsed?.info);
+  const amount = record(info?.tokenAmount);
+  const raw = amount?.amount;
+  if (
+    typeof accountAddress !== "string" ||
+    !isAddress(accountAddress) ||
+    account?.owner !== TOKEN_PROGRAM_ID ||
+    parsed?.type !== "account" ||
+    info?.owner !== owner ||
+    info?.mint !== mint ||
+    amount?.decimals !== TOKEN_DECIMALS ||
+    (info?.state !== "initialized" && info?.state !== "frozen") ||
+    typeof raw !== "string" ||
+    !/^\d{1,20}$/.test(raw) ||
+    BigInt(raw) > MAX_TOKEN_ATOMS
+  ) {
+    throw invalidTokenAccount(mint);
+  }
+  return { address: accountAddress, atoms: BigInt(raw), frozen: info.state === "frozen" };
+}
+
+function associatedShareAccount(
+  batch: ReadonlyMap<string, Record<string, unknown> | null>,
+  accountAddress: string,
+  owner: string,
+  mint: string
+): OndoTokenAccount | undefined {
+  const account = batch.get(accountAddress);
+  if (account === undefined) {
+    throw new SdpOndoError(
+      "POSITION_UNREADABLE",
+      "The Solana RPC did not return the associated token account"
+    );
+  }
+  if (account === null) return undefined;
+  if (typeof account.owner !== "string") throw invalidTokenAccount(mint);
+  if (account.owner !== TOKEN_PROGRAM_ID) return undefined;
+  const tokenOwner = record(record(record(account.data)?.parsed)?.info)?.owner;
+  if (typeof tokenOwner !== "string" || !isAddress(tokenOwner)) throw invalidTokenAccount(mint);
+  const token = ondoTokenAccount(accountAddress, account, tokenOwner, mint);
+  return tokenOwner === owner ? token : undefined;
+}
+
+async function ondoPositionSnapshot(
+  swapPort: EarnSwapPort,
+  runtime: OndoRuntime,
+  config: OndoClusterConfig,
+  position: { owner: string; reference: string; atoms: bigint; withdrawableAtoms: bigint }
+): Promise<EarnVaultPositionSnapshot> {
+  const withdrawableShares = formatDecimalAmount(position.withdrawableAtoms, TOKEN_DECIMALS);
+  const shares = formatDecimalAmount(position.atoms, TOKEN_DECIMALS);
+
+  let tokenValue: string | undefined;
+  if (position.atoms > 0n) {
+    try {
+      const quote = await swapPort.quoteSwap({
+        cluster: runtime.cluster,
+        inputMint: config.deployment.usdyMint,
+        outputMint: config.depositMint,
+        amount: shares,
+      });
+      tokenValue = quote.outAmount;
+    } catch {
+      // Valuation unavailable; the holding is still the truth.
+      tokenValue = undefined;
+    }
+  } else {
+    tokenValue = "0";
+  }
+
+  const snapshot: EarnVaultPositionSnapshot = {
+    providerReference: position.reference,
+    owner: position.owner,
+    cluster: runtime.cluster,
+    shares,
+    // Jupiter spends only the initialized owner ATA; issuer-frozen and
+    // auxiliary token accounts remain holdings, not executable exits.
+    withdrawableShares,
+    tokenMint: config.depositMint,
+    shareMint: config.deployment.usdyMint,
+  };
+  if (tokenValue !== undefined) snapshot.tokenValue = tokenValue;
+  return snapshot;
 }

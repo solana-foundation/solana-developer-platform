@@ -1,7 +1,10 @@
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
 import type { EarnRuntimeContext, EarnSwapLeg, EarnSwapPort } from "@sdp/earn/types";
+import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
+import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
+import { getAddressDecoder } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ONDO_SWAP_COMPUTE_UNIT_LIMIT, OndoVaultDirectClient } from "./client";
 import { SdpOndoError } from "./errors";
@@ -15,7 +18,8 @@ import { SdpOndoError } from "./errors";
 const MAINNET = ONDO_DEPLOYMENTS["mainnet-beta"];
 if (!MAINNET) throw new Error("test premise: mainnet deployment filled in");
 const USDY = MAINNET.usdyMint;
-const USDC = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC = wellKnownMint("USDC", "mainnet-beta");
+if (!USDC) throw new Error("test premise: mainnet USDC is a well-known mint");
 const OWNER = "C4XGF8r1gQP7p2PeKcRAFNwGAU1gCxiinRufqddY1m98";
 const USDY_ATA = "AM5oZfoUpUUpokKFVQgE23hmPAVw3dtEQatFHnMNP8DP";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -38,19 +42,19 @@ function leg(minOutAmount: string, quotedAmount = minOutAmount): EarnSwapLeg {
   };
 }
 
-function makeClient(port: Partial<EarnSwapPort>) {
+function makeClient(port: Partial<EarnSwapPort>, assertActive: () => void = () => {}) {
   const swapPort: EarnSwapPort = {
     quoteSwap: port.quoteSwap ?? (async () => ({ outAmount: "0", priceImpactPct: "0" })),
     buildSwapLeg: port.buildSwapLeg ?? (async () => leg("0")),
   };
   return new OndoVaultDirectClient(
     async () => "https://rpc.test",
-    (_label, operation) => operation(() => {}),
+    (_label, operation) => operation(assertActive),
     () => swapPort
   );
 }
 
-function tokenAccount(amount: string, pubkey = USDY_ATA, state = "initialized") {
+function tokenAccount(amount: string, pubkey = USDY_ATA, state = "initialized", owner = OWNER) {
   return {
     pubkey,
     account: {
@@ -58,7 +62,7 @@ function tokenAccount(amount: string, pubkey = USDY_ATA, state = "initialized") 
       data: {
         parsed: {
           type: "account",
-          info: { mint: USDY, owner: OWNER, state, tokenAmount: { amount, decimals: 6 } },
+          info: { mint: USDY, owner, state, tokenAmount: { amount, decimals: 6 } },
         },
       },
     },
@@ -431,5 +435,310 @@ describe("readVaultPositions", () => {
         { owner: OWNER, providerReferences: [] }
       )
     ).rejects.toBeInstanceOf(SdpOndoError);
+  });
+});
+
+describe("readVaultPositionsForOwners", () => {
+  type ChainAccount = ReturnType<typeof tokenAccount>;
+  const wallet = (seed: number) => getAddressDecoder().decode(new Uint8Array(32).fill(seed));
+  const ata = (owner: string) => deriveAssociatedTokenAddress(owner, USDY, TOKEN_PROGRAM);
+  const holdingsOf = (owners: readonly string[]) =>
+    owners.map((owner) => ({ owner, providerReference: USDY }));
+  const holder = async (owner: string, amount: string, state = "initialized") =>
+    tokenAccount(amount, await ata(owner), state, owner);
+  const valuedAtTwice = async ({ amount }: { amount: string }) => ({
+    outAmount: formatDecimalAmount(parseDecimalAmount(amount, 6) * 2n, 6),
+    priceImpactPct: "0",
+  });
+  const snapshot = (
+    owner: string,
+    shares: string,
+    withdrawableShares: string,
+    tokenValue: string
+  ) => ({
+    providerReference: USDY,
+    owner,
+    cluster: "mainnet-beta",
+    shares,
+    withdrawableShares,
+    tokenValue,
+    tokenMint: USDC,
+    shareMint: USDY,
+  });
+
+  function rpcCall(init: RequestInit | undefined): { method: string; params: unknown[] } {
+    if (typeof init?.body !== "string") throw new Error("expected a JSON-RPC body");
+    const body: unknown = JSON.parse(init.body);
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      !("method" in body) ||
+      !("params" in body) ||
+      typeof body.method !== "string" ||
+      !Array.isArray(body.params)
+    ) {
+      throw new Error("expected a JSON-RPC request");
+    }
+    return { method: body.method, params: body.params };
+  }
+
+  function fakeChain(accounts: readonly ChainAccount[], answer = (values: unknown[]) => values) {
+    const byAddress = new Map(accounts.map((entry) => [entry.pubkey, entry.account]));
+    const sent: Array<{ method: string; accounts: string[] }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const { method, params } = rpcCall(init);
+        const [first] = params;
+        if (method === "getTokenAccountsByOwner" && typeof first === "string") {
+          sent.push({ method, accounts: [first] });
+          const listed = accounts.filter(
+            (entry) =>
+              entry.account.owner === TOKEN_PROGRAM &&
+              entry.account.data.parsed.info.owner === first
+          );
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { value: answer(listed) } });
+        }
+        if (method !== "getMultipleAccounts" || !Array.isArray(first)) {
+          throw new Error(`unexpected RPC request ${method}`);
+        }
+        const addresses = first.map(String);
+        sent.push({ method, accounts: addresses });
+        const values = addresses.map((address) => {
+          const account = byAddress.get(address);
+          return account === undefined ? null : account;
+        });
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { value: answer(values) } });
+      })
+    );
+    return sent;
+  }
+
+  it("reads 150 owners in two getMultipleAccounts requests and lists no token accounts", async () => {
+    const owners = Array.from({ length: 150 }, (_, index) => wallet(index + 1));
+    const sent = fakeChain(await Promise.all(owners.map((owner) => holder(owner, "1000000"))));
+
+    const read = await makeClient({ quoteSwap: valuedAtTwice }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf(owners),
+    });
+
+    expect(sent.map(({ method, accounts }) => `${method} ${accounts.length}`).sort()).toEqual([
+      "getMultipleAccounts 100",
+      "getMultipleAccounts 50",
+    ]);
+    expect(read.snapshots).toHaveLength(150);
+  });
+
+  it("answers each owner as the single read does, an owner without an account reading zero", async () => {
+    const [funded, empty] = [wallet(1), wallet(2)];
+    fakeChain([await holder(OWNER, "1000000"), await holder(funded, "2500000")]);
+    const client = makeClient({ quoteSwap: valuedAtTwice });
+    const owners = [OWNER, funded, empty];
+
+    const read = await client.readVaultPositionsForOwners(CTX, { holdings: holdingsOf(owners) });
+
+    expect(read).toEqual({
+      snapshots: [
+        snapshot(OWNER, "1", "1", "2"),
+        snapshot(funded, "2.5", "2.5", "5"),
+        snapshot(empty, "0", "0", "0"),
+      ],
+      failures: [],
+    });
+    const single = await Promise.all(
+      owners.map((owner) => client.readVaultPositions(CTX, { owner, providerReferences: [USDY] }))
+    );
+    expect(read.snapshots).toEqual(single.flat());
+  });
+
+  it("counts a frozen associated account in shares but not in withdrawable shares", async () => {
+    fakeChain([await holder(OWNER, "1000000", "frozen")]);
+
+    const read = await makeClient({ quoteSwap: valuedAtTwice }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf([OWNER]),
+    });
+
+    expect(read.snapshots).toEqual([snapshot(OWNER, "1", "0", "2")]);
+  });
+
+  it.each([
+    [
+      "held by another wallet",
+      (account: ChainAccount) => {
+        account.account.data.parsed.info.owner = wallet(9);
+      },
+    ],
+    [
+      "the Token program does not own",
+      (account: ChainAccount) => {
+        account.account.owner = "11111111111111111111111111111111";
+      },
+    ],
+  ])("reads an associated account %s as zero, as the single read does", async (_kind, reassign) => {
+    const account = await holder(OWNER, "1000000");
+    reassign(account);
+    fakeChain([account]);
+    const client = makeClient({ quoteSwap: valuedAtTwice });
+
+    const read = await client.readVaultPositionsForOwners(CTX, { holdings: holdingsOf([OWNER]) });
+
+    expect(read.snapshots).toEqual([snapshot(OWNER, "0", "0", "0")]);
+    expect(
+      await client.readVaultPositions(CTX, { owner: OWNER, providerReferences: [USDY] })
+    ).toEqual(read.snapshots);
+  });
+
+  it.each(["missing", "not an address"])(
+    "fails a holding whose token account owner is %s instead of reading it as zero",
+    async (kind) => {
+      const malformed = wallet(2);
+      const account = await holder(malformed, "1000000");
+      const info = account.account.data.parsed.info;
+      if (kind === "missing") Reflect.deleteProperty(info, "owner");
+      else info.owner = "not-an-address";
+      fakeChain([await holder(OWNER, "1000000"), account]);
+
+      const read = await makeClient({ quoteSwap: valuedAtTwice }).readVaultPositionsForOwners(CTX, {
+        holdings: holdingsOf([OWNER, malformed]),
+      });
+
+      expect(read).toEqual({
+        snapshots: [snapshot(OWNER, "1", "1", "2")],
+        failures: [
+          {
+            owner: malformed,
+            providerReference: USDY,
+            cause: expect.objectContaining({ code: "POSITION_UNREADABLE" }),
+          },
+        ],
+      });
+    }
+  );
+
+  it("keeps at most eight exit quotes in flight across concurrent requests", async () => {
+    const owners = Array.from({ length: 150 }, (_, index) => wallet(index + 1));
+    fakeChain(await Promise.all(owners.map((owner) => holder(owner, "1000000"))));
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const quoteSwap = vi.fn(async () => {
+      inFlight += 1;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return { outAmount: "2", priceImpactPct: "0" };
+    });
+
+    await makeClient({ quoteSwap }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf(owners),
+    });
+
+    expect(quoteSwap).toHaveBeenCalledTimes(150);
+    expect(mostInFlight).toBe(8);
+  });
+
+  it("starts no queued exit quote once the read's deadline has passed", async () => {
+    const owners = Array.from({ length: 10 }, (_, index) => wallet(index + 1));
+    fakeChain(await Promise.all(owners.map((owner) => holder(owner, "1000000"))));
+    const expiry = new Error("deadline passed");
+    let expired = false;
+    let settle = () => {};
+    const gate = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const quoteSwap = vi.fn(async () => {
+      await gate;
+      return { outAmount: "2", priceImpactPct: "0" };
+    });
+
+    const read = makeClient({ quoteSwap }, () => {
+      if (expired) throw expiry;
+    }).readVaultPositionsForOwners(CTX, { holdings: holdingsOf(owners) });
+    await vi.waitFor(() => expect(quoteSwap).toHaveBeenCalledTimes(8));
+    expired = true;
+    settle();
+
+    await expect(read).rejects.toBe(expiry);
+    expect(quoteSwap).toHaveBeenCalledTimes(8);
+  });
+
+  it("sends no quote for an owner with a zero balance", async () => {
+    const empty = wallet(2);
+    fakeChain([await holder(OWNER, "1000000"), await holder(empty, "0")]);
+    const quoteSwap = vi.fn(valuedAtTwice);
+
+    const read = await makeClient({ quoteSwap }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf([OWNER, empty, wallet(3)]),
+    });
+
+    expect(quoteSwap.mock.calls.map(([request]) => request.amount)).toEqual(["1"]);
+    expect(read.snapshots.map((position) => position.tokenValue)).toEqual(["2", "0", "0"]);
+  });
+
+  it("leaves only the snapshot whose quote failed without a value", async () => {
+    const funded = wallet(1);
+    fakeChain([await holder(OWNER, "1000000"), await holder(funded, "2500000")]);
+    const quoteSwap = async (request: { amount: string }) => {
+      if (request.amount === "1") throw new Error("quote outage");
+      return valuedAtTwice(request);
+    };
+
+    const read = await makeClient({ quoteSwap }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf([OWNER, funded]),
+    });
+
+    const { tokenValue: _unvalued, ...unvalued } = snapshot(OWNER, "1", "1", "2");
+    expect(read).toEqual({
+      snapshots: [unvalued, snapshot(funded, "2.5", "2.5", "5")],
+      failures: [],
+    });
+  });
+
+  it("fails only the holdings it cannot read and returns the rest", async () => {
+    const [funded, malformed] = [wallet(1), wallet(2)];
+    const unreadable = await holder(malformed, "1000000");
+    unreadable.account.data.parsed.info.tokenAmount.decimals = 9;
+    fakeChain([await holder(funded, "2500000"), unreadable]);
+
+    const read = await makeClient({ quoteSwap: valuedAtTwice }).readVaultPositionsForOwners(CTX, {
+      holdings: [
+        { owner: funded, providerReference: USDC },
+        { owner: malformed, providerReference: USDY },
+        { owner: funded, providerReference: USDY },
+      ],
+    });
+
+    expect(read).toEqual({
+      snapshots: [snapshot(funded, "2.5", "2.5", "5")],
+      failures: [
+        {
+          owner: funded,
+          providerReference: USDC,
+          cause: expect.objectContaining({ code: "UNSUPPORTED_VAULT" }),
+        },
+        {
+          owner: malformed,
+          providerReference: USDY,
+          cause: expect.objectContaining({ code: "POSITION_UNREADABLE" }),
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ["short", (values: unknown[]) => values.slice(1)],
+    ["unreadable", (values: unknown[]) => values.map(() => 7)],
+  ])("rejects every holding of a %s RPC answer as unreadable", async (_kind, answer) => {
+    const sent = fakeChain(
+      [await holder(OWNER, "1000000"), await holder(wallet(1), "2500000")],
+      answer
+    );
+
+    const read = makeClient({ quoteSwap: valuedAtTwice }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf([OWNER, wallet(1)]),
+    });
+
+    await expect(read).rejects.toBeInstanceOf(SdpOndoError);
+    await expect(read).rejects.toMatchObject({ code: "POSITION_UNREADABLE" });
+    expect(sent.map(({ method }) => method)).toEqual(["getMultipleAccounts"]);
   });
 });
