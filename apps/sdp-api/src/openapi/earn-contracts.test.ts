@@ -29,6 +29,12 @@ describe("Earn API contract coverage", () => {
             })
         )
     );
+    // An empty scan cannot tell clean from scanned nothing: if the Earn router
+    // stopped mounting, both sides would be empty and this would pass. The
+    // file pins 13 mounted Earn operations (plus the 5-operation lifecycle
+    // this test's sibling counts), so hold the mounted inventory above that
+    // floor.
+    expect(runtime.size, "mounted Earn operations").toBeGreaterThan(10);
     expect([...documented].sort()).toEqual([...runtime].sort());
   });
 
@@ -45,8 +51,13 @@ describe("Earn API contract coverage", () => {
   it("authenticates every Earn operation and publishes only the core group", () => {
     const internal = createOpenApiDocument();
     const published = createPublicOpenApiDocument({ releaseChannel: "experimental" });
-    for (const [path, item] of Object.entries(internal.paths)) {
-      if (!path.startsWith("/v1/earn/")) continue;
+    const earnOperations = Object.entries(internal.paths).filter(([path]) =>
+      path.startsWith("/v1/earn/")
+    );
+    // Same floor as above: a document with no Earn paths would pass the loop
+    // below with every operation unchecked.
+    expect(earnOperations.length, "Earn paths in the internal document").toBeGreaterThan(10);
+    for (const [path, item] of earnOperations) {
       for (const method of ["get", "post", "put", "patch", "delete"] as const) {
         const operation = item[method];
         if (!operation) continue;
