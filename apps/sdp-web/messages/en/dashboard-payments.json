@@ -947,6 +947,7 @@
       "expired": "Expired",
       "pending": "Pending",
       "processing": "Processing",
+      "sent": "Sent",
       "collected": "Collected",
       "failed": "Failed",
       "skipped": "Skipped",
