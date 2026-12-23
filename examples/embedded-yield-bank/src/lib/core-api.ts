@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { WithdrawalIntent } from "@/types";
-import { ApiError } from "./api";
+import { ApiError, getOperations } from "./api";
 import { coreOperationSchema, type EarnOperation } from "./core-operation";
 
 const pendingKey = "northstar:pending-operation:v1";
@@ -80,17 +80,42 @@ export function prepareWithdrawalOperation(
   return prepare("/api/withdrawals", input);
 }
 
+/**
+ * A 400, 403 or 404 on an operation that is still `prepared`, or can no longer
+ * be read, means SDP took nothing. Resending it would only fail again.
+ */
+async function isRefusedSubmission(
+  error: unknown,
+  operationId: string
+): Promise<boolean> {
+  if (!(error instanceof ApiError && [400, 403, 404].includes(error.status)))
+    return false;
+  try {
+    const operations = await getOperations([operationId]);
+    return operations.every((operation) => operation.status === "prepared");
+  } catch {
+    return false;
+  }
+}
+
 async function submitSaved(
   action: z.infer<typeof actionSchema>
 ): Promise<EarnOperation> {
-  const operation = await request(
-    `/api/operations/${encodeURIComponent(action.operationId)}/submit`,
-    {
-      actionId: action.actionId,
-      version: action.version,
-      idempotencyKey: action.idempotencyKey,
-    }
-  );
+  let operation: EarnOperation;
+  try {
+    operation = await request(
+      `/api/operations/${encodeURIComponent(action.operationId)}/submit`,
+      {
+        actionId: action.actionId,
+        version: action.version,
+        idempotencyKey: action.idempotencyKey,
+      }
+    );
+  } catch (error) {
+    if (await isRefusedSubmission(error, action.operationId))
+      window.localStorage.removeItem(pendingKey);
+    throw error;
+  }
   if (operation.id !== action.operationId)
     throw new Error("Operation response does not match the saved request");
   window.localStorage.removeItem(pendingKey);
@@ -123,7 +148,7 @@ export async function submitPreparedOperation(
 
 /**
  * Whether the recovery journal holds this operation's submission, which
- * `resumePendingOperation` resends until SDP acknowledges it.
+ * `resumePendingOperation` resends until SDP acknowledges or refuses it.
  *
  * @param operationId - The operation a submission was attempted for.
  * @returns `true` only when its saved action is waiting to be resent.

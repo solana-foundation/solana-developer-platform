@@ -184,7 +184,10 @@ describe("OpenAPI response headers", () => {
           if (status === "429" || status === "503") {
             expect(names, where).toContain("Retry-After");
           }
-          if (method === "get") expect(names, where).not.toContain("Idempotent-Replayed");
+          // Neither a read nor a refused oversized body has a stored answer to replay.
+          if (method === "get" || status === "413") {
+            expect(names, where).not.toContain("Idempotent-Replayed");
+          }
         }
       }
     }

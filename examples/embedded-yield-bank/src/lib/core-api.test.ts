@@ -155,6 +155,48 @@ it("retains a saved action across malformed success, foreign operation and autho
   expect(localStorage.getItem("northstar:pending-operation:v1")).toBe(saved);
 });
 
+it.each([400, 403, 404])(
+  "drops a submission SDP refused with %i and unblocks new transfers",
+  async (status) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: { message: "Refused" } }, { status })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ data: { operations: [operation] } })
+      )
+      .mockResolvedValueOnce(Response.json({ data: { operation } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
+    expect(hasSavedSubmission(operation.id)).toBe(false);
+    await expect(prepareDepositOperation("10")).resolves.toMatchObject({
+      id: "operation",
+    });
+  }
+);
+
+it("keeps a refused submission SDP may already hold", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        data: { operations: [{ ...operation, status: "queued" }] },
+      })
+    )
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    )
+    .mockRejectedValueOnce(new Error("Read failed"));
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
+  await expect(resumePendingOperation()).rejects.toThrow("Refused");
+  expect(hasSavedSubmission(operation.id)).toBe(true);
+});
+
 it("blocks new preparation and another operation while submission is uncertain", async () => {
   const fetchMock = vi.fn(async () => {
     throw new Error("Uncertain");

@@ -7,25 +7,25 @@ export const earnStrategyParticipationSchema = z
       .boolean()
       .nullable()
       .describe(
-        "Whether the investing participant must complete KYC. False means verified not required; null means unknown or conditional."
+        "Whether the investing participant must complete KYC. `false` means verified as not required. `null` means unknown or conditional."
       ),
     requiresKyb: z
       .boolean()
       .nullable()
       .describe(
-        "Whether the investing business must complete KYB. False means verified not required; null means unknown or conditional."
+        "Whether the investing business must complete KYB. `false` means verified as not required. `null` means unknown or conditional."
       ),
     geographicallyRestricted: z
       .boolean()
       .nullable()
       .describe(
-        "Whether provider terms restrict participation by geography. This does not mean SDP enforces IP geofencing; null means unknown or conditional."
+        "Whether provider terms restrict participation by geography. `null` means unknown or conditional. It doesn't mean SDP blocks by IP address."
       ),
     termsUrl: z
       .url({ protocol: /^https$/, hostname: /^.+$/ })
       .nullable()
       .describe(
-        "HTTPS provider or strategy terms and conditions URL with a hostname; null when unverified."
+        "The provider's or strategy's terms and conditions, as an HTTPS URL. `null` when unverified."
       ),
   })
   .strict();

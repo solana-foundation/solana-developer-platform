@@ -129,7 +129,7 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
 }
 
 export const preparationRefusals =
-  " `insufficient_sol` identifies `details.payer`. Show `error.message` for [`provider_refused`](/docs/earn/api-overview#preparation-errors).";
+  " For other refusals, look up `error.details.reason` in [preparation errors](/docs/earn/api-overview#preparation-errors), or show `error.message`.";
 
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
 export function earnErrorResponses(

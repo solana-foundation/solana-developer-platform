@@ -12,9 +12,9 @@ with the Earn **Execute** permission (`earn.execute`), which includes Read.
 Use your own wallet or one connected to your app. Fund it with the deposit
 token and devnet SOL for fees and account rent.
 
-Every `POST` needs an `Idempotency-Key`. If a response gets lost, resend
-the same request with the same key. SDP answers with the same operation
-instead of making a second deposit.
+Every `POST` needs an `Idempotency-Key`. If no response arrives, resend
+the same request with the same key. You get the same operation, so nothing
+deposits twice.
 
 ## 1. Prepare
 
@@ -26,8 +26,7 @@ position, and the amount. `value` is in whole tokens, so `"100"` is 100 USDC:
 {
   "strategyId": "<strategy-id>",
   "source": { "ownerAddress": "<wallet-address>" },
-  "amount": { "mint": "<deposit-mint>", "value": "100" },
-  "slippageBps": 50
+  "amount": { "mint": "<deposit-mint>", "value": "100" }
 }
 ```
 
@@ -62,8 +61,9 @@ curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
 </Tab>
 </Tabs>
 
-A new preparation returns `202` with the unsigned transaction. A retry can
-return an existing operation. See [deposit limits](/docs/earn/deposits#project-limits).
+A new preparation returns `202` with the unsigned transaction. If the
+response has `Idempotent-Replayed: true`, read
+`GET /v1/operations/{operationId}` for the current state.
 
 ```json title="202 response (trimmed)"
 {
@@ -89,8 +89,7 @@ return an existing operation. See [deposit limits](/docs/earn/deposits#project-l
 }
 ```
 
-If preparation returns `400`, check the [funding error](/docs/earn/deposits#funding-errors)
-before asking the owner to sign.
+If preparation returns `400`, see [funding errors](/docs/earn/deposits#funding-errors).
 
 Review `terms` before signing. If someone else owns the wallet, show them
 the terms first. `estimate` is the quoted number of shares. A `null` estimate
@@ -99,15 +98,11 @@ accepts. A `null` minimum means there's no floor.
 
 ## 2. Sign and submit
 
-On a replayed preparation, read `GET /v1/operations/{operationId}` for the
-current state. When `nextAction.type` is `sign_transaction`, use the owner's
-wallet to [sign](https://solana.com/docs/core/transactions) the v0 transaction
-in `nextAction.transaction` unchanged, before `lastValidBlockHeight` passes.
-SDP broadcasts it after you submit.
-
-Send the signed transaction, base64-encoded, to
-`POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
-`version`:
+When `nextAction.type` is `sign_transaction`, have the owner's wallet
+[sign](https://solana.com/docs/core/transactions) the v0 transaction in
+`nextAction.transaction` unchanged, before `lastValidBlockHeight` passes.
+Send it base64-encoded to `POST /v1/operations/{operationId}/submit` with
+`actionId` and `version`. SDP broadcasts it.
 
 ```json title="submission.json"
 {
@@ -148,9 +143,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
 </Tab>
 </Tabs>
 
-Save the signed bytes and submission key before sending. If the response is
-lost, resend that exact body and key. A `202` means SDP accepted the
-submission. Check the operation for the outcome.
+Save the body and key before sending. If no response arrives, resend both
+unchanged. A `202` means SDP accepted it, so poll for the outcome.
 
 ## 3. Poll
 

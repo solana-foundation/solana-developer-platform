@@ -200,7 +200,7 @@ export const operationSourceSchema = z.union(
     }),
     z.strictObject({
       walletId: identifier.describe(
-        "The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution."
+        "The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`."
       ),
     }),
   ],
@@ -226,18 +226,14 @@ const operationSponsorFees = z
   .describe(
     "For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails."
   );
-const operationSlippage = z
-  .number()
-  .int()
-  .min(0)
-  .max(EARN_SWAP_MAX_SLIPPAGE_BPS)
-  .optional()
-  .describe(
-    "Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing."
-  );
+const operationSlippage = z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional();
+
+const operationDepositSlippage = operationSlippage.describe(
+  "Slippage tolerance in basis points (50 means 0.5%), for the deposit floor and any funding swap. When omitted, the deposit uses the strategy's `depositSlippage.defaultToleranceBps` and a funding swap uses 2 basis points. Check `terms.minimum` before signing. `null` means no floor."
+);
 
 const operationWithdrawSlippage = operationSlippage.describe(
-  "Slippage tolerance in basis points. For example, 50 means 0.5%. Sets the payout floor, `terms.minimum`, below the quote, which the program checks on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. A route with no on-chain payout floor returns `terms.minimum: null` and ignores this value."
+  "Slippage tolerance in basis points (50 means 0.5%). It sets `terms.minimum`, the payout floor the program enforces on chain. When omitted, the strategy's `withdrawalSlippage.defaultToleranceBps` applies, and a `null` default sets no floor. Routes without an on-chain floor ignore it and return `terms.minimum: null`."
 );
 
 /** Immutable caller-authorized economic input; arbitrary JSON is never executable intent. */
@@ -254,7 +250,7 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
         "Positive decimal amount in whole tokens, using the funding token's precision. For example, 10.5 means ten and a half tokens."
       ),
     }),
-    slippageBps: operationSlippage,
+    slippageBps: operationDepositSlippage,
     feePayer: operationFeePayer,
     sponsorFees: operationSponsorFees,
   }),
@@ -414,7 +410,7 @@ export const operationTermsSchema = z.strictObject({
   transactionSummary: operationTransactionSummarySchema
     .optional()
     .describe(
-      "Read-only custody review for this actionId and version. Check with inputAmount, estimate, minimum, swap, payout and fees in these terms. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations."
+      "Read-only custody review for this actionId and version. Review it with `inputAmount`, `estimate`, `minimum`, `swap`, `payout` and `fees`. Absent outside the API key’s wallet scope, for owner signing, for actions without a transaction and for older preparations."
     ),
   inputAmount: operationAmountSchema.nullable().optional(),
   description: z.string().min(1).max(512).optional(),
@@ -440,7 +436,7 @@ export const operationTermsSchema = z.strictObject({
     .array(
       z.strictObject({
         id: identifier.describe(
-          "The route's id: pass it as optionId to /refresh, or an exit's id as route to POST /v1/earn/withdraw."
+          "The route's id. Pass it as `optionId` to `/refresh`. An exit's id also works as `route` on `POST /v1/earn/withdraw`."
         ),
         label: z.string().min(1).max(256),
         settlement: z
@@ -484,7 +480,7 @@ export const operationTermsSchema = z.strictObject({
     )
     .max(32)
     .describe(
-      "For a withdrawal, every route it can take right now. A prepared withdrawal lists its own route first; the others are alternatives you can prepare instead."
+      "For a withdrawal, every route it can take right now. A prepared withdrawal lists its own route first, then the alternatives you can prepare instead."
     ),
   // Optional: operations prepared before it hold their prepared option alone.
   selectedOptionId: identifier
@@ -603,7 +599,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether /cancel works right now: on a preparation, before custody dispatch, during approval, and on a withdrawal the provider holds and hasn't paid. Requires earn.manage, plus earn.execute once the provider holds it."
+      "Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it."
     ),
   cancelRequestedAt: z
     .string()
@@ -616,7 +612,7 @@ export const operationSchema = z.strictObject({
     .strictObject({ code: identifier, message: z.string().min(1).max(2000) })
     .nullable()
     .describe(
-      "While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending."
+      "The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes)."
     ),
   result: z
     .strictObject({
@@ -650,7 +646,7 @@ export const operationSchema = z.strictObject({
         .enum(["delivered", "cancelled", "recovered"])
         .nullable()
         .describe(
-          "cancelled means the provider's request was cancelled and paid nothing. recovered is how the operation that cancelled it ends: held assets came back, with no payout. settledAmount is null when SDP can't prove a returned amount."
+          "`cancelled` means the provider's request was cancelled without paying. `recovered` is how a cancelling operation ends, with held assets back and no payout. `settledAmount` is `null` when SDP can't prove the returned amount."
         ),
     })
     .nullable(),
@@ -673,7 +669,7 @@ export const submitOperationSchema = z.strictObject({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Use a base64-encoded signed transaction")
     .optional()
     .describe(
-      "For `ownerAddress`, return the unchanged transaction signed by the owner and any caller-provided fee payer, encoded as base64. For sponsorFees, leave the SDP signature empty. Omit for `walletId`."
+      "The prepared transaction, unchanged, signed by the owner and your `feePayer` if you set one, in base64. With `sponsorFees`, leave SDP's signature empty. Omit it for `walletId`. `AQ==` in the example is a placeholder."
     ),
 });
 
@@ -684,7 +680,7 @@ export const refreshOperationSchema = submitOperationSchema
     optionId: identifier
       .optional()
       .describe(
-        "The `id` from `terms.options` for the new route. Omit it to keep the current one. You can't switch here once the owner's wallet has the transaction."
+        "The `id` from `terms.options` for the new route. Omit it to keep the current one."
       ),
   });
 

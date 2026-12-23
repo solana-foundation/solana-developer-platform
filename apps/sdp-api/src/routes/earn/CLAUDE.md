@@ -486,9 +486,10 @@ Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
 have unknown acquisition time and cost basis. A live balance is not earned yield.
 A withdrawal through a selector that names a tracked holding resolves to it,
-as position detail does, and keeps its cost basis. An imported holding stays
-visible and active without a successful movement, so a failed first exit never
-hides it.
+as position detail does, and keeps its cost basis. With `afterMovementIds`,
+detail also resolves to that holding once it has closed, so a full exit reads
+back as closed. An imported holding stays visible and active without a
+successful movement, so a failed first exit never hides it.
 
 Read `aggregatePositionLedgers` once after all live reads. Replay deposits,
 payouts and request reservations in time order. `costBasis` and `earned` cover

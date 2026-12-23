@@ -112,6 +112,7 @@ export async function readEarnPosition(
       tokenMint: row.token_mint,
       shareMint: row.share_mint,
       source: selector.source,
+      includeClosed: query.afterMovementIds !== undefined,
     });
     if (tracked !== null) {
       row = tracked;
