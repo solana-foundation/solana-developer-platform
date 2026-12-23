@@ -29,9 +29,9 @@ describe("earnSandboxLink", () => {
     });
   });
 
-  it("sends a signed-in visitor straight to the dashboard's Earn page", () => {
+  it("sends a signed-in visitor to the Earn page of the Project the dashboard picks", () => {
     expect(linkFor({ signedIn: true, openSignup: true, hostedSandbox: false })).toEqual({
-      href: "/dashboard/markets/earn",
+      href: "/dashboard?return_to=%2Fdashboard%2Fmarkets%2Fearn",
       label: LABEL,
       external: false,
     });
