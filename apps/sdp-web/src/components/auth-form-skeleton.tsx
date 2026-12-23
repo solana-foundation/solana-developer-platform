@@ -17,11 +17,7 @@ export function AuthFormSkeleton({ form }: { form: keyof typeof FORM_PLACEHOLDER
         ))}
       </div>
       <div className="flex flex-col gap-6">
-        <div className="grid grid-cols-3 gap-2">
-          <SkeletonBlock className="h-10 rounded-control" />
-          <SkeletonBlock className="h-10 rounded-control" />
-          <SkeletonBlock className="h-10 rounded-control" />
-        </div>
+        <SkeletonBlock className="h-10 rounded-control" />
         <div className="flex h-4 items-center">
           <div className="h-px w-full bg-border-default" />
         </div>
