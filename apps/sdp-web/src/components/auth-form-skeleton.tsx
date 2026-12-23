@@ -3,7 +3,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 const FORM_PLACEHOLDERS = {
   "sign-in": { titleLines: ["w-56", "w-64"], fields: ["email"] },
   "sign-up": { titleLines: ["w-52"], fields: ["email", "password"] },
-} as const;
+} as const satisfies Record<string, { titleLines: readonly string[]; fields: readonly string[] }>;
 
 export function AuthFormSkeleton({ form }: { form: keyof typeof FORM_PLACEHOLDERS }) {
   const { titleLines, fields } = FORM_PLACEHOLDERS[form];
