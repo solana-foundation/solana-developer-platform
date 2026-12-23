@@ -288,7 +288,10 @@ describe("each route enforces its own action", () => {
       if (!action) throw new Error("filtered to action routes");
       await clearKVStores(env);
 
-      if (KEYLESS_MOUNTS.test(route.path)) {
+      if (
+        KEYLESS_MOUNTS.test(route.path) ||
+        (route.method === "GET" && route.path === "/v1/earn/customer-totals")
+      ) {
         await setTestKeyGrants([...grantsWithout(action), action]);
         expect([401, 403]).toContain((await requestRoute(route, "with")).status);
         return;

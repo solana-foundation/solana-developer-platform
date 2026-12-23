@@ -5,6 +5,11 @@ const explicitOffsetDateTimeSchema = z.iso.datetime({ offset: true });
 const earliestTimestampMs = Date.parse("0001-01-01T00:00:00.000Z");
 const latestTimestampMs = Date.parse("9999-12-31T23:59:59.999Z");
 
+/** A calendar day whose UTC bounds fit the supported timestamp range. */
+export const utcDaySchema = z.iso
+  .date()
+  .refine((day) => day >= "0001-01-01", "Date must be within years 0001 to 9999.");
+
 /** An explicit-offset timestamp before normalization or request fingerprinting. */
 export const offsetTimestampSchema = explicitOffsetDateTimeSchema.refine((value) => {
   const timestampMs = Date.parse(value);
