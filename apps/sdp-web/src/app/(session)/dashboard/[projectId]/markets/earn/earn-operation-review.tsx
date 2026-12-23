@@ -214,16 +214,25 @@ function reviewStatus(operation: Operation, t: ReturnType<typeof useTranslations
   if (error && failedByExpiry(operation)) {
     return { label: error.message, tone: "neutral", settlementWait, error: null } as const;
   }
-  if (settlementWait && !error && isPendingExit(operation) && isEarnMovement(operation)) {
+  const request = settlementWait && !error ? providerRequestState(operation) : undefined;
+  if (request && isEarnMovement(operation)) {
     const { word, tone } = earnMovementStatus(operation);
-    const state = providerRequestState(operation);
-    const label =
-      state === "checking"
-        ? t("DashboardMarkets.strategyRecord.requestChecking")
-        : state === "waiting"
-          ? t("DashboardMarkets.strategyRecord.waitingForSettlement")
-          : t(`DashboardEarn.movementStatus.${word}` as const);
-    return { label, tone, settlementWait, error };
+    let key: MessageKey;
+    switch (request) {
+      case "checking":
+        key = "DashboardMarkets.strategyRecord.requestChecking";
+        break;
+      case "waiting":
+        key = "DashboardMarkets.strategyRecord.waitingForSettlement";
+        break;
+      case "ready":
+      case "returning":
+        key = `DashboardEarn.movementStatus.${word}`;
+        break;
+      default:
+        return request satisfies never;
+    }
+    return { label: t(key), tone, settlementWait, error };
   }
   return {
     label: settlementWait ? nextAction.reason : t(`DashboardEarn.core.status.${status}` as const),
@@ -318,15 +327,36 @@ export function EarnOperationReview({
   );
 }
 
-/** A review the member can only read: Close, and nothing that acts on it. */
-function EarnReviewClose({ onDone }: { onDone?: () => void }) {
+/** Closing the review leaves accepted work running in Activity. */
+function EarnReviewClose({
+  onDone,
+  cancelHref,
+  showProgress = false,
+}: {
+  onDone?: () => void;
+  cancelHref?: string;
+  showProgress?: boolean;
+}) {
   const t = useTranslations();
+  const href = useProjectHref();
   if (!onDone) return null;
   return (
-    <div className="flex justify-end pt-4">
-      <Button variant="secondary" onClick={onDone}>
-        {t("DashboardEarn.core.close")}
-      </Button>
+    <div className="flex items-center gap-3 pt-4">
+      {showProgress ? (
+        <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
+      ) : null}
+      <div className="ml-auto flex shrink-0 gap-3">
+        {cancelHref ? (
+          <Button asChild variant="secondary">
+            <Link href={href(cancelHref)} onClick={onDone}>
+              {t("DashboardEarn.core.cancelWithdrawal")}
+            </Link>
+          </Button>
+        ) : null}
+        <Button variant="secondary" onClick={onDone}>
+          {t("DashboardEarn.core.close")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -345,7 +375,6 @@ function EarnOperationActions({
   ...actions
 }: EarnOperationActionButtonProps & { onDone?: () => void; cancelHref?: string }) {
   const t = useTranslations();
-  const href = useProjectHref();
   const { operation } = actions;
   if (isEarnOperationTerminal(operation)) {
     return onDone ? (
@@ -365,26 +394,13 @@ function EarnOperationActions({
   // holds is a transaction of its own, reviewed on the strategy's page.
   const cancelsHere = operation.canCancel && !pendingExit;
   if (operation.status !== "prepared" && !cancelsHere && operation.nextAction?.type !== "submit") {
-    // Accepted work with nothing left to decide: the dialog can close while it carries on.
-    return onDone ? (
-      <div className="flex items-center gap-3 pt-4">
-        {operation.status !== "settling" ? (
-          <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
-        ) : null}
-        <div className="ml-auto flex shrink-0 gap-3">
-          {cancelHref && pendingExit && operation.canCancel ? (
-            <Button asChild variant="secondary">
-              <Link href={href(cancelHref)} onClick={onDone}>
-                {t("DashboardEarn.core.cancelWithdrawal")}
-              </Link>
-            </Button>
-          ) : null}
-          <Button variant="secondary" onClick={onDone}>
-            {t("DashboardEarn.core.close")}
-          </Button>
-        </div>
-      </div>
-    ) : null;
+    return (
+      <EarnReviewClose
+        onDone={onDone}
+        showProgress={operation.status !== "settling"}
+        cancelHref={pendingExit && operation.canCancel ? cancelHref : undefined}
+      />
+    );
   }
   return <EarnOperationActionButtons {...actions} />;
 }
