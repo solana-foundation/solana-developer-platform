@@ -82,7 +82,7 @@ describe("contact links", () => {
     const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Get in touch" });
     fireEvent.click(link);
 
-    expect(document.querySelector(link.hash)).not.toBeNull();
+    expect(document.getElementById(link.hash.slice(1))).not.toBeNull();
     expect(shownFace()).toBe(t("EarnLanding.contact.title"));
   });
 

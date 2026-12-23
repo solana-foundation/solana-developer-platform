@@ -63,6 +63,7 @@ export function ContactForm({
   });
 
   return (
+    // react-doctor-disable-next-line react-doctor/no-prevent-default -- the card's code brings the form, so there is none without JavaScript
     <form
       ref={element}
       noValidate
