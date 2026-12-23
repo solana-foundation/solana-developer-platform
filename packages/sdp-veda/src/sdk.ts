@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { decodeAssetData } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
-import { EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS } from "@sdp/types/earn";
+import {
+  DEPOSIT_CAP_EXCEEDED,
+  EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS,
+} from "@sdp/types/earn";
 import { isVedaDepositMint } from "@sdp/types/veda-programs";
 import {
   type Address,
@@ -25,7 +28,7 @@ import {
   VedaSdkError,
 } from "@vedatech/svm-sdk";
 import { z } from "zod";
-import { accountExists, minimumBalanceForRentExemption } from "./accounts";
+import { accountExists, initializedAccounts, minimumBalanceForRentExemption } from "./accounts";
 import {
   allowedUserAccountForDeposit,
   prefundOwnerRentInstruction,
@@ -40,7 +43,12 @@ import {
   queuedWithdrawalOwnerFundedAccountSizes,
   queuedWithdrawalRequestAddress,
 } from "./queue-rent";
-import { chargeAtaCreationRentTo, createdAtaAddressForMint } from "./rent";
+import {
+  chargeAtaCreationRentTo,
+  createdAtaAddresses,
+  createdAtaAddressForMint,
+  withoutExistingAtaCreates,
+} from "./rent";
 import { createVedaReadRpc, createVedaRpc } from "./rpc";
 import type {
   VedaDepositInput,
@@ -50,6 +58,7 @@ import type {
   VedaPosition,
   VedaPositionInput,
   VedaQueuedWithdrawalCancelInput,
+  VedaQueuedWithdrawalCancelPlan,
   VedaQueuedWithdrawalQuote,
   VedaQueuedWithdrawalQuoteInput,
   VedaQueuedWithdrawalRequest,
@@ -564,6 +573,28 @@ async function assetTakesDeposits(
 }
 
 /**
+ * A sponsored plan's instructions: creates of accounts that already exist are
+ * dropped and the rest charge `sponsor` (both reasons in ./rent.ts). Sent only
+ * for a sponsored plan. `held` names an account the operation's batched read
+ * already holds: asked on its own it costs no request, and the others share one.
+ */
+async function sponsorMissingAtaCreates(
+  shared: SharedClient,
+  instructions: readonly Instruction[],
+  sponsor: Address,
+  held?: Address
+): Promise<readonly Instruction[]> {
+  const created = createdAtaAddresses(instructions);
+  const reads = await Promise.all(
+    [created.filter((ata) => ata === held), created.filter((ata) => ata !== held)].map((atas) =>
+      initializedAccounts(shared.rpc, shared.commitment, atas)
+    )
+  );
+  const existing = new Set(reads.flatMap((found) => [...found]));
+  return chargeAtaCreationRentTo(withoutExistingAtaCreates(instructions, existing), sponsor);
+}
+
+/**
  * Build a deposit.
  *
  * `buildDeposit` — the INSTRUCTION-PLAN mode — never `prepareDeposit`. SDP owns
@@ -649,24 +680,14 @@ export async function buildVedaDepositPlan(
   // comparison vacuous.
   const shareMint = state.shareMint;
 
-  // The SDK's order and count preserved exactly — a Veda plan can carry
-  // `protectedInstructionGroups` requiring adjacency, and the rent rewrite
-  // swaps ONE ACCOUNT on the ATA creates without adding, dropping or
-  // reordering anything. The swap is the only way to honour `rentPayer` here:
-  // the SDK names the owner as every create's funding payer and offers no
-  // alternative (see ./rent.ts).
   const sponsor =
     input.rentPayer === undefined || input.rentPayer === input.owner ? undefined : input.rentPayer;
-  const instructions =
-    sponsor === undefined
-      ? [...plan.instructions]
-      : [...chargeAtaCreationRentTo([...plan.instructions], sponsor)];
-
   // Whether rent is actually charged is chain state, not plan shape: the
   // create is idempotent, so only this read can say. The caller records the
   // answer to refund the right party when the account closes (contract and
   // pre-execution residual on `EarnVaultTransactionPlan.createsShareAccount`).
-  const shareAta = createdAtaAddressForMint(instructions, shareMint);
+  // Read from the SDK's plan: a sponsored one no longer names an existing account.
+  const shareAta = createdAtaAddressForMint(plan.instructions, shareMint);
   const createsShareAccount =
     shareAta === undefined
       ? undefined
@@ -681,24 +702,35 @@ export async function buildVedaDepositPlan(
   // the program's create consumes in the same transaction (mechanism and
   // residuals in ./allowed-user.ts). Wallet-pays plans change nothing: the
   // owner funds its own record, as the program intends.
-  const allowedUser = allowedUserAccountForDeposit(instructions, config.vaultProgramAddress);
-  let finalInstructions: readonly Instruction[] = instructions;
-  if (
-    sponsor !== undefined &&
-    allowedUser !== undefined &&
-    !(await accountExists(operation.shared.rpc, operation.shared.commitment, allowedUser))
-  ) {
-    const rent = await minimumBalanceForRentExemption(
-      runtime.rpcUrl,
-      VEDA_ALLOWED_USER_ACCOUNT_SIZE
-    );
-    finalInstructions = [prefundOwnerRentInstruction(sponsor, input.owner, rent), ...instructions];
+  //
+  // The SDK's order is preserved: a Veda plan can carry
+  // `protectedInstructionGroups` requiring adjacency. A sponsored plan drops
+  // only the ATA creates of accounts that exist and swaps ONE ACCOUNT on the
+  // rest. The swap is the only way to honour `rentPayer` here: the SDK names
+  // the owner as every create's funding payer and offers no alternative (see
+  // ./rent.ts).
+  let instructions: readonly Instruction[] = plan.instructions;
+  if (sponsor !== undefined) {
+    const allowedUser = allowedUserAccountForDeposit(instructions, config.vaultProgramAddress);
+    const owesAllowedUserRent =
+      allowedUser !== undefined &&
+      !(await accountExists(operation.shared.rpc, operation.shared.commitment, allowedUser));
+    const [sponsored, rent] = await Promise.all([
+      sponsorMissingAtaCreates(operation.shared, instructions, sponsor, shareAta),
+      owesAllowedUserRent
+        ? minimumBalanceForRentExemption(runtime.rpcUrl, VEDA_ALLOWED_USER_ACCOUNT_SIZE)
+        : undefined,
+    ]);
+    instructions =
+      rent === undefined
+        ? sponsored
+        : [prefundOwnerRentInstruction(sponsor, input.owner, rent), ...sponsored];
   }
 
   return assertPlanTargetsCluster(
     {
       cluster: config.cluster,
-      instructions: finalInstructions,
+      instructions,
       lookupTables: [],
       assetIdentity: {
         depositTokenMint: operation.assetMint,
@@ -859,7 +891,7 @@ export async function buildVedaWithdrawPlan(
   const instructions =
     input.rentPayer === undefined || input.rentPayer === input.owner
       ? [...plan.instructions]
-      : [...chargeAtaCreationRentTo([...plan.instructions], input.rentPayer)];
+      : await sponsorMissingAtaCreates(operation.shared, plan.instructions, input.rentPayer);
 
   return assertPlanTargetsCluster(
     {
@@ -1368,26 +1400,24 @@ export async function buildVedaQueuedWithdrawalRequestPlan(
 
   const sponsor =
     input.rentPayer === undefined || input.rentPayer === input.owner ? undefined : input.rentPayer;
-  let instructions =
-    sponsor === undefined
-      ? ([...sdkPlan.instructions] as readonly Instruction[])
-      : chargeAtaCreationRentTo(sdkPlan.instructions as readonly Instruction[], sponsor);
+  let instructions: readonly Instruction[] = sdkPlan.instructions;
   if (sponsor !== undefined) {
     const accountSizes = queuedWithdrawalOwnerFundedAccountSizes(
       instructions,
       queueProgram,
       input.owner
     );
-    const rents = await Promise.all(
-      accountSizes.map((bytes) => minimumBalanceForRentExemption(runtime.rpcUrl, bytes))
-    );
+    const [sponsored, rents] = await Promise.all([
+      sponsorMissingAtaCreates(operation.shared, instructions, sponsor),
+      Promise.all(
+        accountSizes.map((bytes) => minimumBalanceForRentExemption(runtime.rpcUrl, bytes))
+      ),
+    ]);
     const ownerFundedRent = rents.reduce((total, rent) => total + rent, 0n);
-    if (ownerFundedRent > 0n) {
-      instructions = [
-        prefundOwnerRentInstruction(sponsor, input.owner, ownerFundedRent),
-        ...instructions,
-      ];
-    }
+    instructions =
+      ownerFundedRent > 0n
+        ? [prefundOwnerRentInstruction(sponsor, input.owner, ownerFundedRent), ...sponsored]
+        : sponsored;
   }
 
   const built: VedaQueuedWithdrawalRequestPlan = {
@@ -1418,15 +1448,15 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
   runtime: VedaRuntime,
   config: VedaClusterConfig,
   input: VedaQueuedWithdrawalCancelInput
-): Promise<VedaInstructionPlan> {
+): Promise<VedaQueuedWithdrawalCancelPlan> {
   const shared = sharedClient(runtime, config);
   const vaultClient = shared.veda.vault(input.vault);
-  let facts: VaultShareFacts;
-  try {
-    facts = await cachedShareFacts(runtime, config, vaultClient, input.vault);
-  } catch (cause) {
-    throw vaultUnreadable(input.vault, config.cluster, cause);
-  }
+  const { facts, assetMint, assetDecimals } = await requestScales(
+    runtime,
+    config,
+    vaultClient,
+    input.vault
+  );
 
   let lookup: Kit7;
   try {
@@ -1453,7 +1483,6 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
     );
   }
 
-  const assetMint = await cachedAssetMint(runtime, config, vaultClient, input.vault);
   if (String(lookup.request.asset) !== assetMint) {
     throw new SdpVedaError(
       "UNSUPPORTED_VAULT",
@@ -1461,6 +1490,12 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
         `not SDP's ${assetMint}.`
     );
   }
+  const request = queuedRequestView(
+    lookup.request,
+    input.vault,
+    shareMintDecimals(facts.shareDecimals, input.vault),
+    assetDecimals
+  );
 
   let sdkPlan: { instructions: readonly Kit7[] };
   try {
@@ -1483,27 +1518,22 @@ export async function buildVedaQueuedWithdrawalCancelPlan(
     );
   }
 
-  return assertPlanTargetsCluster(
-    {
-      cluster: config.cluster,
-      instructions: [...sdkPlan.instructions],
-      lookupTables: [],
-      assetIdentity: {
-        depositTokenMint: assetMint,
-        shareMint: facts.shareMint,
-      },
-      accepted: {
-        shares: formatAtomic(
-          BigInt(lookup.request.shares),
-          shareMintDecimals(facts.shareDecimals, input.vault)
-        ),
-      },
+  const built: VedaQueuedWithdrawalCancelPlan = {
+    cluster: config.cluster,
+    instructions: [...sdkPlan.instructions],
+    lookupTables: [],
+    assetIdentity: {
+      depositTokenMint: assetMint,
+      shareMint: facts.shareMint,
     },
-    config
-  );
+    accepted: { shares: request.shares },
+    request,
+  };
+  assertPlanTargetsCluster(built, config);
+  return built;
 }
 
-/** The asset SDP fronts and its decimals, for decimalizing durable request reads. */
+/** The asset SDP fronts and its decimals, for decimalizing request reads. */
 async function requestScales(
   runtime: VedaRuntime,
   config: VedaClusterConfig,
@@ -1868,6 +1898,12 @@ export function mapVedaSdkError(
         { cause }
       );
     case "INVALID_AMOUNT":
+      if (cause.context.issue === DEPOSIT_CAP_EXCEEDED)
+        return new SdpVedaError("DEPOSIT_LIMIT_EXCEEDED", message, { cause });
+      // The pinned SDK gives this live position check no issue code. Match only
+      // its exact withdrawal error. A changed sentence stays an invalid amount.
+      if (refusalCode === "WITHDRAW_REFUSED" && cause.message === "Insufficient share balance")
+        return new SdpVedaError("WITHDRAWAL_LIMIT_EXCEEDED", message, { cause });
       // `issue` present means the vault refused the request (paused, capped,
       // asset disabled, insufficient balance); absent means the number itself
       // was unusable.

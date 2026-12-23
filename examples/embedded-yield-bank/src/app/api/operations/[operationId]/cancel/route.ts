@@ -1,5 +1,5 @@
 import { cancelCoreOperation } from "@server/embedded-yield";
-import { apiErrorResponse, apiSuccessResponse } from "@server/http";
+import { apiErrorResponse, apiSuccessResponse, readBody } from "@server/http";
 import { assertTrustedJsonRequest } from "@server/request-security";
 import { z } from "zod";
 
@@ -11,7 +11,7 @@ export async function POST(
 ) {
   try {
     assertTrustedJsonRequest(request);
-    const { idempotencyKey } = schema.parse(await request.json());
+    const { idempotencyKey } = await readBody(request, schema);
     const { operationId } = await params;
     return apiSuccessResponse({
       operation: await cancelCoreOperation(operationId, idempotencyKey),

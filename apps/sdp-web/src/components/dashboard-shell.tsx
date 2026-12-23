@@ -47,7 +47,6 @@ import {
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { DashboardRouteTabs } from "@/components/dashboard-route-tabs";
 import { ModuleMaturityBadge } from "@/components/module-maturity-badge";
-import { NetworkDebugPanel } from "@/components/network-debug-panel";
 import { SentryUserContext } from "@/components/sentry-user-context";
 import { SidebarUserMenu } from "@/components/sidebar-user-menu";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
@@ -675,7 +674,6 @@ export function DashboardShell({
       >
         <SentryUserContext />
         {earnEnabled ? <EarnSubmissionToasts /> : null}
-        <NetworkDebugPanel />
         <div
           className={[
             "mx-auto grid min-h-dvh w-full max-w-none gap-0",

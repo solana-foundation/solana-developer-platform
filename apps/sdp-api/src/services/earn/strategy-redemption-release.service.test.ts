@@ -20,20 +20,24 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as queueRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict } from "@/lib/errors";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import * as operationServices from "@/services/operations.service";
+import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import type { OperationObservationRpc } from "./operation-observation-rpc";
 import {
   advanceCurrentRedemptionRelease,
   projectCurrentRedemptionRelease,
+  repairRedemptionReleaseOutcomes,
   submitCurrentRedemptionRelease,
 } from "./strategy-redemption-release.service";
 import * as execution from "./vault-execution.service";
+import * as history from "./vault-queued-withdrawal-reconciliation.service";
 
 const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet"];
 const configuredUsdc = wellKnownMint("USDC", "mainnet");
@@ -93,12 +97,14 @@ function receiptWithLogs(logs = cancelledLogs(50_000_000n)): Receipt {
     signature: claim.attempt.signature,
     executionResultKnown: true,
     error: null,
+    fee: 5_000n,
     logs,
     blockTime: "1800000100",
   };
 }
 
 beforeEach(async () => {
+  vi.spyOn(networkFees, "insertNetworkFee").mockResolvedValue(1);
   vi.spyOn(custodyReceipts, "isAsyncCustodySignature").mockResolvedValue(false);
   absence = {
     unsentVerdict: vi.fn<OperationObservationRpc["unsentVerdict"]>().mockResolvedValue("expired"),
@@ -236,10 +242,63 @@ beforeEach(async () => {
     ...update,
   }));
   vi.spyOn(execution, "broadcastVaultTransaction").mockResolvedValue();
+  vi.spyOn(history, "releasedRedemptionCreation").mockResolvedValue("closed-creation");
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("current Hastra redemption release", () => {
+  it("repairs only proven releases and continues after a failed history read", async () => {
+    const release = {
+      ...build,
+      share_decimals: 6,
+      asset_decimals: 6,
+      release_amount: "50",
+      intermediate_mint: deployment.wYldsMint,
+      release_creation_signature: "reviewed",
+      attempt_id: "attempt",
+      signature: "cancellation",
+    };
+    vi.spyOn(repository, "claimUnprovenRedemptionReleases").mockResolvedValue([
+      { ...release, id: "unavailable" },
+      { ...release, id: "unknown" },
+      release,
+    ]);
+    const record = vi
+      .spyOn(repository, "recordRedemptionReleaseClosedCreation")
+      .mockResolvedValue();
+    const repair = vi.spyOn(repository, "cancelProvenSupersededOperations").mockResolvedValue(1);
+    vi.mocked(history.releasedRedemptionCreation)
+      .mockRejectedValueOnce(new Error("RPC unavailable"))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("replacement");
+    await expect(
+      scoped(() =>
+        repairRedemptionReleaseOutcomes(env, scope.environment, Date.now(), async (signature) => ({
+          ...receiptWithLogs(cancelledLogs(75_000_000n)),
+          signature,
+        }))
+      )
+    ).rejects.toThrow("Redemption release checks failed: 1");
+    expect(history.releasedRedemptionCreation).toHaveBeenLastCalledWith(
+      env,
+      expect.anything(),
+      expect.objectContaining({ request_address: release.request_address }),
+      {
+        signature: release.signature,
+        owner: release.owner_address,
+        amount: "75",
+        reviewedCreation: null,
+      }
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith({
+      organizationId: scope.organizationId,
+      environment: scope.environment,
+      transactionId: build.id,
+      closedCreationSignature: "replacement",
+    });
+    expect(repair).toHaveBeenCalledExactlyOnceWith({ environment: scope.environment });
+  });
+
   it.each([50_000_000n, 80_000_000n])(
     "releases replacement B after historical A closes, including amount %s",
     async (amount) => {
@@ -316,6 +375,56 @@ describe("current Hastra redemption release", () => {
     expect(result.status).toBe("completed");
     expect(repository.recordCurrentRedemptionReleaseFinalized).toHaveBeenCalledOnce();
     expect(read).not.toHaveBeenCalled();
+    // The custody receipt's own settlement recorded it.
+    expect(networkFees.insertNetworkFee).not.toHaveBeenCalled();
+  });
+
+  describe("network fee", () => {
+    const rpc = installClusterRpcStub();
+
+    it.each([
+      { landing: "released", err: null, status: "completed" },
+      { landing: "failed", err: { InstructionError: [0, { Custom: 1 }] }, status: "failed" },
+    ])(
+      "records what a $landing transaction paid, from the one receipt it reads",
+      async ({ err, status }) => {
+        enableCorroboratingTestRpc();
+        rpc.answer("getTransaction", {
+          slot: 110,
+          blockTime: 1_800_000_100,
+          transaction: {
+            message: {
+              accountKeys: [build.owner_address],
+              instructions: [],
+              recentBlockhash: usdc,
+            },
+            signatures: [claim.attempt.signature],
+          },
+          meta: {
+            err,
+            fee: 5_000,
+            logMessages: cancelledLogs(50_000_000n),
+            preBalances: [],
+            postBalances: [],
+            preTokenBalances: [],
+            postTokenBalances: [],
+          },
+        });
+        const result = await scoped(() =>
+          advanceCurrentRedemptionRelease(env, scope, claim, absence)
+        );
+        expect(result.status).toBe(status);
+        expect(networkFees.insertNetworkFee).toHaveBeenCalledExactlyOnceWith(env.db, {
+          attemptId: claim.attempt.id,
+          organizationId: scope.organizationId,
+          lamports: "5000",
+          feePayer: build.owner_address,
+          blockTime: "1800000100",
+        });
+        // One read, sent to both independent providers.
+        expect(rpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
+      }
+    );
   });
 
   it("never treats a cancellation event amount as a payout", async () => {
@@ -353,6 +462,54 @@ describe("current Hastra redemption release", () => {
       expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
     }
   );
+
+  it("records the redemption history proves this cancellation closed", async () => {
+    build.release_creation_signature = "reviewed-creation";
+    await scoped(() =>
+      advanceCurrentRedemptionRelease(env, scope, claim, absence, async () =>
+        receiptWithLogs(cancelledLogs(50_000_000n))
+      )
+    );
+    expect(history.releasedRedemptionCreation).toHaveBeenCalledWith(
+      env,
+      expect.anything(),
+      {
+        environment: "production",
+        vault_address: build.vault_address,
+        request_address: build.request_address,
+        share_decimals: 6,
+        asset_decimals: 6,
+      },
+      {
+        signature: claim.attempt.signature,
+        owner: build.owner_address,
+        amount: "50",
+        reviewedCreation: "reviewed-creation",
+      }
+    );
+    expect(repository.recordCurrentRedemptionReleaseFinalized).toHaveBeenCalledWith(
+      expect.objectContaining({ closedCreationSignature: "closed-creation" })
+    );
+  });
+
+  it("stays settling while history cannot say which redemption it closed", async () => {
+    vi.mocked(history.releasedRedemptionCreation).mockResolvedValue(null);
+    const result = await scoped(() =>
+      advanceCurrentRedemptionRelease(env, scope, claim, absence, async () => receiptWithLogs())
+    );
+    expect(result.status).toBe("settling");
+    expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
+  });
+
+  it("records nothing while the history read fails", async () => {
+    vi.mocked(history.releasedRedemptionCreation).mockRejectedValue(new Error("RPC unavailable"));
+    await expect(
+      scoped(() =>
+        advanceCurrentRedemptionRelease(env, scope, claim, absence, async () => receiptWithLogs())
+      )
+    ).rejects.toThrow("RPC unavailable");
+    expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
+  });
 
   it("keeps a malformed authenticated mint unresolved", async () => {
     const logs = cancelledLogs(50_000_000n).map((line) => {
@@ -402,6 +559,9 @@ describe("current Hastra redemption release", () => {
     );
     expect(result.status).toBe("settling");
     expect(repository.recordCurrentRedemptionReleaseFinalized).not.toHaveBeenCalled();
+    // Only this release's own receipt, with a known result, says what it paid.
+    const landed = scenario === "missing logs" || scenario === "missing block time";
+    expect(networkFees.insertNetworkFee).toHaveBeenCalledTimes(landed ? 1 : 0);
   });
 
   it("keeps an RPC error unresolved", async () => {

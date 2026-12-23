@@ -1,0 +1,1 @@
+ALTER TABLE earn_redemption_release_proofs VALIDATE CONSTRAINT earn_release_proof_build_fk;

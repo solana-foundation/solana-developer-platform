@@ -8,7 +8,6 @@ import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
-import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
@@ -39,14 +38,22 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import { useEarnOperationUpdates } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import {
+  LazyEarnCancelSection,
   LazyEarnDepositSection,
   LazyEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
-import { formatMovementTickerAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
-import { earnRouteChoicesByPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
-import { BalanceRefreshing } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import {
+  formatMovementTickerAmount,
+  isWithdrawalPosition,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import {
+  BalanceRefreshing,
+  EarnVerb,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { canCancelWithdrawal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
+  preloadEarnCancelSection,
   preloadEarnDepositSection,
   preloadEarnSectionsWhenIdle,
   preloadEarnWithdrawSection,
@@ -369,16 +376,6 @@ function recordDepositAvailability(
 type EarnOperationsFeed = ReturnType<typeof useEarnOperations>;
 
 /**
- * What a request's Get shares back does: opens the section that answers it, or holds the
- * button's place while the positions read names the position it returns shares to.
- */
-type SharesBack =
-  | { readonly kind: "offered"; readonly positionId: string; readonly onPress: () => void }
-  | { readonly kind: "pending" };
-
-const SHARES_BACK_PENDING = { kind: "pending" } as const satisfies SharesBack;
-
-/**
  * The reads the record's holdings come from, all Strategies' own. The witness of unrecorded
  * shares is unavailable while a read it needs is in flight, so "holds nothing" waits for it
  * rather than claiming an absence.
@@ -420,7 +417,14 @@ function recordFundedFrom(
   return { wallet: recordWalletName(only.walletId, walletById, t), since: only.since };
 }
 
-/** The inline action the record has open: a deposit, an exit, or Get shares back. */
+/** Cancelling one pending withdrawal, into the position it leaves. */
+interface RecordCancel {
+  readonly kind: "cancel";
+  readonly withdrawal: Operation;
+  readonly position: EarnVaultPosition;
+}
+
+/** The inline action the record has open: a deposit, an exit, or cancelling a withdrawal. */
 type RecordSection =
   | { readonly kind: "deposit" }
   | {
@@ -429,30 +433,49 @@ type RecordSection =
       /** The position it opens on; its From offers every wallet holding the same exit. */
       readonly position: EarnVaultPosition;
     }
-  | {
-      readonly kind: "recover";
-      readonly position: EarnVaultPosition;
-      /** The route choice already waiting on the position (one Needs action names). */
-      readonly adopt: Operation | undefined;
-    };
+  | RecordCancel;
+
+/** The project's withdrawals from the strategy that can be cancelled now, newest first. */
+function recordCancels(
+  operations: EarnOperationsFeed["operations"],
+  positions: readonly EarnVaultPosition[]
+): RecordCancel[] {
+  return (operations ?? []).flatMap((withdrawal) => {
+    const position = positions.find(({ id }) => isWithdrawalPosition(withdrawal, id));
+    return position !== undefined && canCancelWithdrawal(withdrawal)
+      ? [{ kind: "cancel", withdrawal, position }]
+      : [];
+  });
+}
 
 /** A header verb: it opens its own section, and closes it pressed again. */
-type RecordToggle = "deposit" | "withdraw" | "redeem";
+type RecordToggle = "deposit" | "withdraw" | "redeem" | "cancel";
 
 /** The exit each header verb opens. */
 const TOGGLE_SOURCES = {
   withdraw: "shares",
   redeem: "intermediate",
-} as const satisfies Record<Exclude<RecordToggle, "deposit">, EarnVaultParRedemptionSource>;
+} as const satisfies Record<
+  Exclude<RecordToggle, "deposit" | "cancel">,
+  EarnVaultParRedemptionSource
+>;
 
-/** The header verb a section answers to; Get shares back has none, since a request opens it. */
+/** Loads the code of the section each header verb opens. */
+const TOGGLE_PRELOADS = {
+  deposit: preloadEarnDepositSection,
+  withdraw: preloadEarnWithdrawSection,
+  redeem: preloadEarnWithdrawSection,
+  cancel: preloadEarnCancelSection,
+} as const satisfies Record<RecordToggle, () => void>;
+
+/** The header verb a section answers to. */
 function sectionToggle(section: RecordSection | null): RecordToggle | undefined {
   switch (section?.kind) {
     case undefined:
-    case "recover":
       return undefined;
     case "deposit":
-      return "deposit";
+    case "cancel":
+      return section.kind;
     case "withdraw":
       return section.source === "intermediate" ? "redeem" : "withdraw";
     default: {
@@ -462,15 +485,15 @@ function sectionToggle(section: RecordSection | null): RecordToggle | undefined 
   }
 }
 
-/** What keys a section, so another verb, position or route choice opens it fresh. */
+/** What keys a section, so another verb, position or withdrawal opens it fresh. */
 function sectionKey(section: RecordSection): string {
   switch (section.kind) {
     case "deposit":
       return "deposit";
     case "withdraw":
       return `withdraw:${section.source}:${section.position.id}`;
-    case "recover":
-      return `recover:${section.position.id}:${section.adopt?.id ?? ""}`;
+    case "cancel":
+      return `cancel:${section.withdrawal.id}`;
     default: {
       const exhaustive: never = section;
       throw new Error(`Unhandled record section: ${JSON.stringify(exhaustive)}`);
@@ -478,14 +501,17 @@ function sectionKey(section: RecordSection): string {
   }
 }
 
-/** The control that opened a section, which takes focus back when it closes. */
+/** The control that opened a section, a request's Cancel or a header verb, to take focus back. */
 function sectionOpener(section: RecordSection): HTMLElement | undefined {
-  const [attribute, value] =
-    section.kind === "recover"
-      ? ["data-earn-shares-back", section.position.id]
-      : ["data-earn-action-toggle", sectionToggle(section)];
-  return Array.from(document.querySelectorAll<HTMLElement>(`[${attribute}]`)).find(
-    (element) => element.getAttribute(attribute) === value
+  const controls = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-earn-cancel], [data-earn-action-toggle]")
+  );
+  const request =
+    section.kind === "cancel"
+      ? controls.find(({ dataset }) => dataset.earnCancel === section.withdrawal.id)
+      : undefined;
+  return (
+    request ?? controls.find(({ dataset }) => dataset.earnActionToggle === sectionToggle(section))
   );
 }
 
@@ -494,9 +520,10 @@ function sectionOpener(section: RecordSection): HTMLElement | undefined {
  * closing a section hands focus back to the control that opened it.
  *
  * @param exits - The project's ways out of the strategy, for a verb to open on.
+ * @param cancels - Its withdrawals that can be cancelled, for Cancel to open on.
  * @returns The open section, and what opens, toggles and closes one.
  */
-function useRecordSection(exits: readonly StrategyRecordExit[]) {
+function useRecordSection(exits: readonly StrategyRecordExit[], cancels: readonly RecordCancel[]) {
   const [section, setSection] = useState<RecordSection | null>(null);
   const close = useCallback(() => {
     if (section !== null) sectionOpener(section)?.focus();
@@ -512,52 +539,67 @@ function useRecordSection(exits: readonly StrategyRecordExit[]) {
         setSection({ kind: "deposit" });
         return;
       }
+      if (verb === "cancel") {
+        setSection(cancels[0] ?? null);
+        return;
+      }
       // A verb opens on the first wallet that holds its exit; the section's From changes it.
       const exit = exits.find(({ parSource }) => parSource === TOGGLE_SOURCES[verb]);
       if (exit !== undefined) {
         setSection({ kind: "withdraw", source: exit.parSource, position: exit.position });
       }
     },
-    [exits, section]
+    [cancels, exits, section]
   );
   return { section, open: setSection, close, toggle };
 }
 
 /**
  * Opens the section a link names, as Strategies links here: `?withdraw=` or `?redeem=` with a
- * position id, or `?deposit=1`. A position's link waits for the positions read; one this member
- * cannot act on (a viewer, a strategy closed to deposits, a position without that exit) opens
+ * position id, `?cancel=` with a withdrawal's operation id, or `?deposit=1`. All but a deposit's
+ * wait for the reads that answer them; one this member cannot act on (a viewer, a strategy closed
+ * to deposits, a position without that exit, a withdrawal that can't be cancelled now) opens
  * nothing. Either way the parameter leaves the URL, so a reload or Back opens nothing again.
  *
  * @returns Whether a link waits on its section, whose place the record holds meanwhile.
  */
 function useRecordActionLink({
+  answered,
   canDeposit,
   canWrite,
+  cancels,
   exits,
   open,
-  positionsRead,
 }: {
+  /** Whether the positions and the feed have both answered, with a read or an error. */
+  answered: boolean;
   canDeposit: boolean;
   canWrite: boolean;
+  cancels: readonly RecordCancel[];
   exits: readonly StrategyRecordExit[];
   open: (section: RecordSection) => void;
-  /** Whether the positions read has answered, with positions or an error. */
-  positionsRead: boolean;
 }): boolean {
+  const cancel = useDashboardSearchParam(EARN_ACTION_PARAMS.cancel);
   const withdraw = useDashboardSearchParam(EARN_ACTION_PARAMS.withdraw);
   const redeem = useDashboardSearchParam(EARN_ACTION_PARAMS.redeem);
   const deposit = useDashboardSearchParam(EARN_ACTION_PARAMS.deposit);
   const positionId = withdraw ?? redeem;
-  const linked = positionId !== null || deposit !== null;
-  const ready = !canWrite || positionId === null || positionsRead;
+  const waits = positionId !== null || cancel !== null;
+  const linked = waits || deposit !== null;
+  const ready = !canWrite || !waits || answered;
   const resolve = useEffectEvent(() => {
     replaceDashboardSearchParams({
       [EARN_ACTION_PARAMS.withdraw]: null,
       [EARN_ACTION_PARAMS.redeem]: null,
+      [EARN_ACTION_PARAMS.cancel]: null,
       [EARN_ACTION_PARAMS.deposit]: null,
     });
     if (!canWrite) return;
+    if (cancel !== null) {
+      const section = cancels.find(({ withdrawal }) => withdrawal.id === cancel);
+      if (section !== undefined) open(section);
+      return;
+    }
     if (positionId === null) {
       if (canDeposit) open({ kind: "deposit" });
       return;
@@ -569,47 +611,12 @@ function useRecordActionLink({
     if (exit !== undefined) open({ kind: "withdraw", source, position: exit.position });
   });
   useEffect(() => {
-    // `open` sets the section state of the record calling this hook, which a link opens once the
-    // positions read answers, then leaves the URL: no child state moves to a parent.
+    // `open` sets the section state of the record calling this hook, which a link opens once its
+    // reads answer, then leaves the URL: no child state moves to a parent.
     // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
     if (linked && ready) resolve();
   }, [linked, ready]);
   return canWrite && linked;
-}
-
-/**
- * What each request's Get shares back does: it answers the route choice already waiting on the
- * position (`earnRouteChoicesByPosition`), else prepares the recovery's withdrawal, whose answer
- * offers the recovery route; either opens in place. A member who cannot write gets neither.
- */
-function useSharesBack({
-  canWrite,
-  open,
-  operations,
-  positionsRead,
-  strategyPositions,
-}: {
-  canWrite: boolean;
-  open: (section: RecordSection) => void;
-  operations: EarnOperationsFeed["operations"];
-  positionsRead: boolean;
-  strategyPositions: readonly EarnVaultPosition[];
-}) {
-  const routeChoices = useMemo(() => earnRouteChoicesByPosition(operations ?? []), [operations]);
-  return (request: StrategyRecordRequest): SharesBack | undefined => {
-    if (!canWrite || request.state !== "ready") return undefined;
-    // The feed can answer before positions do; the button's place is held meanwhile, so the
-    // row keeps its height when it lands.
-    if (!positionsRead) return SHARES_BACK_PENDING;
-    const position = strategyPositions.find(({ id }) => id === request.positionId);
-    if (position === undefined) return undefined;
-    const adopt = routeChoices.get(position.id);
-    return {
-      kind: "offered",
-      positionId: position.id,
-      onPress: () => open({ kind: "recover", position, adopt }),
-    };
-  };
 }
 
 /** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
@@ -661,6 +668,10 @@ function StrategyRecordBody({
     [positions, strategy]
   );
   const exits = useMemo(() => strategyRecordExits(strategyPositions), [strategyPositions]);
+  const cancels = useMemo(
+    () => (canWrite ? recordCancels(operations, strategyPositions) : []),
+    [canWrite, operations, strategyPositions]
+  );
   const positionIds = new Set(strategyPositions.map(({ id }) => id));
   const withdrawals = strategyRecordWithdrawals(operations, strategy, positionIds);
   // A movement that ended may have left the feed's newest page, and the feed keeps it (`ended`),
@@ -676,16 +687,16 @@ function StrategyRecordBody({
   const availability = recordDepositAvailability(strategy, sdpEnvironment, providerAccess);
   const canDeposit = availability === "available";
   const positionsRead = positions !== undefined || Boolean(positionsError);
-  const { section, open, close, toggle } = useRecordSection(exits);
+  const { section, open, close, toggle } = useRecordSection(exits, cancels);
   // While the open section has a request in flight, nothing opens another or closes it.
   const [sectionPending, setSectionPending] = useState(false);
-  const linkPending = useRecordActionLink({ canDeposit, canWrite, exits, open, positionsRead });
-  const sharesBack = useSharesBack({
+  const linkPending = useRecordActionLink({
+    answered: positionsRead && !feedPending,
+    canDeposit,
     canWrite,
+    cancels,
+    exits,
     open,
-    operations,
-    positionsRead,
-    strategyPositions,
   });
   const state = strategyRecordState(availability, holdings, withdrawals);
   const incoming = strategyRecordIncoming(operations, strategy);
@@ -711,12 +722,15 @@ function StrategyRecordBody({
   const holdingsLoading = holdings.kind === "loading";
   const openVerb = sectionToggle(section);
   const sectionOpen = section !== null;
-  // A deposit or withdrawal this tab submitted, while SDP moves it: its verb spins.
+  // Work this tab submitted, while SDP moves it: its verb spins.
   const {
+    cancel: cancelMoving,
     deposit: depositMoving,
     withdraw: withdrawMoving,
     redeem: redeemMoving,
   } = useEarnSubmissionsMoving(strategy.id, positionIds);
+  // With several to choose from, each request has its own Cancel instead.
+  const cancellable = cancels.length === 1;
   const actions = useMemo(() => {
     if (!canWrite) return undefined;
     // The actions show with the record, and closed to deposits they wait on the holdings for a
@@ -727,6 +741,8 @@ function StrategyRecordBody({
     return (
       <StrategyRecordActions
         canDeposit={canDeposit}
+        cancellable={cancellable}
+        cancelMoving={cancelMoving}
         closedReason={
           canDeposit || state.kind === "closed"
             ? undefined
@@ -747,6 +763,8 @@ function StrategyRecordBody({
     availability,
     canDeposit,
     canWrite,
+    cancellable,
+    cancelMoving,
     depositMoving,
     exits,
     holdingsLoading,
@@ -802,9 +820,10 @@ function StrategyRecordBody({
           />
           {requests.length > 0 ? (
             <StrategyRecordRequests
+              cancels={cancels}
+              onCancel={open}
               pending={sectionPending}
               requests={requests}
-              sharesBack={sharesBack}
               strategy={strategy}
               walletName={walletName}
             />
@@ -871,8 +890,8 @@ function RecordSectionSlot({
 
 /**
  * The open section, under the band: the deposit, the withdrawal from the position it opened on
- * (any wallet holding the same exit can be picked under From), or Get shares back. Its heading
- * takes focus as it opens.
+ * (any wallet holding the same exit can be picked under From), or a withdrawal to cancel. Its
+ * heading takes focus as it opens.
  */
 function RecordActionSection({
   canImportFireblocks,
@@ -923,14 +942,13 @@ function RecordActionSection({
     },
     walletName,
   };
-  if (section.kind === "recover") {
+  if (section.kind === "cancel") {
     return (
-      <LazyEarnWithdrawSection
+      <LazyEarnCancelSection
         {...shared}
-        initialPosition={section.position}
-        positions={[section.position]}
-        recover={{ adopt: section.adopt }}
-        source="shares"
+        operations={operations ?? []}
+        position={section.position}
+        withdrawal={section.withdrawal}
       />
     );
   }
@@ -947,15 +965,18 @@ function RecordActionSection({
 }
 
 /**
- * The record's header actions: Withdraw (Withdraw more while a withdrawal is under way) where
- * the project holds the strategy, Redeem where it holds a par intermediate, and Deposit while the
- * strategy takes deposits, else why it takes none. Each opens its section under the band and
+ * The record's header actions: Cancel withdrawal while one can be cancelled, Withdraw (Withdraw
+ * more while a withdrawal is under way) where the project holds the strategy, Redeem where it
+ * holds a par intermediate, and Deposit while the strategy takes deposits, else why it takes none.
+ * They wrap on a phone too narrow for all four. Each opens its section under the band and
  * closes it pressed again; Deposit steps back to an outline while any section is open. All wait
  * while the open section has a request in flight, and a verb spins while SDP moves the work this
  * tab submitted with it (the design's busy Depositing and Withdrawing; ours keeps its words).
  */
 function StrategyRecordActions({
   canDeposit,
+  cancellable,
+  cancelMoving,
   closedReason,
   depositMoving,
   exits,
@@ -968,6 +989,10 @@ function StrategyRecordActions({
   redeemMoving,
 }: {
   canDeposit: boolean;
+  /** One pending withdrawal can be cancelled. */
+  cancellable: boolean;
+  /** SDP is moving a cancellation this tab submitted. */
+  cancelMoving: boolean;
   /** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
   closedReason: { label: string; hint: string } | undefined;
   /** SDP is moving a deposit this tab submitted into the strategy. */
@@ -978,7 +1003,7 @@ function StrategyRecordActions({
   open: RecordToggle | undefined;
   /** The open section has a request in flight. */
   pending: boolean;
-  /** Whether any section is open, Get shares back included. */
+  /** Whether any section is open. */
   sectionOpen: boolean;
   withdrawing: boolean;
   /** SDP is moving a withdrawal this tab submitted from one of the strategy's positions. */
@@ -989,9 +1014,15 @@ function StrategyRecordActions({
   const redeems = exits.some(({ parSource }) => parSource === "intermediate");
   const withdraws = exits.some(({ parSource }) => parSource === "shares");
   const toggle = { onToggle, open, pending };
+  const withdraw = t("DashboardMarkets.treasury.withdraw");
   // The header sets its action slot with no gap of its own.
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      {cancellable || cancelMoving ? (
+        <RecordToggleButton {...toggle} loading={cancelMoving} verb="cancel">
+          {t("DashboardEarn.core.cancelWithdrawal")}
+        </RecordToggleButton>
+      ) : null}
       {redeems ? (
         <RecordToggleButton {...toggle} loading={redeemMoving} verb="redeem">
           {t("DashboardMarkets.treasury.redeemIntermediate")}
@@ -999,10 +1030,10 @@ function StrategyRecordActions({
       ) : null}
       {withdraws ? (
         <RecordToggleButton {...toggle} loading={withdrawMoving} verb="withdraw">
-          {t(
-            withdrawing
-              ? "DashboardMarkets.treasury.withdrawMore"
-              : "DashboardMarkets.treasury.withdraw"
+          {withdrawing ? (
+            <EarnVerb full={t("DashboardMarkets.treasury.withdrawMore")} short={withdraw} />
+          ) : (
+            withdraw
           )}
         </RecordToggleButton>
       ) : null}
@@ -1051,7 +1082,7 @@ function RecordToggleButton({
   verb: RecordToggle;
 }) {
   // Pointing at a verb loads its section's code, ahead of the press that opens it.
-  const preload = verb === "deposit" ? preloadEarnDepositSection : preloadEarnWithdrawSection;
+  const preload = TOGGLE_PRELOADS[verb];
   return (
     <Button
       aria-pressed={open === verb}
@@ -1094,7 +1125,7 @@ function bandCopy(
     case "withdrawing": {
       const word =
         state.count === 1
-          ? t("DashboardMarkets.strategyRecord.stateWithdrawing")
+          ? t(`DashboardEarn.movementStatus.${state.word}` as const)
           : t("DashboardMarkets.strategyRecord.stateWithdrawingMany", { count: state.count });
       if (state.amount) {
         const amount = formatRecordAmounts([state.amount], locale);
@@ -1103,7 +1134,16 @@ function bandCopy(
           body: t("DashboardMarkets.strategyRecord.stateWithdrawingAmount", { amount }),
         };
       }
-      return { word, body: undefined };
+      // Several can wait on different amounts, so only a lone one says who sets it.
+      const unpriced = state.count === 1 && state.word === "withdrawalPending";
+      return {
+        word,
+        body: unpriced
+          ? t("DashboardMarkets.strategyRecord.stateWithdrawingUnpriced", {
+              provider: earnProviderLabel(strategy.provider),
+            })
+          : undefined,
+      };
     }
     case "active":
       return { word: t("DashboardMarkets.strategyRecord.stateActive"), body: undefined };
@@ -1531,21 +1571,20 @@ const REQUEST_STATE_TONES = {
 } as const satisfies Record<StrategyRecordRequestState, StatusTone>;
 
 const REQUEST_STATE_WORDS = {
-  ready: "DashboardMarkets.strategyRecord.requestReady",
-  waiting: "DashboardMarkets.strategyRecord.requestWaiting",
+  ready: "DashboardEarn.movementStatus.withdrawalExpired",
+  waiting: "DashboardEarn.movementStatus.withdrawalPending",
   checking: "DashboardMarkets.strategyRecord.requestChecking",
-  returning: "DashboardMarkets.strategyRecord.requestReturning",
-  returned: "DashboardMarkets.strategyRecord.requestReturned",
+  returning: "DashboardEarn.movementStatus.cancelling",
+  returned: "DashboardEarn.movementStatus.cancelled",
 } as const satisfies Record<StrategyRecordRequestState, MessageKey>;
 
 /**
- * The line under a request: who pays it and from when, or what became of its shares. Only a
- * row with Get shares back (or its place, while positions read) tells the reader to press it.
+ * The line under a request: who pays it and from when, or what became of it. Only a member who can
+ * cancel it is told to.
  */
 function requestLine(
   state: StrategyRecordRequestState,
   values: { provider: string; wallet: string; date: string | undefined },
-  offersSharesBack: boolean,
   t: Translate
 ): string {
   const { provider, wallet, date } = values;
@@ -1555,22 +1594,17 @@ function requestLine(
         ? t("DashboardMarkets.strategyRecord.requestWaitingFromBody", { provider, wallet, date })
         : t("DashboardMarkets.strategyRecord.requestWaitingBody", { provider, wallet });
     case "ready":
-      if (offersSharesBack) {
-        return date
-          ? t("DashboardMarkets.strategyRecord.requestReadyBody", { wallet, date })
-          : t("DashboardMarkets.strategyRecord.requestReadyUndatedBody", { wallet });
-      }
       return date
-        ? t("DashboardMarkets.strategyRecord.requestReadyViewerBody", { wallet, date })
-        : t("DashboardMarkets.strategyRecord.requestReadyViewerUndatedBody", { wallet });
+        ? t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date })
+        : wallet;
     case "checking":
       return t("DashboardMarkets.strategyRecord.requestCheckingBody", { provider, wallet });
     case "returning":
-      return t("DashboardMarkets.strategyRecord.requestReturningBody", { wallet });
+      return t("DashboardMarkets.strategyRecord.requestReturningBody", { provider, wallet });
     case "returned":
       return date
         ? t("DashboardMarkets.strategyRecord.requestReturnedBody", { wallet, date })
-        : t("DashboardMarkets.strategyRecord.requestReturnedUndatedBody", { wallet });
+        : wallet;
     default: {
       const exhaustive: never = state;
       throw new Error(`Unhandled request state: ${String(exhaustive)}`);
@@ -1579,23 +1613,25 @@ function requestLine(
 }
 
 /**
- * The provider withdrawal requests out of the project's holding, as the API reports each one
- * (`result.withdrawalRequest`): one whose payment window ended unpaid offers Get shares back to a
- * member who can write, one waiting on payment says from when, and one returning or returned says
- * where its shares went. A row opens nothing: Activity lists the same movements.
+ * The withdrawals the provider holds, or held, out of the project's holding: one waiting on
+ * payment says from when, one never paid says to cancel it, and one cancelled says so. The header
+ * cancels a lone one; where several can be cancelled, each row has its own Cancel. A row opens
+ * nothing else: Activity lists the same movements.
  */
 function StrategyRecordRequests({
+  cancels,
+  onCancel,
   pending,
   requests,
-  sharesBack,
   strategy,
   walletName,
 }: {
-  /** The open section has a request in flight, so Get shares back waits. */
+  /** The withdrawals this member can cancel now. */
+  cancels: readonly RecordCancel[];
+  onCancel: (cancel: RecordCancel) => void;
+  /** The open section has a request in flight, so Cancel waits. */
   pending: boolean;
   requests: readonly StrategyRecordRequest[];
-  /** What Get shares back does for a request, undefined where it offers none. */
-  sharesBack: (request: StrategyRecordRequest) => SharesBack | undefined;
   strategy: HoldingsStrategy;
   walletName: (walletId: string) => string;
 }) {
@@ -1613,7 +1649,7 @@ function StrategyRecordRequests({
               ? t("DashboardMarkets.treasury.unnamedWallet")
               : walletName(walletId);
           const date = formatDate(locale, timeZone, request.date) ?? undefined;
-          const getBack = sharesBack(request);
+          const cancel = cancels.find(({ withdrawal }) => withdrawal.id === operation.id);
           return (
             <li
               className="grid gap-y-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:gap-x-6"
@@ -1629,24 +1665,23 @@ function StrategyRecordRequests({
                 </StatusText>
               </span>
               <span className="text-meta text-secondary tabular-nums @2xl:col-start-1">
-                {requestLine(state, { provider, wallet, date }, getBack !== undefined, t)}
+                {requestLine(state, { provider, wallet, date }, t)}
+                {state === "ready" && cancel ? (
+                  <span className="block">{t("DashboardEarn.queuedWithdraw.recoveryReady")}</span>
+                ) : null}
               </span>
-              {getBack ? (
+              {cancel && cancels.length > 1 ? (
                 <span className="mt-2 justify-self-start @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-1 @2xl:mt-0 @2xl:self-center @2xl:justify-self-end">
-                  {getBack.kind === "offered" ? (
-                    <Button
-                      data-earn-shares-back={getBack.positionId}
-                      disabled={pending}
-                      onClick={getBack.onPress}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      {t("DashboardMarkets.strategyRecord.getSharesBack")}
-                    </Button>
-                  ) : (
-                    <SkeletonBlock className="h-[var(--button-height-sm)] w-32 rounded-[var(--button-radius-sm)]" />
-                  )}
+                  <Button
+                    data-earn-cancel={operation.id}
+                    disabled={pending}
+                    onClick={() => onCancel(cancel)}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    {t("DashboardEarn.core.cancelWithdrawal")}
+                  </Button>
                 </span>
               ) : null}
             </li>

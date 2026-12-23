@@ -4,6 +4,7 @@ import {
   EARN_ACTION_PARAMS,
   EARN_MOVEMENT_PARAM,
   EARN_STRATEGY_PARAM,
+  earnCancelHref,
   earnMovementRowHref,
   earnStrategyHref,
   earnTabHref,
@@ -53,6 +54,13 @@ describe("earnStrategyHref", () => {
       "/dashboard/markets/earn/strat_1?deposit=1"
     );
     expect(earnStrategyHref("strat_1", {})).toBe("/dashboard/markets/earn/strat_1");
+  });
+});
+
+describe("earnCancelHref", () => {
+  it("opens the withdrawal on its strategy's record, or Strategies once the shelf drops it", () => {
+    expect(earnCancelHref("op_1", "strat_1")).toBe("/dashboard/markets/earn/strat_1?cancel=op_1");
+    expect(earnCancelHref("op_1", undefined)).toBe("/dashboard/markets/earn?cancel=op_1");
   });
 });
 

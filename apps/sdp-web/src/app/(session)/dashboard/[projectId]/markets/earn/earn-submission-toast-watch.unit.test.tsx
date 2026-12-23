@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
 import * as earnOperations from "@/lib/earn-operations";
-import { testEarnOperation } from "@/test/earn-operations";
+import { dashboardRouter } from "@/test/dashboard-navigation";
+import {
+  testCancellation,
+  testEarnOperation,
+  testPendingWithdrawal,
+  testUnpaidWithdrawal,
+} from "@/test/earn-operations";
 import { stubMatchMedia } from "@/test/media-queries";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { EarnSubmissionToastWatch } from "./earn-submission-toast-watch";
@@ -17,6 +23,8 @@ import {
   earnSubmissionsForTest,
   resetEarnSubmissionsForTest,
 } from "./earn-submissions";
+
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const PROJECT = "prj_test_sandbox";
 const TOAST_ID = "earn-submission-deposit-1";
@@ -95,7 +103,7 @@ describe("Earn submission toast", () => {
       "Deposit of 250.00 USDC requested",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "Veda counts it once it reads it onchain. You can leave this page.",
+        description: "Waiting for Veda to confirm your deposit. You can leave this page.",
         duration: Number.POSITIVE_INFINITY,
         action: undefined,
       })
@@ -130,6 +138,44 @@ describe("Earn submission toast", () => {
     expect(earnSubmissionsForTest()).toEqual([]);
   });
 
+  it.each([
+    [testPendingWithdrawal(), "You can redeem your funds again in a few minutes."],
+    [testUnpaidWithdrawal(), "Your shares have been restored."],
+  ] as const)("links a cancellation to the wallet position (%s)", (withdrawal, description) => {
+    observed = testCancellation(withdrawal, {
+      status: "completed",
+      nextAction: null,
+      result: withdrawal.result,
+    });
+    render(
+      <EnglishTestI18n>
+        <EarnSubmissionToastWatch
+          projectId={PROJECT}
+          submission={{ ...submission, operation: observed }}
+        />
+      </EnglishTestI18n>
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      "Withdrawal cancelled",
+      expect.objectContaining({
+        description,
+        action: expect.objectContaining({ label: "View position" }),
+      })
+    );
+    const action = vi.mocked(toast.success).mock.calls[0]?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action))
+      throw new Error("Missing action");
+    render(
+      <button type="button" onClick={action.onClick}>
+        {action.label}
+      </button>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View position" }));
+    expect(dashboardRouter.push).toHaveBeenCalledWith(
+      `/dashboard/${PROJECT}/markets/earn?position=position-1`
+    );
+  });
+
   it("stops loading once its watch goes cold, and the record's verb stops spinning", () => {
     vi.useFakeTimers();
     renderWatch();
@@ -153,7 +199,7 @@ describe("Earn submission toast", () => {
       "Deposit of 250.00 USDC requested",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "Status could not be refreshed. Showing the last known state.",
+        description: "Couldn’t refresh. Showing the last known status.",
         duration: Number.POSITIVE_INFINITY,
       })
     );

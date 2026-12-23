@@ -16,8 +16,12 @@ import {
   type EarnDepositFundingStrategy,
   earnDepositFundingMints,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
-import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import {
+  type EarnVaultTotal,
+  totalEarnVaultHoldings,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { isIntlDecimalLiteral } from "@/lib/token-amount-format";
 
 /**
@@ -70,6 +74,8 @@ export interface HoldingsAllocationPosition {
   tokenMint: string;
   tokenValue?: string;
   parIntermediate?: Pick<EarnVaultPositionIntermediate, "mint" | "amount" | "tokenValue">;
+  /** What its withdrawals have pending with their provider. */
+  pendingExit?: EarnPendingExit | null;
 }
 
 /**
@@ -96,15 +102,20 @@ export interface VaultShareMintVocabulary {
 /**
  * A position is open while it is not closed and its holding is not provably
  * empty: shares and any par intermediate both zero, by the rule the API's
- * close-out uses. Shared with the Active-positions table so the summary and
- * the rows beneath it always describe the same set.
+ * close-out uses. A withdrawal pending with its provider keeps it open, since
+ * nothing is paid yet. Shared with the Active-positions table so the summary
+ * and the rows beneath it always describe the same set.
  */
 export function isOpenVaultPosition(
-  position: Pick<HoldingsAllocationPosition, "closedAt" | "shares" | "parIntermediate">
+  position: Pick<
+    HoldingsAllocationPosition,
+    "closedAt" | "shares" | "parIntermediate" | "pendingExit"
+  >
 ): boolean {
   return (
     position.closedAt === null &&
-    (position.shares === undefined ||
+    (position.pendingExit != null ||
+      position.shares === undefined ||
       !isEarnVaultHoldingEmpty({
         shares: position.shares,
         parIntermediate: position.parIntermediate,
@@ -113,13 +124,46 @@ export function isOpenVaultPosition(
 }
 
 /**
- * Why the deployed figure is absent. Two genuinely different failures that a
- * reader acts on differently: a read did not come back, versus every read came
- * back and they cannot be squared with each other. Naming the second one "a
- * position value could not be read" would be false on a screen that is listing
- * those values, hydrated, in the table below.
+ * Whether any position has a withdrawal pending with its provider. The API's totals leave out a
+ * position whose every share is there, so net principal and earnings wait until it is paid.
+ *
+ * @param positions - The positions a figure counts, undefined while unread.
+ * @returns Whether the figure would leave some of them out.
  */
-type DeployedAbsence = "unreadable" | "unreconciled";
+export function hasPendingExit(
+  positions: readonly Pick<HoldingsAllocationPosition, "pendingExit">[] | undefined
+): boolean {
+  return positions?.some(({ pendingExit }) => pendingExit != null) ?? false;
+}
+
+/**
+ * Whether all a position has left is a withdrawal whose provider sets the amount when it pays:
+ * no one can state its value until then, and a zero would say the money is gone.
+ *
+ * @param position - The position's units, and what its withdrawals have pending.
+ * @returns Whether its value waits for the payout.
+ */
+export function awaitsPayoutAmount({
+  parIntermediate,
+  pendingExit,
+  shares,
+}: Pick<HoldingsAllocationPosition, "shares" | "parIntermediate" | "pendingExit">): boolean {
+  return (
+    pendingExit != null &&
+    pendingExit.tokenValue === undefined &&
+    shares !== undefined &&
+    isEarnVaultHoldingEmpty({ shares, parIntermediate })
+  );
+}
+
+/**
+ * Why the deployed figure is absent, as a reader acts on it: a read did not come back
+ * (`unreadable`); every read came back and they cannot be squared with each other
+ * (`unreconciled`), where "a position value could not be read" would be false on a screen that is
+ * listing those values, hydrated, in the table below; or they can, and a pending withdrawal's
+ * amount is known only once its provider pays it (`awaitsPayout`).
+ */
+type DeployedAbsence = "unreadable" | "unreconciled" | "awaitsPayout";
 
 export interface HoldingsAllocation {
   /** USD-stable cash across wallets; undefined when any wallet read is unavailable. */
@@ -398,6 +442,7 @@ export function onShelfPositions<Position extends { id: string }>(
 /**
  * Value-weighted APY across every open position. Missing values, rates, or
  * catalogue matches poison the estimate so a partial portfolio never looks complete.
+ * What a withdrawal has pending earns no rate, so it neither weighs nor poisons.
  */
 export function estimatedHoldingsApy({
   positions,
@@ -407,7 +452,9 @@ export function estimatedHoldingsApy({
   strategies: readonly HoldingsRateStrategy[] | undefined;
 }): string | undefined {
   if (positions === undefined || strategies === undefined) return undefined;
-  const open = positions.filter(isOpenVaultPosition);
+  const open = positions.filter((position) =>
+    isOpenVaultPosition({ ...position, pendingExit: null })
+  );
   if (open.length === 0) return undefined;
   // A par intermediate earns no strategy rate this page can state, so it
   // poisons the estimate the way a missing rate does.
@@ -452,27 +499,23 @@ export function estimatedHoldingsApy({
 }
 
 /**
- * Value deployed across the open positions given. Undefined when any open
- * position cannot be honestly valued.
+ * Value deployed across the open positions given. No total when any open
+ * position cannot be honestly valued in dollars.
  */
-function deployedVaultValue(
+function deployedVaultTotal(
   positions: readonly HoldingsAllocationPosition[] | undefined
-): string | undefined {
-  if (positions === undefined) return undefined;
-  const amounts: string[] = [];
-  for (const position of positions.filter(isOpenVaultPosition)) {
-    const value = earnVaultHoldingValue(position);
-    if (value === undefined) return undefined;
-    if (!isWellKnownUsdStableMint(position.tokenMint)) return undefined;
-    amounts.push(value);
-  }
-  return amounts.length === 0 ? "0" : sumDecimalStrings(amounts);
+): EarnVaultTotal {
+  const open = positions?.filter(isOpenVaultPosition);
+  return open?.every(({ tokenMint }) => isWellKnownUsdStableMint(tokenMint))
+    ? totalEarnVaultHoldings(open)
+    : { kind: "unread" };
 }
 
 /**
  * What one strategy holds across the open positions given, in its deposit token: the rule
  * Strategies' rows and the Markets overview's held rows share, so neither prints a figure the
- * other withholds. It is unknown while any position's value is, and withheld (`unrecorded`)
+ * other withholds. It is unknown while any position's value is (`totalEarnVaultHoldings`), which
+ * `awaitsPayout` says when all it waits for is a withdrawal's payout, and withheld (`unrecorded`)
  * while a wallet holds the strategy's shares with no position behind them or the witness is
  * unavailable: the recorded sum is then a floor, and printing it would contradict the summary.
  *
@@ -485,7 +528,7 @@ export function strategyPositionValue(
   strategy: { provider: string; providerReference: string; shareMint?: string },
   positions: readonly HoldingsStrategyPosition[] | undefined,
   unrecordedShareMints: ReadonlySet<string> | undefined
-): { count: number; unrecorded?: boolean; value?: string } {
+): { count: number; unrecorded?: boolean; awaitsPayout?: boolean; value?: string } {
   const active = (positions ?? []).filter(
     (position) =>
       isOpenVaultPosition(position) &&
@@ -502,9 +545,19 @@ export function strategyPositionValue(
     (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
   if (unrecorded) return { count: active.length, unrecorded };
   if (active.length === 0) return { count: 0 };
-  const values = active.map(earnVaultHoldingValue);
-  if (values.some((value) => value === undefined)) return { count: active.length };
-  return { count: active.length, value: sumDecimalStrings(values as string[]) };
+  const total = totalEarnVaultHoldings(active);
+  switch (total.kind) {
+    case "known":
+      return { count: active.length, value: total.value };
+    case "awaitsPayout":
+      return { count: active.length, awaitsPayout: true };
+    case "unread":
+      return { count: active.length };
+    default: {
+      const exhaustive: never = total;
+      throw new Error(`Unhandled strategy total: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 type OpenPositionsByPublicKey = Map<string, HoldingsAllocationPosition[]>;
@@ -591,19 +644,23 @@ function resolveWalletCoverage({
  */
 export function summarizeHoldingsAllocation({
   positions,
+  positionsFailed = false,
   shareMints,
   shelf,
   wallets,
 }: {
   positions: readonly HoldingsSummaryPosition[] | undefined;
+  /** The positions are an earlier read's: listed where the shelf puts them, in no figure. */
+  positionsFailed?: boolean;
   shareMints: VaultShareMintVocabulary;
   shelf: HoldingsShelfScope;
   wallets: readonly HoldingsAllocationWallet[] | undefined;
 }): HoldingsAllocation {
+  const counted = positionsFailed ? undefined : positions;
   const openByPublicKey =
-    wallets === undefined || positions === undefined
+    wallets === undefined || counted === undefined
       ? undefined
-      : openPositionsByPublicKey(wallets, positions);
+      : openPositionsByPublicKey(wallets, counted);
   const availableCash = availableStableCash(wallets, openByPublicKey, "any");
   const depositableCash =
     shelf.depositMints === undefined
@@ -618,15 +675,15 @@ export function summarizeHoldingsAllocation({
 
   // A holding no position records makes the recorded sum a floor, not a total.
   const certified = unrecordedShareMints !== undefined && unrecordedShareMints.size === 0;
-  const deployedValue = certified
-    ? deployedVaultValue(onShelfPositions(positions, offShelfPositionIds))
-    : undefined;
+  const deployed = deployedVaultTotal(onShelfPositions(counted, offShelfPositionIds));
+  const deployedValue = certified && deployed.kind === "known" ? deployed.value : undefined;
 
-  const readFailed = positions === undefined || wallets === undefined || someWalletUnreadable;
+  const readFailed = counted === undefined || wallets === undefined || someWalletUnreadable;
   let deployedAbsence: DeployedAbsence | undefined;
   if (deployedValue === undefined) {
-    // A certified total can still be absent when a position value could not be read.
-    deployedAbsence = certified || readFailed ? "unreadable" : "unreconciled";
+    // A certified total can still be absent when a position's value is unknown.
+    if (certified && deployed.kind === "awaitsPayout") deployedAbsence = "awaitsPayout";
+    else deployedAbsence = certified || readFailed ? "unreadable" : "unreconciled";
   }
   return {
     availableCash,
@@ -646,6 +703,8 @@ function deployedSummaryHint(absence: DeployedAbsence | undefined) {
       return "DashboardMarkets.treasury.summaryDeployedUnavailable" as const;
     case "unreconciled":
       return "DashboardMarkets.treasury.summaryDeployedUnreconciled" as const;
+    case "awaitsPayout":
+      return "DashboardMarkets.treasury.summaryDeployedAwaitsPayout" as const;
     default: {
       const exhaustive: never = absence;
       throw new Error(`Unhandled deployed value absence: ${String(exhaustive)}`);
@@ -754,8 +813,8 @@ export function holdingsEarnedPending({
 
 /**
  * Why a summary withholds a figure, as the message its (i) shows: the deployed figure's absence
- * (a read that did not come back, or reads that cannot be squared) and the cash figure's. Strategies
- * and the Markets overview both state them by these keys.
+ * (`DeployedAbsence`) and the cash figure's. Strategies and the Markets overview both state them by
+ * these keys.
  *
  * @param allocation - The summary's allocation.
  * @returns The deployed figure's hint, undefined while it shows, and the cash figure's.

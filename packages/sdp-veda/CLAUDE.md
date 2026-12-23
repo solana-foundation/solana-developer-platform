@@ -94,7 +94,9 @@ Veda's OTHER exit is exposed through `EarnVaultQueuedWithdrawProvider`, not the
 instant movement interface. The package reads live queue limits and exposes the
 shared BoringQueue 90-day maximum deadline, previews and builds the request,
 returns its deterministic request PDA, reads open/request state, builds
-post-deadline cancellation, and parses requested/cancelled/fulfilled events.
+post-deadline cancellation (handing back the live request it read, so the API
+proves the escrow from it without a read of its own), and parses
+requested/cancelled/fulfilled events.
 Veda's solver owns fulfilment; SDP observes that landed account/event truth and
 never treats the SDK preview in `expectedRequest` as settlement. Both
 capabilities are reported independently. SDP prepares the instant exit while
@@ -186,11 +188,21 @@ System program's "insufficient lamports" inside the share-ATA create.
 
 `rentPayer` is therefore honored in `src/rent.ts` by swapping the funding
 account (index 0) on the ATA program's `Create`/`CreateIdempotent`
-instructions to the sponsor. One account changes; order, count and
-protected-group adjacency are untouched, and `RecoverNested` is never
-rewritten (its index 0 is not a payer). The sponsor signs nothing new: it is
+instructions to the sponsor. One account changes; order and protected-group
+adjacency are untouched, and `RecoverNested` is never rewritten (its index 0
+is not a payer). The sponsor signs nothing new: it is
 already the fee payer, and Solana dedupes account keys, so the paymaster's one
 `signAsFeePayer` covers both roles.
+
+A sponsored plan also DROPS the create of every account that already exists.
+On chain that create is a no-op, but Kora charges the fee payer full rent for
+each idempotent create it funds, against mainnet's 3,000,000-lamport
+`max_allowed_lamports`. The two creates the SDK always emits put every
+sponsored deposit and queue request over it, so Kora refused to sign them
+(reproduced 2026-12-22, Kora v3.1.0 with prod's policy). Existence is one
+batched read (`initializedAccounts`), sent only for a sponsored plan and beside
+the rent read when there is one; an address that only holds lamports is still
+created. Wallet-paid plans keep the SDK's creates, which cost the owner nothing.
 
 The deposit build also reads the share ATA's existence (`src/accounts.ts`, from
 the build's batched read) and reports `createsShareAccount`, so the API's
@@ -218,7 +230,7 @@ same PDA, but a wallet can only redeem shares it deposited, so the record
 always exists by exit time.
 
 The SDK creates the holder and queue asset token accounts idempotently.
-For sponsored requests the sponsor pays their rent directly. The queue also
+For sponsored requests the sponsor pays the rent of the missing ones directly. The queue also
 creates two accounts through its program, the 120-byte
 request account every time and the 16-byte per-user nonce account on the first
 request. `src/queue-rent.ts` recognizes the exact queue instruction
@@ -384,10 +396,11 @@ the real SDK over devnet accounts recorded in `src/fixtures/`, each phase at its
 own slot, with outputs equal to what the pre-change code returned from the same
 bytes. `devnet-position-read.json`: one holder 8 cold and 2 warm, two
 concurrent holders 9 and 3. `devnet-deposit-withdraw.json` (absent accounts
-recorded as `null`): deposit quote 3 then 2, deposit build 2, sponsored first
-deposit 3, exit quote 3 (first per window), exit build 2.
+recorded as `null`): deposit quote 3 then 2, deposit build 2, sponsored
+deposit 3 (was 2), sponsored first deposit 4 (was 3, same round trips), exit
+quote 3 (first per window), exit build 2, sponsored exit build 3 (was 2).
 `devnet-queued-withdrawal.json`: options 8 cold and 2 warm, preview 3 then 2,
-request build 2, sponsored first request 4, finalized request read 9 cold and 2
+request build 2, sponsored first request 5 (was 4, same round trips), finalized request read 9 cold and 2
 warm. A change that adds a request fails it; change the pinned counts only with
 the before/after stated. The sponsored first request also pins its compiled
 size. The 1139-byte plan fits the 1232-byte packet with the 66-byte compact

@@ -490,6 +490,28 @@ describe("renderOperation", () => {
     assert.ok(custom.includes("pattern `^[a-z]+$`"));
   });
 
+  it("shows the schema sample and named response examples as separate tabs", () => {
+    const custom = renderOperation({
+      ...CREATE_WIDGET,
+      responses: [
+        {
+          headers: [],
+          status: "400",
+          description: "Invalid widget.",
+          body: {
+            kind: "json",
+            schema: ERROR_SCHEMA,
+            example: ERROR_EXAMPLE,
+            examples: { missingAccount: { value: { error: { message: "Open an account." } } } },
+          },
+        },
+      ],
+    });
+    assert.ok(custom.includes('tab="400"'));
+    assert.ok(custom.includes('tab="400 missing account"'));
+    assert.ok(custom.includes('"message": "Open an account."'));
+  });
+
   it("keeps an example for a route-specific error", () => {
     const custom = renderOperation({
       ...CREATE_WIDGET,

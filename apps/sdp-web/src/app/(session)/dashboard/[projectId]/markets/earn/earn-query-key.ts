@@ -4,6 +4,7 @@ import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn
 
 const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
+const CUSTOMER_TOTALS_KEY = "dashboard-earn-customer-totals";
 
 export const earnQueryKeys = {
   depositEligibility: (
@@ -14,6 +15,8 @@ export const earnQueryKeys = {
   ) => ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId, swapMints] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
   movementOlderPages: () => "dashboard-earn-movement-older-pages",
+  /** The customer wallets Activity's rows have named (`useEarnActivityOwners`), never a read. */
+  activityOwners: () => "dashboard-earn-activity-owners",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",
   latestMovementHistory: () => "dashboard-earn-latest-movement-history",
@@ -28,14 +31,18 @@ export const earnQueryKeys = {
       filter.kind ?? "",
       filter.status,
       filter.strategyId ?? "",
+      filter.walletId ?? "",
+      filter.ownerAddress ?? "",
       filter.word ?? "",
     ] as const,
-  /** A strategy's active work, re-read whenever the feed's active set changes. */
+  /** A strategy's or wallet's active work, re-read whenever the feed's active set changes. */
   movementActive: (filter: EarnMovementActiveFilter, activeIds: readonly string[]) =>
     [
       MOVEMENT_ACTIVE_KEY,
       filter.kind ?? "",
-      filter.strategyId,
+      filter.strategyId ?? "",
+      filter.walletId ?? "",
+      filter.ownerAddress ?? "",
       [...activeIds].sort().join(","),
     ] as const,
   strategies: ({ cluster }: { cluster: string }) => ["dashboard-earn-strategies", cluster] as const,
@@ -47,6 +54,11 @@ export const earnQueryKeys = {
     key[1] === project &&
     key[2] === address,
   customerPositions: () => "dashboard-earn-wallet-position-summary",
+  /** One period's customer totals, apart from the positions so new dates never re-read those. */
+  customerTotals: (project: string, from?: string, to?: string) =>
+    [CUSTOMER_TOTALS_KEY, project, from, to] as const,
+  isCustomerTotals: (key: Arguments, project: string) =>
+    Array.isArray(key) && key[0] === CUSTOMER_TOTALS_KEY && key[1] === project,
   vaultPositions: () => "dashboard-earn-vault-positions",
   fundingWallets: () => "dashboard-earn-funding-wallets",
   /** One custody wallet's Earn holdings, for its receipt-token balance rows. */

@@ -105,7 +105,7 @@ export function EarnDepositSection({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
-  const section = useEarnSectionOperation(onUpdated, undefined, onPendingChange);
+  const section = useEarnSectionOperation(onUpdated, onPendingChange);
   const form = useEarnDepositForm(strategy, section);
   const { step } = section;
   const asking = step === "details" || step === "review";

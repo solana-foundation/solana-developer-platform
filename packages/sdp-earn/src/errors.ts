@@ -1,6 +1,14 @@
 import type { EarnProviderSettlementMismatchReason } from "@sdp/types/earn-provider-orders";
 import type { EarnProviderId } from "@sdp/types/provider-access";
+import { z } from "zod";
 import type { EarnVaultPositionSnapshot } from "#/types";
+
+/** A provider verified the owner's deposit source while building the plan. */
+export const vaultDepositShortfall = z.object({
+  mint: z.string(),
+  kind: z.enum(["missing_token_account", "insufficient_balance"]),
+});
+export type VaultDepositShortfall = z.infer<typeof vaultDepositShortfall>;
 
 export type SdpEarnErrorCode =
   | "BAD_REQUEST"

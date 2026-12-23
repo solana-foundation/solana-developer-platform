@@ -14,6 +14,7 @@ import {
   CUSTODY_PROVIDERS,
   type CustodyProvider,
 } from "@sdp/types/custody";
+import { acceptTermsHref } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
@@ -40,6 +41,7 @@ export const ADMIN_ALERT_KINDS = [
   ...CONFIG_ALERT_KINDS,
   "money_movement",
   "custody_policy_refused",
+  "terms_updated",
 ] as const;
 
 /**
@@ -71,7 +73,7 @@ export function initialDeliveryStatus(kind: AdminAlertKind): AdminAlertUnsentSta
  * membership, money movement, mainnet access, custody connections and the IP allowlist change who
  * can act or what moves, so no one can mute them. `alert_emails_changed` is no longer raised (the
  * organization-wide switch it reported is gone); it stays a kind so a delivery already written
- * still renders.
+ * still renders. `terms_updated` asks an admin to act, so it is always sent.
  */
 export const ADMIN_ALERT_KIND_TOPICS = {
   member_invited: null,
@@ -90,6 +92,7 @@ export const ADMIN_ALERT_KIND_TOPICS = {
   mainnet_entitlement_changed: null,
   money_movement: null,
   custody_policy_refused: "custody_policy",
+  terms_updated: null,
 } as const satisfies Record<AdminAlertKind, AlertEmailTopic | null>;
 
 /** Whether an admin who turned off these topics still gets this kind. */
@@ -154,6 +157,10 @@ export const adminAlertDetailsSchema = z.object({
   walletId: z.string().optional(),
   provider: z.enum(CUSTODY_PROVIDERS).optional(),
   flow: z.enum(CUSTODY_POLICY_FLOWS).optional(),
+  /** The version a `terms_updated` alert asks the organization to accept. */
+  termsVersion: z.string().optional(),
+  /** The Clerk organization a `terms_updated` email's link opens. */
+  clerkOrganizationId: z.string().optional(),
 });
 
 export type AdminAlertDetails = z.infer<typeof adminAlertDetailsSchema>;
@@ -171,6 +178,11 @@ const policyAlertDetailsSchema = adminAlertDetailsSchema.extend({
   walletId: z.string(),
   provider: z.enum(CUSTODY_PROVIDERS),
   flow: z.enum(CUSTODY_POLICY_FLOWS),
+});
+
+const termsAlertDetailsSchema = adminAlertDetailsSchema.extend({
+  termsVersion: z.string(),
+  clerkOrganizationId: z.string(),
 });
 
 type PolicyAlertDetails = z.infer<typeof policyAlertDetailsSchema>;
@@ -380,6 +392,8 @@ function describe(
     }
     case "custody_policy_refused":
       throw new Error("A custody policy alert renders through policyAlertEmail");
+    case "terms_updated":
+      throw new Error("An updated terms alert renders through termsUpdatedEmail");
     default: {
       const unreachable: never = kind;
       throw new Error(`Unhandled admin alert kind: ${String(unreachable)}`);
@@ -480,6 +494,9 @@ export function adminAlertEmail(input: {
   if (kind === "custody_policy_refused") {
     return policyAlertEmail(policyAlertDetailsSchema.parse(details), input);
   }
+  if (kind === "terms_updated") {
+    return termsUpdatedEmail(termsAlertDetailsSchema.parse(details), input.dashboardOrigin);
+  }
   const { heading, summary, subjectScope } = describe(kind, details);
   const closing = emailClosing(input);
   return {
@@ -529,6 +546,32 @@ function policyAlertEmail(
         url: `${input.dashboardOrigin}/dashboard/${policy.project.id}/wallets/${encodeURIComponent(policy.walletId)}`,
       },
       note: `${policyFix(policy)} ${POLICY_FLOW_RETRY[policy.flow]} You get this email because you are an admin of ${policy.organizationName}; SDP sends it at most once a day for each wallet and flow.${optOutSentence("custody_policy_refused")}`,
+    },
+  };
+}
+
+/** Asks an admin to accept the updated Terms of Use; the link opens the page that takes it. */
+function termsUpdatedEmail(
+  details: z.infer<typeof termsAlertDetailsSchema>,
+  dashboardOrigin: string
+): AdminAlertEmail {
+  const organization = details.organizationName;
+  const summary = `We updated the Solana Developer Platform Terms of Use. An admin needs to accept them for ${organization} to keep using the dashboard.`;
+  return {
+    subject: `Accept the updated SDP Terms of Use for ${organization}`,
+    content: {
+      preheader: summary,
+      heading: "Updated Terms of Use",
+      summary,
+      details: [
+        { label: "Organization", value: organization },
+        { label: "Terms version", value: details.termsVersion },
+      ],
+      action: {
+        label: "Review and accept",
+        url: `${dashboardOrigin}${acceptTermsHref(details.clerkOrganizationId)}`,
+      },
+      note: `One admin accepts for the whole organization. Your API keys keep working in the meantime. You get this email because you're an admin of ${organization}.`,
     },
   };
 }

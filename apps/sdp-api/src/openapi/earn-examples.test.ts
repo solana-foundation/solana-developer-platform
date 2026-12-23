@@ -6,6 +6,7 @@ import type {
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
 import {
+  cancelOperationSchema,
   operationResponseSchema,
   operationsPageSchema,
   refreshOperationSchema,
@@ -14,7 +15,6 @@ import {
 import { type DeeplyAllowMatchers, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
-import { emptyOperationBodySchema } from "@/routes/operations/schemas";
 import {
   earnCorePositionDetailSchema,
   earnDiscoveryResponseSchema,
@@ -41,7 +41,7 @@ describe("Earn core contract examples", () => {
     ["/v1/earn/withdraw", prepareEarnWithdrawalSchema],
     ["/v1/operations/{operationId}/submit", submitOperationSchema],
     ["/v1/operations/{operationId}/refresh", refreshOperationSchema],
-    ["/v1/operations/{operationId}/cancel", emptyOperationBodySchema],
+    ["/v1/operations/{operationId}/cancel", cancelOperationSchema],
   ] as const)("validates the actual OpenAPI request example for %s", (path, schema) => {
     const request = document.paths[path]?.post?.requestBody;
     if (request === undefined || "$ref" in request) throw new Error(`Missing request for ${path}`);
@@ -146,6 +146,13 @@ describe("Earn core contract examples", () => {
     ["post", "/v1/operations/{operationId}/submit", "202", operationResponseSchema, "wait"],
     ["post", "/v1/operations/{operationId}/refresh", "202", operationResponseSchema, "submit"],
     ["post", "/v1/operations/{operationId}/cancel", "200", operationResponseSchema, null],
+    [
+      "post",
+      "/v1/operations/{operationId}/cancel",
+      "202",
+      operationResponseSchema,
+      "sign_transaction",
+    ],
     ["get", "/v1/operations/{operationId}", "200", operationResponseSchema, "wait"],
     ["get", "/v1/operations", "200", operationsPageSchema, undefined],
     ["get", "/v1/earn/discovery", "200", earnDiscoveryResponseSchema.shape.data, undefined],
@@ -225,6 +232,7 @@ describe("Earn position examples", () => {
     for (const position of positions) {
       expect(position.source).toEqual({ ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE });
     }
+    expect(result.requestAmount).toBeDefined();
     expect(intent.positionId).toBe(result.positionId);
     expect(positions).toContainEqual(
       expect.objectContaining({

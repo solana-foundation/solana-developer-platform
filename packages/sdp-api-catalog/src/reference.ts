@@ -135,9 +135,20 @@ export const apiRequestBodySchema = z.object({
 
 export type ApiRequestBody = z.infer<typeof apiRequestBodySchema>;
 
+/** Inline OpenAPI examples. The reference uses their names as code tab labels. */
+export const apiResponseExamplesSchema = z.record(
+  z.string().regex(/^[A-Za-z0-9_.-]+$/),
+  z.object({ value: z.json() })
+);
+
 export const apiResponseBodySchema = z.discriminatedUnion("kind", [
-  /** A JSON body: its schema, which names the fields an example can leave out, and an example. */
-  z.object({ kind: z.literal("json"), schema: apiSchemaSchema, example: z.json() }),
+  /** Keep the schema sample alongside any named examples on the JSON media type. */
+  z.object({
+    kind: z.literal("json"),
+    schema: apiSchemaSchema,
+    example: z.json(),
+    examples: apiResponseExamplesSchema.optional(),
+  }),
   /** No body, as with 204. */
   z.object({ kind: z.literal("empty") }),
 ]);

@@ -23,7 +23,7 @@ const RECENT_MOVEMENT_LIMIT = 5;
 
 /**
  * Where the overview's hero stands:
- * - `loading` until the positions, funding wallets and shelf have each read once;
+ * - `loading` until the positions, funding wallets, shelf and feed have each read once;
  * - `failed` when the positions or wallets could not be read even once, so there is no figure;
  * - `zero` with nothing in strategies, no stablecoin to put there and nothing on the move
  *   ("No USD stablecoin balance");
@@ -37,7 +37,7 @@ export type MarketsHeroState = "loading" | "failed" | "zero" | "ready";
 export function resolveMarketsHeroState(input: {
   readStage: HoldingsReadStage;
   allocation: Pick<HoldingsAllocation, "availableCash" | "deployedValue" | "offShelfPositionIds">;
-  movements: { operations: readonly Operation[] | undefined; failed: boolean };
+  operations: readonly Operation[] | undefined;
 }): MarketsHeroState {
   switch (input.readStage) {
     case "failed":
@@ -58,11 +58,9 @@ export function resolveMarketsHeroState(input: {
     return "ready";
   }
   // Money on the move is in neither figure: a deposit that has left the wallet but not reached
-  // its position, or a withdrawal queued for payment. So zero waits for the feed, and a feed that
-  // could not be read may hide one, as an unknown figure may.
-  const { failed, operations } = input.movements;
-  if (operations === undefined) return failed ? "ready" : "loading";
-  return operations.some(isEarnMovementInFlight) ? "ready" : "zero";
+  // its position, or a withdrawal queued for payment. A feed that could not be read may hide one.
+  const { operations } = input;
+  return operations === undefined || operations.some(isEarnMovementInFlight) ? "ready" : "zero";
 }
 
 /** One strategy the project holds, summed across the wallets that hold it. */

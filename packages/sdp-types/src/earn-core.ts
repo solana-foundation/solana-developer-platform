@@ -93,6 +93,17 @@ export interface EarnDiscoveryResponse {
 /** A holding's funding identity, independent of the product using Earn. */
 export type EarnPositionSource = { walletId: string } | { ownerAddress: string };
 
+/** Proportional accounting for the tracked strategy and owner. */
+export interface EarnPositionAttribution {
+  sdpShares: string;
+  externalShares: string;
+  sdpIntermediateAmount: string;
+  externalIntermediateAmount: string;
+  sdpTokenValue: string;
+  externalTokenValue: string;
+  lifetimeEarned: string | null;
+}
+
 /** One live holding, using the existing stable position ID. */
 export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWalletId" | "createdAt"> {
   source: EarnPositionSource;
@@ -104,23 +115,27 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
   /** Unknown acquisition history withholds earned amounts, including after import. */
   costBasisKnown: boolean;
   /**
-   * Net principal in the deposit token (`tokenMint`): finalized deposits minus
-   * observed withdrawal payouts, negative once payouts exceed deposits. Null,
-   * never zero, while the ledger can't state it exactly.
+   * Net principal for this holding period. Subtract only the SDP share of payouts.
    */
   costBasis: string | null;
   /**
-   * The holding's live value (`tokenValue` plus any `parIntermediate.tokenValue`)
-   * minus `costBasis`. Null whenever either one is unknown, or while a movement
+   * The SDP share of live value minus costBasis for this period.
+   * Null whenever either one is unknown, or while a movement
    * that just settled may be missing from the live value.
    */
   earned: string | null;
+  /** First deposit of the current period. Absent when costBasis is null. */
+  periodStartedAt?: string;
+  /** Absent while ownership or valuation cannot be reconciled. */
+  attribution?: EarnPositionAttribution;
   /** Slot floor for refreshing the funding balance alongside this holding. */
   balanceReadContext?: EarnVaultPositionsPage["balanceReadContext"];
 }
 
 /** One deposit token's totals, with the ledger figures behind earned yield. */
 export interface EarnCoreTokenTotal extends EarnWalletTokenTotal {
+  /** The attributed part of the complete wallet value, when reconciled. */
+  sdpTokenValue?: string;
   /** Total net principal. Null while coverage is unknown or a counted holding's is null. */
   costBasis: string | null;
   /** Total earned. Null under the same rule, or while the live total is unavailable. */
@@ -164,6 +179,68 @@ export const customerHistorySchema = z.object({
   positions: z.array(customerLedgerSchema),
   references: z.record(z.string(), z.string()),
 });
+
+const customerNetworkFeeSchema = z.object({
+  actual: z.string().describe("SOL paid on chain, failed transactions included."),
+  quoted: z
+    .string()
+    .describe(
+      "SOL quoted before signing for landed transactions with no recorded fee. It isn't added to actual."
+    ),
+});
+
+/** Dashboard-only totals for one reporting period. A gap is counted in `coverage`, never as zero. */
+export const customerTotalsSchema = z.object({
+  totalsByToken: z
+    .array(
+      z.object({
+        tokenMint: z.string(),
+        deposits: z.string().describe("Deposits settled in the period, in this token."),
+        withdrawals: z.string().describe("Withdrawals settled in the period, in this token."),
+      })
+    )
+    .describe(
+      "One entry per deposit token in positions tracked in Customers. Amounts are zero when nothing settled for those positions in the period."
+    ),
+  networkFees: z
+    .object({
+      wallet: customerNetworkFeeSchema.describe("Paid by the customer's own wallet."),
+      partner: customerNetworkFeeSchema.describe("Paid by your fee payer."),
+      sponsored: customerNetworkFeeSchema.describe("Paid by SDP."),
+    })
+    .describe(
+      "Solana network fees by payer for all external wallets, including withdrawals from untracked positions. Excludes account rent. Recorded fees use the block time. Quoted and unknown fees use the UTC day SDP observed the outcome. Failed transactions count only when SDP knows they landed."
+    ),
+  coverage: z
+    .object({
+      unknownAmountCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Settled deposits and withdrawals whose amount is unknown, left out of the sums."
+        ),
+      quotedFeeCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe("Landed transactions with a quoted fee only."),
+      unknownFeeCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe("Landed transactions with no recorded or quoted fee."),
+      undatedFeeCount: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+          "Recorded fees with no block time yet. They count in the sums only when you omit both from and to."
+        ),
+    })
+    .describe("What the sums leave out or can't confirm."),
+});
+export type CustomerTotals = z.infer<typeof customerTotalsSchema>;
 
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary

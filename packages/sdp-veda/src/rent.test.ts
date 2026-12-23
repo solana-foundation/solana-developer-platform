@@ -1,7 +1,13 @@
 import { type Address, address, type Instruction } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "./programs";
-import { chargeAtaCreationRentTo, createdAtaAddressForMint, isAtaCreateInstruction } from "./rent";
+import {
+  chargeAtaCreationRentTo,
+  createdAtaAddresses,
+  createdAtaAddressForMint,
+  isAtaCreateInstruction,
+  withoutExistingAtaCreates,
+} from "./rent";
 
 const OWNER = address("11111111111111111111111111111112");
 const SPONSOR = address("SysvarRecentB1ockHashes11111111111111111111");
@@ -128,5 +134,31 @@ describe("createdAtaAddressForMint", () => {
   it("returns undefined when the plan creates no account for the mint", () => {
     expect(createdAtaAddressForMint([depositInstruction], SHARE_MINT)).toBeUndefined();
     expect(createdAtaAddressForMint(instructions, TOKEN_2022)).toBeUndefined();
+  });
+});
+
+describe("withoutExistingAtaCreates", () => {
+  const share = ataCreate({ payer: OWNER, ata: SHARE_ATA, wallet: OWNER, mint: SHARE_MINT });
+  const vault = ataCreate({
+    payer: OWNER,
+    ata: VAULT_ATA,
+    wallet: VAULT_HOLDER,
+    mint: DEPOSIT_MINT,
+  });
+  const plan = [share, vault, depositInstruction];
+
+  it("drops only the creates of accounts that exist", () => {
+    expect(createdAtaAddresses(plan)).toEqual([SHARE_ATA, VAULT_ATA]);
+    expect(withoutExistingAtaCreates(plan, new Set([VAULT_ATA]))).toEqual([
+      share,
+      depositInstruction,
+    ]);
+    expect(withoutExistingAtaCreates(plan, new Set())).toEqual(plan);
+  });
+
+  it("keeps an instruction that only mentions an existing account", () => {
+    expect(withoutExistingAtaCreates(plan, new Set([SHARE_ATA, VAULT_ATA]))).toEqual([
+      depositInstruction,
+    ]);
   });
 });

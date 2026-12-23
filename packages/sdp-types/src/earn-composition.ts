@@ -22,7 +22,7 @@ export const EARN_COMPOSITION_OFF_CHAIN_RESERVE = "off-chain";
 /** Percent units, not a fraction: "90" means 90% of all vault assets. */
 export const earnCompositionPercentageSchema = z
   .string()
-  .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+  .regex(/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/)
   .refine((value) => Number.isFinite(Number(value)) && Number(value) <= 100);
 
 /** Cumulative vault-wide commitments, never a quote for one investor. */
@@ -35,7 +35,7 @@ export const earnLiquidityScheduleSchema = z.array(
       .nonnegative()
       .nullable()
       .describe(
-        "Provider's business-day tier; null means a date-based deadline. Never infer this from the date."
+        "The provider's business-day tier. `null` means the deadline is a date. Never work this out from it."
       ),
     liquidityUsd: z
       .number()
@@ -52,7 +52,7 @@ export const earnVaultCompositionSchema = z.object({
   asOf: z.iso
     .datetime()
     .describe(
-      "Provider observation time, or read start when none is supplied; use this to assess staleness."
+      "When the provider observed the holdings, or when SDP's read began if it gives no time. Use it to judge staleness."
     ),
   allocations: z.array(
     z.object({
@@ -74,7 +74,7 @@ export const earnVaultCompositionSchema = z.object({
   liquiditySchedule: earnLiquidityScheduleSchema
     .optional()
     .describe(
-      "Provider-reported cumulative redemption commitments. Absent means unavailable; an empty schedule means no published tiers."
+      "Cumulative redemption commitments the provider reports. Absent means unavailable. An empty schedule means no published tiers."
     ),
   withdrawalMinimumHours: z
     .number()
@@ -82,7 +82,7 @@ export const earnVaultCompositionSchema = z.object({
     .nonnegative()
     .optional()
     .describe(
-      "Minimum waiting period for the default standard redemption window. Eligibility only, not guaranteed settlement or cross-chain delivery."
+      "Shortest wait in the default redemption window. It sets eligibility only, so settlement and cross-chain delivery can take longer."
     ),
 });
 
@@ -90,7 +90,7 @@ export const earnCachedVaultCompositionSchema = earnVaultCompositionSchema.exten
   fetchedAt: z.iso
     .datetime()
     .describe(
-      "Last successful fetch by SDP. Refreshed about every five minutes; outages retain the previous snapshot and timestamps."
+      "SDP's last successful fetch, about every five minutes. During an outage, the previous snapshot and times stay."
     ),
 });
 

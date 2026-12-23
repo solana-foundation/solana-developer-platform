@@ -5,6 +5,7 @@ import {
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
+import { movementRecoveryRoute } from "./earn-movement-status";
 import type { EarnSectionStep } from "./earn-transaction-section";
 import { earnWithdrawalRouteCopy } from "./earn-withdrawal-route-copy";
 
@@ -16,23 +17,18 @@ import { earnWithdrawalRouteCopy } from "./earn-withdrawal-route-copy";
 
 type Translate = ReturnType<typeof useTranslations>;
 
-/** The rows a quoted withdrawal draws, by the route SDP prepared. */
-export type WithdrawSummaryKind = "choice" | "instant" | "delayed" | "recovery" | "quoted";
+/** The rows a quoted withdrawal draws, by how the route SDP prepared settles. */
+export type WithdrawSummaryKind = OperationOption["settlement"] | "quoted";
 
 /**
- * Which rows a prepared withdrawal draws: a route still to be chosen, an instant or delayed exit,
- * a recovery, or, for a preparation that names no single option, the quote alone.
+ * Which rows a prepared withdrawal draws: an instant or delayed exit's, or, for a preparation
+ * that names no single option, the quote alone.
  *
  * @param operation - The withdrawal SDP prepared.
  * @returns The kind of summary.
  */
 export function withdrawSummaryKind(operation: Operation): WithdrawSummaryKind {
-  if (operation.nextAction?.type === "select_option") return "choice";
-  const option = preparedWithdrawalOption(operation);
-  if (option === null) return "quoted";
-  // A route this build doesn't know still reads by how it settles.
-  if (earnWithdrawalRouteOf(option)?.purpose === "recovery") return "recovery";
-  return option.settlement === "instant" ? "instant" : "delayed";
+  return preparedWithdrawalOption(operation)?.settlement ?? "quoted";
 }
 
 /**
@@ -72,11 +68,13 @@ export function withdrawalDates(
 /** The entered value sizes a redemption. Only settlement proves its payout. */
 export function withdrawSubmitLabel(operation: Operation | undefined, t: Translate): string {
   if (operation === undefined) return t("DashboardEarn.core.withdraw");
-  const kind = withdrawSummaryKind(operation);
-  const option = preparedWithdrawalOption(operation);
-  if (kind === "recovery" && option !== null) return earnWithdrawalRouteCopy(option, t).title;
-  if (kind === "delayed") return t("DashboardEarn.core.requestWithdrawal");
-  return t("DashboardEarn.core.confirmWithdrawal");
+  if (movementRecoveryRoute(operation) !== undefined)
+    return t("DashboardEarn.core.cancelWithdrawal");
+  return t(
+    withdrawSummaryKind(operation) === "delayed"
+      ? "DashboardEarn.core.requestWithdrawal"
+      : "DashboardEarn.core.confirmWithdrawal"
+  );
 }
 
 /**

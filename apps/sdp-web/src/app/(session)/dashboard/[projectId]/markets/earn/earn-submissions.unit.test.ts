@@ -3,7 +3,7 @@
 import type { Operation } from "@sdp/types/operations";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { testEarnOperation } from "@/test/earn-operations";
+import { testCancellation, testEarnOperation, testPendingWithdrawal } from "@/test/earn-operations";
 import {
   announceEarnSubmission,
   type EarnSubmission,
@@ -32,6 +32,9 @@ const withdrawal = () =>
     intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
   });
 
+/** Nothing this tab submitted is moving. */
+const idle = { cancel: false, deposit: false, withdraw: false, redeem: false };
+
 describe("Earn submissions", () => {
   it("follows each operation once, however often a section announces it", () => {
     announceEarnSubmission(submission(deposit()));
@@ -45,19 +48,23 @@ describe("Earn submissions", () => {
     const { result } = renderHook(() =>
       useEarnSubmissionsMoving("strategy-kamino", new Set(["position-1"]))
     );
-    expect(result.current).toEqual({ deposit: false, withdraw: false, redeem: false });
+    expect(result.current).toEqual(idle);
 
     act(() => announceEarnSubmission(submission(deposit())));
-    expect(result.current).toEqual({ deposit: true, withdraw: false, redeem: false });
+    expect(result.current).toEqual({ ...idle, deposit: true });
 
     act(() => announceEarnSubmission(submission(withdrawal())));
-    expect(result.current).toEqual({ deposit: true, withdraw: true, redeem: false });
+    expect(result.current).toEqual({ ...idle, deposit: true, withdraw: true });
 
     act(() => markEarnSubmissionMoving("deposit-1", false));
-    expect(result.current).toEqual({ deposit: false, withdraw: true, redeem: false });
+    expect(result.current).toEqual({ ...idle, withdraw: true });
 
     act(() => endEarnSubmission("withdrawal-1"));
-    expect(result.current).toEqual({ deposit: false, withdraw: false, redeem: false });
+    expect(result.current).toEqual(idle);
+
+    // A cancellation is Cancel's work, though it is a withdrawal of the same position.
+    act(() => announceEarnSubmission(submission(testCancellation(testPendingWithdrawal()))));
+    expect(result.current).toEqual({ ...idle, cancel: true });
   });
 
   it("leaves another strategy's verbs alone", () => {
@@ -66,6 +73,6 @@ describe("Earn submissions", () => {
     const { result } = renderHook(() =>
       useEarnSubmissionsMoving("strategy-steakhouse", new Set(["position-2"]))
     );
-    expect(result.current).toEqual({ deposit: false, withdraw: false, redeem: false });
+    expect(result.current).toEqual(idle);
   });
 });

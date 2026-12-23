@@ -71,10 +71,10 @@ vi.mock("@clerk/nextjs", () => ({
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-function renderPanel(refusal: OrganizationRefusal | null) {
+function renderPanel(props: { refusal: OrganizationRefusal | null; hasChoices: boolean }) {
   return render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <SelectExistingOrganizationPanel refusal={refusal} />
+      <SelectExistingOrganizationPanel {...props} />
     </I18nProvider>
   );
 }
@@ -107,8 +107,22 @@ describe("SelectExistingOrganizationPanel", () => {
     vi.restoreAllMocks();
   });
 
+  it.each<{ refusal: OrganizationRefusal | null; heading: string }>([
+    { refusal: null, heading: "Name your organization" },
+    { refusal: "no-access", heading: "No access to this organization" },
+  ])("opens on '$heading' and the form with no choices, before Clerk's lists load", (row) => {
+    mocks.memberships = [];
+    mocks.listsLoading = true;
+    renderPanel({ refusal: row.refusal, hasChoices: false });
+
+    expect(screen.getByRole("heading", { name: row.heading })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Organization name" })).toBeTruthy();
+    expect(screen.queryByText("Select organization")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
   it("offers existing memberships without an organization creation action", () => {
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     expect(screen.getByRole("button", { name: "Existing workspace" })).toBeTruthy();
     expect(screen.queryByText(/create organization/i)).toBeNull();
@@ -116,7 +130,7 @@ describe("SelectExistingOrganizationPanel", () => {
 
   it("activates the selected membership and refreshes the server layout", async () => {
     const user = userEvent.setup();
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     await user.click(screen.getByRole("button", { name: "Existing workspace" }));
 
@@ -124,9 +138,9 @@ describe("SelectExistingOrganizationPanel", () => {
     expect(dashboardRouter.refresh).toHaveBeenCalledOnce();
   });
 
-  it("offers to create an organization with no memberships and no invitations", () => {
+  it("offers to create an organization when the choices are gone by the time Clerk's lists load", () => {
     mocks.memberships = [];
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     expect(screen.getByRole("heading", { name: "Name your organization" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Organization name" })).toBeTruthy();
@@ -138,7 +152,7 @@ describe("SelectExistingOrganizationPanel", () => {
     // asked to create one meanwhile.
     mocks.memberships = [];
     mocks.listsLoading = true;
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     expect(screen.getByText("Loading…")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Organization name" })).toBeNull();
@@ -149,7 +163,7 @@ describe("SelectExistingOrganizationPanel", () => {
     const user = userEvent.setup();
     mocks.memberships = [];
     mocks.listsError = true;
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     expect(screen.getByRole("heading", { name: "Could not load your organizations" })).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Organization name" })).toBeNull();
@@ -171,7 +185,7 @@ describe("SelectExistingOrganizationPanel", () => {
         accept,
       },
     ];
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     expect(screen.queryByRole("textbox", { name: "Organization name" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Join Invited workspace" }));
@@ -184,18 +198,22 @@ describe("SelectExistingOrganizationPanel", () => {
     expect(dashboardRouter.refresh).toHaveBeenCalledOnce();
   });
 
-  it("with no access, drops the refused organization and offers to create one when nothing remains", () => {
+  it("with no access, drops the refused organization and offers the others", () => {
+    mocks.memberships = [
+      { organization: { id: "org_existing", name: "Existing workspace", imageUrl: "" } },
+      { organization: { id: "org_other", name: "Other workspace", imageUrl: "" } },
+    ];
     mocks.session.activeOrganization = { id: "org_existing" };
-    renderPanel("no-access");
+    renderPanel({ refusal: "no-access", hasChoices: true });
 
     expect(screen.getByRole("heading", { name: "No access to this organization" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Existing workspace" })).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Organization name" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Other workspace" })).toBeTruthy();
   });
 
   it("tells an invitee whose invitation expired to ask an admin for a new one", () => {
     mocks.session.activeOrganization = { id: "org_existing" };
-    renderPanel("invitation-expired");
+    renderPanel({ refusal: "invitation-expired", hasChoices: true });
 
     expect(screen.getByRole("heading", { name: "Your invitation has expired" })).toBeTruthy();
     expect(screen.getByText(/Ask an admin of the organization to send you a new one/)).toBeTruthy();
@@ -204,7 +222,7 @@ describe("SelectExistingOrganizationPanel", () => {
 
   it("tells a member of a suspended organization to contact support", () => {
     mocks.session.activeOrganization = { id: "org_existing" };
-    renderPanel("organization-suspended");
+    renderPanel({ refusal: "organization-suspended", hasChoices: true });
 
     expect(screen.getByRole("heading", { name: "This organization is suspended" })).toBeTruthy();
     expect(screen.getByText(/Contact SDP support to restore access/)).toBeTruthy();
@@ -224,7 +242,7 @@ describe("SelectExistingOrganizationPanel", () => {
       },
     ];
     mocks.setActive.mockRejectedValue(new Error("switch refused"));
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     await user.click(screen.getByRole("button", { name: "Join Invited workspace" }));
 
@@ -242,7 +260,7 @@ describe("SelectExistingOrganizationPanel", () => {
   it("loads more existing memberships when Clerk has another page", async () => {
     const user = userEvent.setup();
     mocks.hasNextPage = true;
-    renderPanel(null);
+    renderPanel({ refusal: null, hasChoices: true });
 
     await user.click(screen.getByRole("button", { name: "Load more" }));
 

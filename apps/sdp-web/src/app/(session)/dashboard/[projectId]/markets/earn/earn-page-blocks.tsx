@@ -39,6 +39,18 @@ export function useNetEarningsStat(
   };
 }
 
+/** A verb in all its words, or in the one a phone has room for. Its name keeps them all. */
+export function EarnVerb({ full, short }: { full: string; short: string }) {
+  return (
+    <>
+      <span aria-hidden="true" className="@2xl:hidden">
+        {short}
+      </span>
+      <span className="sr-only @2xl:not-sr-only">{full}</span>
+    </>
+  );
+}
+
 /**
  * A figure whose read is in flight: a placeholder the figure's own size, so the row keeps its
  * height, named for assistive tech. Affected amounts wait for a verified read rather than

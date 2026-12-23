@@ -9,7 +9,8 @@ import {
 } from "@sdp/types/jupiter-lend-programs";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { KAMINO_DEVNET_KVAULT_PROGRAM_ID } from "@sdp/types/kamino-programs";
-import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
+import { vedaDeployment } from "@sdp/types/veda-programs";
+import { GENESIS_HASH_BY_CLUSTER, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   AccountRole,
   type Address,
@@ -18,12 +19,20 @@ import {
   createNoopSigner,
   generateKeyPairSigner,
   getAddressDecoder,
+  getBase58Decoder,
+  getBase58Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionSizeLimit,
   type Signature,
 } from "@solana/kit";
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
+import {
+  findAssociatedTokenPda,
+  getTransferCheckedInstruction,
+  getTransferInstruction,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
@@ -533,6 +542,215 @@ describe("vault execution validation", () => {
     expect(result.fault).toBe("caller");
   });
 
+  const veda = vedaDeployment("devnet");
+  if (!veda) throw new Error("Missing Veda devnet deployment");
+  describe.each([
+    {
+      provider: "kamino",
+      program: KAMINO_DEVNET_KVAULT_PROGRAM_ID,
+      name: "user_token_ata",
+      slot: 6,
+    },
+    { provider: "veda", program: veda.vaultProgramAddress, name: "user_ata", slot: 5 },
+    {
+      provider: "jupiter_lend",
+      program: JUPITER_LEND_EARN_PROGRAM_IDS.mainnet,
+      name: "depositor_token_account",
+      slot: 1,
+    },
+  ])("$provider deposit funding", ({ provider, program, name, slot }) => {
+    const mint = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
+    const source = async () =>
+      (
+        await findAssociatedTokenPda({
+          owner: ownerAddress,
+          mint,
+          tokenProgram: TOKEN_PROGRAM_ADDRESS,
+        })
+      )[0];
+    async function simulate(ata: Address, fundingMint: string = mint) {
+      const accounts: EarnVaultTransactionPlan["instructions"][number]["accounts"] = Array.from(
+        { length: Math.max(5, slot + 1) },
+        () => ({ address: TOKEN_PROGRAM_ADDRESS, role: AccountRole.READONLY })
+      );
+      accounts[0] = { address: ownerAddress, role: AccountRole.WRITABLE_SIGNER };
+      accounts[2] = { address: feePayerAddress, role: AccountRole.WRITABLE };
+      accounts[3] = { address: mint, role: AccountRole.READONLY };
+      accounts[slot] = { address: ata, role: AccountRole.WRITABLE };
+      const assetIdentity = { ...plan.assetIdentity, depositTokenMint: mint };
+      return simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: assetIdentity,
+        fundingMint,
+        depositSource: { programAddress: program, name, slot },
+        plan: {
+          ...plan,
+          assetIdentity,
+          instructions: [{ programAddress: program, accounts, data: "" }],
+        },
+        owner: ownerAddress,
+        fee: { kind: "wallet-pays" },
+      });
+    }
+    it("requires the named missing input, correct mint and derived owner account", async () => {
+      const missing = (account: string) => ({
+        value: {
+          err: { InstructionError: [0, { Custom: 3012 }] },
+          logs: [
+            `Program ${program} invoke [1]`,
+            `Program log: AnchorError caused by account: ${account}. Error Code: AccountNotInitialized. Error Number: 3012. Error Message: Uninitialized.`,
+          ],
+        },
+      });
+      const ata = await source();
+      simulateSend.mockResolvedValue(missing(name));
+      await expect(simulate(ata)).resolves.toMatchObject({
+        ok: false,
+        refusal: { reason: "insufficient_token_balance", mint, cause: "missing_token_account" },
+        error: expect.stringContaining("Send USDC"),
+      });
+      await expect(simulate(feePayerAddress)).resolves.not.toHaveProperty("refusal");
+      await expect(
+        simulate(ata, WELL_KNOWN_TOKENS.USDG.mints.devnet.address)
+      ).resolves.not.toHaveProperty("refusal");
+      simulateSend.mockResolvedValue(missing("user_shares_ata"));
+      await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+    });
+
+    it.each(["transfer", "transferChecked"] as const)(
+      "recognizes the owner's jsonParsed %s only on the failed funding leg",
+      async (type) => {
+        const ata = await source();
+        const info = {
+          source: ata,
+          destination: feePayerAddress,
+          authority: ownerAddress,
+          ...(type === "transfer"
+            ? { amount: "10" }
+            : { mint, tokenAmount: { amount: "10", decimals: 6, uiAmountString: "0.00001" } }),
+        };
+        const transfer = {
+          program: "spl-token",
+          programId: TOKEN_PROGRAM_ADDRESS,
+          parsed: { type, info },
+          stackHeight: 2n,
+        };
+        const failure = `Program ${TOKEN_PROGRAM_ADDRESS} failed: custom program error: 0x1`;
+        const response = (instruction: unknown, logs: string[]) => ({
+          value: {
+            err: { InstructionError: [0n, { Custom: 1n }] },
+            logs,
+            innerInstructions: [{ index: 0n, instructions: [{ programId: program }, instruction] }],
+          },
+        });
+        simulateSend.mockResolvedValue(response(transfer, [failure]));
+        await expect(simulate(ata)).resolves.toMatchObject({
+          ok: false,
+          refusal: { reason: "insufficient_token_balance", mint },
+        });
+        expect(simulateSend).toHaveBeenCalledTimes(1);
+        for (const invalid of [
+          { ...transfer, programId: program },
+          { ...transfer, parsed: { type: "burn", info } },
+          { ...transfer, parsed: { type, info: { ...info, source: feePayerAddress } } },
+          { ...transfer, parsed: { type, info: { ...info, authority: feePayerAddress } } },
+          {
+            ...transfer,
+            parsed: { type: "transferChecked", info: { ...info, mint: feePayerAddress } },
+          },
+        ]) {
+          simulateSend.mockResolvedValue(response(invalid, [failure]));
+          await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+        }
+        simulateSend.mockResolvedValue(response(transfer, []));
+        await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      }
+    );
+
+    it("checks the failed transfer's source before blaming the owner", async () => {
+      const ata = await source();
+      const checked = provider === "veda";
+      const fields = { source: ata, mint, destination: feePayerAddress, authority: ownerAddress };
+      function build(input: {
+        source: Address;
+        mint: Address;
+        destination: Address;
+        authority: Address;
+      }) {
+        const instruction = checked
+          ? getTransferCheckedInstruction({ ...input, amount: 10n, decimals: 6 })
+          : getTransferInstruction({ ...input, amount: 10n });
+        return {
+          accounts: instruction.accounts.map((meta) => meta.address),
+          data: getBase58Decoder().decode(instruction.data),
+        };
+      }
+      const valid = build(fields);
+      const logs = [
+        `Program ${program} invoke [1]`,
+        `Program ${TOKEN_PROGRAM_ADDRESS} invoke [2]`,
+        "Program log: Error: insufficient funds",
+        `Program ${TOKEN_PROGRAM_ADDRESS} failed: custom program error: 0x1`,
+      ];
+      const transfer = ({ accounts, data }: typeof valid) => {
+        simulateSend.mockImplementationOnce(async () => {
+          const wire = simulatedWire.at(-1);
+          if (!wire) throw new Error("Expected simulation wire");
+          const tx = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
+          const keys = getCompiledTransactionMessageDecoder().decode(
+            tx.messageBytes
+          ).staticAccounts;
+          return {
+            value: {
+              err: { InstructionError: [0, { Custom: 1 }] },
+              logs,
+              innerInstructions: [
+                {
+                  index: 0,
+                  instructions: [
+                    {
+                      programIdIndex: keys.indexOf(TOKEN_PROGRAM_ADDRESS),
+                      accounts: accounts.map((key) => {
+                        const index = keys.indexOf(key);
+                        return index === -1 ? keys.length : index;
+                      }),
+                      data,
+                    },
+                  ],
+                },
+              ],
+            },
+          };
+        });
+      };
+      transfer(valid);
+      await expect(simulate(ata)).resolves.toMatchObject({
+        ok: false,
+        refusal: { reason: "insufficient_token_balance", mint },
+      });
+      expect(rpc.simulateTransaction.mock.calls[0]?.[1].innerInstructions).toBe(true);
+      expect(simulateSend).toHaveBeenCalledTimes(1);
+      const bytes = getBase58Encoder().encode(valid.data);
+      for (const invalid of [
+        build({ ...fields, source: mint }),
+        build({ ...fields, authority: mint }),
+        build({ ...fields, destination: SYSTEM_PROGRAM_ADDRESS }),
+        { ...valid, accounts: valid.accounts.slice(0, -1) },
+        { ...valid, data: "0-invalid-base58" },
+        { ...valid, data: getBase58Decoder().decode(bytes.slice(0, -1)) },
+        { ...valid, data: getBase58Decoder().decode(Uint8Array.from([...bytes, 0])) },
+        ...(checked ? [build({ ...fields, mint: ata })] : []),
+      ]) {
+        transfer(invalid);
+        await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+      }
+      simulateSend.mockResolvedValue({
+        value: { err: { InstructionError: [0, { Custom: 1 }] }, logs },
+      });
+      await expect(simulate(ata)).resolves.not.toHaveProperty("refusal");
+    });
+  });
+
   it("preserves a standalone amount refusal and its raw program error", async () => {
     const err = { InstructionError: [1, { Custom: 7026 }] };
     const logs = [
@@ -552,6 +770,7 @@ describe("vault execution validation", () => {
       ok: false,
       fault: "caller",
       standalone: true,
+      refusal: { reason: "provider_refused" },
       error: "This deposit is below the vault minimum.",
       raw: JSON.stringify(err),
       logs,

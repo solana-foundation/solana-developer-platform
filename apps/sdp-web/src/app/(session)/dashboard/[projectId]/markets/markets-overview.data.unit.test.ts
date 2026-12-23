@@ -72,14 +72,13 @@ describe("resolveMarketsHeroState", () => {
     availableCash: string | undefined,
     offShelfPositionIds?: ReadonlySet<string>
   ) => ({ deployedValue, availableCash, offShelfPositionIds });
-  const read = (operations: Operation[] = []) => ({ operations, failed: false });
   const hero = (
     input: Partial<Parameters<typeof resolveMarketsHeroState>[0]> = {}
   ): ReturnType<typeof resolveMarketsHeroState> =>
     resolveMarketsHeroState({
       readStage: "ready",
       allocation: allocation("0", "0"),
-      movements: read(),
+      operations: [],
       ...input,
     });
 
@@ -108,18 +107,17 @@ describe("resolveMarketsHeroState", () => {
   });
 
   it("claims zero only once the feed shows nothing on the move", () => {
-    expect(hero({ movements: { operations: undefined, failed: false } })).toBe("loading");
-    expect(hero({ movements: { operations: undefined, failed: true } })).toBe("ready");
-    expect(hero({ movements: read([testEarnOperation({ status: "settling" })]) })).toBe("ready");
-    expect(hero({ movements: read([withdrawal({ status: "queued" })]) })).toBe("ready");
+    expect(hero({ operations: undefined })).toBe("ready");
+    expect(hero({ operations: [testEarnOperation({ status: "settling" })] })).toBe("ready");
+    expect(hero({ operations: [withdrawal({ status: "queued" })] })).toBe("ready");
     // Finished work and a preparation nobody submitted leave nothing on the move.
     expect(
       hero({
-        movements: read([
+        operations: [
           testEarnOperation(),
           withdrawal({ status: "failed" }),
           testEarnOperation({ id: "p", status: "prepared" }),
-        ]),
+        ],
       })
     ).toBe("zero");
   });

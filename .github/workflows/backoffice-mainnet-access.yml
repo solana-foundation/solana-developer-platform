@@ -13,7 +13,7 @@ on:
         options: [prod, stage]
         required: true
       action:
-        description: "Mainnet access, payment request expiry, or Earn deposit control"
+        description: "Mainnet access, payment request expiry, updated terms email count, or Earn deposit control"
         type: choice
         options:
           - status
@@ -21,6 +21,7 @@ on:
           - set-country
           - payment-expiry-check
           - payment-expiry-backfill
+          - terms-notice-check
           - pause
           - resume
         required: true

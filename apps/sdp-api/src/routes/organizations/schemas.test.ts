@@ -17,6 +17,7 @@ describe("updateOrgSchema settings", () => {
       { enableProductionProject: true },
       { earnJurisdictionOverrides: ["ondo"] },
       { earnApiJurisdictionExempt: true },
+      { testAutomationOrg: true },
     ]) {
       expect(updateOrgSchema.safeParse({ settings }).success, JSON.stringify(settings)).toBe(false);
     }

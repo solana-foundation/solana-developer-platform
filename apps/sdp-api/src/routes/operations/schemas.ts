@@ -8,9 +8,6 @@ export const operationIdParamsSchema = z.object({
   operationId: z.string().min(1).max(256, "Use an operation ID of at most 256 characters"),
 });
 
-/** Cancellation derives intent from the stored operation. */
-export const emptyOperationBodySchema = z.strictObject({});
-
 /** External history requires an explicit owner; omitted owner filters list custody operations. */
 export const operationsListQuerySchema = z
   .object({

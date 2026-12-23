@@ -30,8 +30,6 @@ type Translate = ReturnType<typeof useTranslations>;
 
 /** When a route pays: now, after about the provider's stated wait, or later. */
 function routeTiming(option: OperationOption, locale: string, t: Translate): string {
-  if (earnWithdrawalRouteOf(option)?.purpose === "recovery")
-    return t("DashboardEarn.core.routeReturnsHeld");
   if (option.settlement === "instant") return t("DashboardEarn.core.routePaysNow");
   const duration =
     option.estimatedSeconds === null
@@ -61,7 +59,7 @@ function routeTerms(option: OperationOption, locale: string, t: Translate): stri
 
 /**
  * The route a prepared withdrawal takes, as one summary row: its name, when it pays, then a
- * queue's own terms.
+ * queue's own terms. A cancellation pays nothing, so it has none.
  *
  * @param props.operation - A withdrawal operation; anything else renders nothing.
  */
@@ -70,7 +68,7 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
   const locale = useLocale();
   if (operation.kind !== "earn.withdraw") return null;
   const prepared = preparedWithdrawalOption(operation);
-  if (prepared === null) return null;
+  if (prepared === null || earnWithdrawalRouteOf(prepared)?.purpose === "recovery") return null;
   return (
     <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
       {earnUnbrokenDetailLine([
@@ -83,15 +81,14 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
 }
 
 /**
- * Where a withdrawal's route can change before anything is signed. While SDP waits for a
- * choice (`select_option`, a recovery on record), every route is listed open. Once SDP has
- * prepared its own pick, the others sit behind one quiet disclosure, and only for an SDP
- * custody wallet: an owner wallet already holds its transaction, which SDP can't replace.
- * Choosing a route re-prepares the same operation in place; nothing is signed or submitted.
+ * Where a withdrawal's route can change before anything is signed. SDP prepares its own pick, so
+ * the other exits sit behind one quiet disclosure, and only for an SDP custody wallet: an owner
+ * wallet already holds its transaction, which SDP can't replace. Choosing a route re-prepares
+ * the same operation in place; nothing is signed or submitted.
  *
  * @param props.operation - The withdrawal under review.
  * @param props.busy - Whether one of the review's requests is running.
- * @param props.shareMint - The strategy's share mint, so a recovery's shares read as shares.
+ * @param props.shareMint - The strategy's share mint, so an amount in shares reads as shares.
  * @param props.onChoose - Prepares the chosen route's terms through a version-bound refresh.
  */
 export function EarnWithdrawalRoutePicker({
@@ -110,25 +107,10 @@ export function EarnWithdrawalRoutePicker({
   const [open, setOpen] = useState(false);
   if (operation.kind !== "earn.withdraw" || operation.status !== "prepared") return null;
   const { options } = operation.terms;
-  const choosing = operation.nextAction?.type === "select_option";
-  if (choosing)
-    return (
-      <EarnWithdrawalRouteOptions
-        legend={t("DashboardEarn.core.chooseRoute")}
-        hideLegend={false}
-        options={options}
-        selected={null}
-        busy={busy}
-        shareMint={shareMint}
-        onChoose={onChoose}
-      />
-    );
   if (operation.nextAction?.type !== "submit" || options.length < 2) return null;
   const selected = preparedWithdrawalOption(operation)?.id ?? null;
   const routes = (
     <EarnWithdrawalRouteOptions
-      legend={t("DashboardEarn.core.otherRoutes")}
-      hideLegend
       options={options}
       estimate={operation.terms.estimate}
       selected={selected}
@@ -184,8 +166,6 @@ function routeOrder(option: OperationOption): number {
  * taking another only moves the dot.
  */
 function EarnWithdrawalRouteOptions({
-  legend,
-  hideLegend,
   options,
   estimate,
   selected,
@@ -193,8 +173,6 @@ function EarnWithdrawalRouteOptions({
   shareMint,
   onChoose,
 }: {
-  legend: string;
-  hideLegend: boolean;
   options: readonly OperationOption[];
   estimate?: Operation["terms"]["estimate"];
   selected: string | null;
@@ -206,7 +184,7 @@ function EarnWithdrawalRouteOptions({
   const locale = useLocale();
   return (
     <fieldset className="min-w-0" disabled={busy} aria-busy={busy || undefined}>
-      <legend className={hideLegend ? "sr-only" : "mb-2 text-meta text-secondary"}>{legend}</legend>
+      <legend className="sr-only">{t("DashboardEarn.core.otherRoutes")}</legend>
       <div className="flex flex-col divide-y divide-border-default overflow-hidden rounded-lg border border-border-default">
         {options
           .toSorted((left, right) => routeOrder(left) - routeOrder(right))
@@ -237,11 +215,9 @@ function EarnWithdrawalRouteOptions({
                     <span className="text-body font-medium text-primary">{copy.title}</span>
                     {amount ? (
                       <span className="min-w-0 text-body wrap-anywhere text-primary tabular-nums">
-                        {earnWithdrawalRouteOf(option)?.purpose === "recovery"
-                          ? formatReviewAmount(amount, shareMint, locale, t)
-                          : t("DashboardEarn.core.estimatedAmount", {
-                              amount: formatReviewAmount(amount, shareMint, locale, t),
-                            })}
+                        {t("DashboardEarn.core.estimatedAmount", {
+                          amount: formatReviewAmount(amount, shareMint, locale, t),
+                        })}
                       </span>
                     ) : null}
                   </span>

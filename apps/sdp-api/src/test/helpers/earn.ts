@@ -1,5 +1,6 @@
 import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import type { Action } from "@sdp/types/actions";
+import type { OperationReference } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   address,
@@ -7,7 +8,8 @@ import {
   compileTransaction,
   getBase64EncodedWireTransaction,
 } from "@solana/kit";
-import { getDb } from "@/db/client";
+import { type DatabaseExecutor, getDb } from "@/db/client";
+import type { OperationScope } from "@/db/repositories/operations.repository";
 import { type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -124,4 +126,32 @@ export async function seedEarnApiKey(
     .bind(tenant.user.id, `Earn authz ${key.id}`, key.id)
     .run();
   return { ...material, grants: key.grants };
+}
+
+/**
+ * Seed the operation and attempt that submitted an Earn build, for a suite that starts from the
+ * build or its movement instead of the operation route.
+ */
+export async function seedEarnAttempt(
+  db: DatabaseExecutor,
+  attempt: OperationScope & { id: string; buildRef: OperationReference }
+): Promise<void> {
+  const { id, organizationId, projectId, environment } = attempt;
+  const operationId = `op_${id}`;
+  const buildRef = JSON.stringify(attempt.buildRef);
+  await db.execute(
+    `INSERT INTO operations
+       (id, organization_id, project_id, environment, kind, status, intent, source, principal,
+        action_principal, request_key, fingerprint, action_id, terms, build_ref)
+     VALUES (?, ?, ?, ?, 'earn.deposit', 'submitted', '{"kind": "earn.deposit"}', '{}', '{}', '{}',
+       ?, 'fingerprint', 'action', '{}', ?::jsonb)`,
+    [operationId, organizationId, projectId, environment, id, buildRef]
+  );
+  await db.execute(
+    `INSERT INTO operation_attempts
+       (id, operation_id, organization_id, project_id, environment, action_id, action_version,
+        principal, build_ref)
+     VALUES (?, ?, ?, ?, ?, 'action', 1, '{}', ?::jsonb)`,
+    [id, operationId, organizationId, projectId, environment, buildRef]
+  );
 }

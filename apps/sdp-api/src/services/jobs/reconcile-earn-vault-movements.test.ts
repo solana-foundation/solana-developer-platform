@@ -1,16 +1,18 @@
 import * as kaminoReceipts from "@sdp/kamino/deposit-receipt";
 import * as rpcFactory from "@sdp/rpc/factory";
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { readFloor, readStamp } from "@sdp/rpc/read-context";
+import { observeRpcRead, readFloor, readStamp } from "@sdp/rpc/read-context";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { EarnProviderId } from "@sdp/types/provider-access";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { blockhash, SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
+import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
@@ -26,6 +28,7 @@ import {
 } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
+import { seedEarnAttempt } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -293,7 +296,11 @@ async function ledgerRow(movementId: string) {
  * that rides this service, via the detail read's read-through. Same ledger
  * table, `owner_address` instead of a custody wallet, and a consumed build row.
  */
-async function seedWalletMovement(environment: SdpEnvironment, amountRequested = "1") {
+async function seedWalletMovement(
+  environment: SdpEnvironment,
+  amountRequested = "1",
+  provider: EarnProviderId = "kamino"
+) {
   const projectId = environment === "sandbox" ? PROJECT : `${PROJECT}_production`;
   const repository = createPostgresEarnMovementsRepository(getDb(env));
   const transactionId = `earn_ewt_${crypto.randomUUID()}`;
@@ -302,7 +309,7 @@ async function seedWalletMovement(environment: SdpEnvironment, amountRequested =
     organizationId: ORG,
     projectId,
     environment,
-    provider: "kamino",
+    provider,
     direction: "deposit",
     ownerAddress: "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF",
     vaultAddress: `vault_${crypto.randomUUID()}`,
@@ -324,7 +331,7 @@ async function seedWalletMovement(environment: SdpEnvironment, amountRequested =
     organizationId: ORG,
     projectId,
     environment,
-    provider: "kamino",
+    provider,
     vaultAddress: built.vault_address,
     ownerAddress: built.owner_address,
     shareMint: built.share_mint,
@@ -464,6 +471,13 @@ function liveSnapshot(position: { vault_address: string | null }, owner: string,
   ];
 }
 
+function mockPositionRead(snapshot: ReturnType<typeof liveSnapshot>, slot = 1) {
+  readVaultPositions.mockImplementation(async () => {
+    observeRpcRead({ method: "getAccountInfo" }, { result: { context: { slot } } });
+    return snapshot;
+  });
+}
+
 async function positionRow(positionId: string) {
   return getDb(env)
     .prepare("SELECT closed_at, updated_at FROM earn_positions WHERE id = ?")
@@ -601,6 +615,167 @@ describe("Kamino deposit receipts", () => {
   });
 });
 
+describe("network fees", () => {
+  const finalized = { slot: 1n, confirmations: null, confirmationStatus: "finalized" };
+  const rejected = { InstructionError: [0, "Custom"] };
+
+  /** A wallet deposit submitted from an operation attempt, over the build it consumed. */
+  async function seedSubmittedDeposit(provider: EarnProviderId = "kamino") {
+    const { movement } = await seedWalletMovement("sandbox", "1", provider);
+    const build = await getDb(env).queryOne<{ id: string }>(
+      "SELECT id FROM earn_wallet_transactions WHERE movement_id = ?",
+      [movement.id]
+    );
+    await seedEarnAttempt(getDb(env), {
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "sandbox",
+      id: required(movement.request_id),
+      buildRef: { kind: "earn.strategy_transaction", id: required(build).id },
+    });
+    return movement;
+  }
+
+  const receipt = (movement: { signature: string | null }, err: typeof rejected | null = null) => ({
+    ...landedPayout(movement, OWNER_ADDRESS, "0"),
+    err,
+    fee: 5_001n,
+    blockTime: 1_700_000_000n,
+  });
+
+  const fees = () =>
+    getDb(env).queryMany(
+      "SELECT attempt_id, fee_payer, lamports, landed_at FROM operation_attempt_network_fees"
+    );
+
+  it.each([
+    { landing: "settles", provider: "kamino", err: null, status: "finalized" },
+    {
+      landing: "only opens a provider order",
+      provider: "wisdomtree",
+      err: null,
+      status: "confirmed",
+    },
+    { landing: "fails on chain", provider: "kamino", err: rejected, status: "failed" },
+  ] as const)(
+    "records what a transaction paid when it $landing, from the one receipt settlement reads",
+    async ({ provider, err, status }) => {
+      const movement = await seedSubmittedDeposit(provider);
+      getSignatureStatuses.mockResolvedValue([{ ...finalized, err }]);
+      getTransaction.mockResolvedValue(receipt(movement, err));
+
+      await sweep("sandbox");
+      await sweep("sandbox");
+
+      expect(await ledgerRow(movement.id)).toMatchObject({ status });
+      expect(await fees()).toEqual([
+        {
+          attempt_id: movement.request_id,
+          fee_payer: OWNER_ADDRESS,
+          lamports: 5_001,
+          landed_at: new Date(1_700_000_000_000),
+        },
+      ]);
+      expect(getSignatureStatuses).toHaveBeenCalledTimes(1);
+      expect(getTransaction).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("settles without a fee when another account paid, as a custody review can accept", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    const landed = receipt(movement);
+    const accountKeys = [SHARE, ...landed.accountKeys.slice(1)];
+    getTransaction.mockResolvedValue({ ...landed, accountKeys });
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized" });
+    expect(await fees()).toEqual([]);
+  });
+
+  it("records a failure that only history still shows after the blockhash expired", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([null]);
+    finalizedHeightIs(101);
+    historyAtFinalizedSlotIs(null);
+    getTransaction.mockResolvedValue(receipt(movement, rejected));
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "failed" });
+    expect(await fees()).toMatchObject([{ attempt_id: movement.request_id, lamports: 5_001 }]);
+    expect(getTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a known execution result, since a receipt without metadata reads as zero", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    getTransaction.mockResolvedValue({
+      ...receipt(movement),
+      executionResultKnown: false,
+      fee: 0n,
+    });
+
+    await sweep("sandbox");
+    expect(await fees()).toEqual([]);
+
+    getTransaction.mockResolvedValue(receipt(movement));
+    await sweep("sandbox");
+    expect(await fees()).toMatchObject([{ lamports: 5_001 }]);
+  });
+
+  it("dates the fee when the amount repair reads the receipt again", async () => {
+    const movement = await seedSubmittedDeposit("veda");
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    // An incomplete first read: no block time and no token balances.
+    getTransaction.mockResolvedValue({
+      ...receipt(movement),
+      blockTime: null,
+      tokenBalancesKnown: false,
+    });
+    await sweep("sandbox");
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized", shares_out: null });
+    expect(await fees()).toMatchObject([{ lamports: 5_001, landed_at: null }]);
+
+    getTransaction.mockResolvedValue(receipt(movement));
+    await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }));
+    expect(await fees()).toMatchObject([
+      { lamports: 5_001, landed_at: new Date(1_700_000_000_000) },
+    ]);
+  });
+
+  it("settles and logs when the fee cannot be written", async () => {
+    const movement = await seedSubmittedDeposit();
+    getSignatureStatuses.mockResolvedValue([{ ...finalized, err: null }]);
+    getTransaction.mockResolvedValue(receipt(movement));
+    const insert = vi
+      .spyOn(networkFees, "insertNetworkFee")
+      .mockRejectedValue(new Error("connection terminated"));
+    onTestFinished(() => insert.mockRestore());
+
+    await sweep("sandbox");
+
+    expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized" });
+    expect(logEvent).toHaveBeenCalledWith(
+      "error",
+      expect.objectContaining({
+        event: "sdp_api_earn_network_fee_write_failed",
+        attempt_id: movement.request_id,
+        organization_id: ORG,
+        lamports: "5001",
+      })
+    );
+  });
+});
+
+function settlementBalances(positionId: string) {
+  return getDb(env).queryMany(
+    "SELECT shares, intermediate_amount, newest_slot::text AS slot FROM earn_position_observations WHERE position_id = ? AND status = 'active'",
+    [positionId]
+  );
+}
+
 describe("settlement observations (0103): withdrawal payout and empty-holding close", () => {
   it("records the observed token payout and closes a holding left empty", async () => {
     const seeded = await seedWalletWithdrawal();
@@ -608,7 +783,12 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1004500"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+    readVaultPositions.mockImplementation(async () => {
+      for (const slot of [1, 3]) {
+        observeRpcRead({ method: "getAccountInfo" }, { result: { context: { slot } } });
+      }
+      return liveSnapshot(seeded.position, OWNER_ADDRESS, "0");
+    });
 
     const movement = await readThrough(seeded.movement);
 
@@ -631,6 +811,22 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({
       closed_at: expect.any(String),
     });
+    expect(readVaultPositions).toHaveBeenCalledTimes(1);
+    expect(await settlementBalances(seeded.position.id)).toEqual([
+      { shares: "0", intermediate_amount: "0", slot: "3" },
+    ]);
+  });
+
+  it("does not close from a bank behind the finalized payout", async () => {
+    const seeded = await seedWalletWithdrawal();
+    getSignatureStatuses.mockResolvedValue([
+      { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+    ]);
+    getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1004500"));
+    mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"), 0);
+    await expect(readThrough(seeded.movement)).resolves.toMatchObject({ status: "finalized" });
+    await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
+    expect(await settlementBalances(seeded.position.id)).toEqual([]);
   });
 
   it("reads the post-exit balance under a floor stamped for this close", async () => {
@@ -650,6 +846,9 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
 
     expect(floors).toEqual([expect.any(Number)]);
     expect(floors[0]).toBeGreaterThan(before);
+    // No versioned evidence: let hydration retry the close.
+    expect(await settlementBalances(seeded.position.id)).toEqual([]);
+    await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
   });
 
   it("leaves the holding open when live shares remain after a partial exit", async () => {
@@ -658,7 +857,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "1000000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0.5"));
+    mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0.5"));
 
     await readThrough(seeded.movement);
 
@@ -811,7 +1010,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       getTransaction.mockResolvedValue(
         landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
       );
-      readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+      mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
 
       await readThrough(seeded.movement);
 
@@ -832,7 +1031,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       getTransaction.mockResolvedValue(
         landedSwap(seeded.movement, 1_000_000n, 1_000_000n, "999900")
       );
-      readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+      mockPositionRead(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
 
       await readThrough(seeded.movement);
 
@@ -1027,9 +1226,13 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, custodyWallet, "2500000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, custodyWallet, "0"));
+    mockPositionRead(liveSnapshot(seeded.position, custodyWallet, "0"));
 
     await sweep("sandbox");
+
+    expect(await settlementBalances(seeded.position.id)).toEqual([
+      { shares: "0", intermediate_amount: "0", slot: "1" },
+    ]);
 
     await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
       direction: "withdrawal",
@@ -1248,6 +1451,13 @@ describe("provider-order settlement boundary", () => {
         positionId: seeded.position.id,
         organizationId: ORG,
         observedUpdatedAt: position?.updated_at ?? "",
+        oldestSlot: 100,
+        zero: {
+          readStartedAt: "2026-08-19T12:31:00.000Z",
+          observedAt: "2026-08-19T12:31:01.000Z",
+          newestSlot: 100,
+          intermediateMint: null,
+        },
       })
     ).resolves.toBe(false);
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
@@ -1291,7 +1501,7 @@ describe("provider-order settlement boundary", () => {
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, receiver, "1000000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, receiver, "0"));
+    mockPositionRead(liveSnapshot(seeded.position, receiver, "0"));
 
     const movement = await readThrough(seeded.movement);
 
@@ -1314,7 +1524,7 @@ describe("provider-order settlement boundary", () => {
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     getTransaction.mockResolvedValue(landedPayout(seeded.movement, receiver, "1000000"));
-    readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, receiver, "0"));
+    mockPositionRead(liveSnapshot(seeded.position, receiver, "0"));
 
     const movement = await readThrough(seeded.movement);
 
@@ -2936,6 +3146,50 @@ describe("Earn durable recovery health", () => {
       (await readEarnRecoveryHealth(db, "production")).find((row) => row.queue === "provider_hold")
         ?.held_count
     ).toBe(0);
+  });
+
+  it("counts an unreported order on its own, and still notices a missed hourly check", async () => {
+    const { movement } = await seedMovement("100", "wisdomtree");
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = sdp_format_timestamp(now() - interval '48 hours'), reconciliation_attempted_at = sdp_format_timestamp(now() - interval '30 minutes') WHERE id = ?",
+      [movement.id]
+    );
+    const unreportedCount = async (environment: SdpEnvironment) =>
+      (await readEarnRecoveryHealth(db, environment)).find(
+        (row) => row.queue === "provider_unreported"
+      )?.held_count;
+    const ledger = createPostgresEarnMovementsRepository(db);
+    const order = {
+      movementId: movement.id,
+      organizationId: ORG,
+      projectId: movement.project_id,
+      environment: "sandbox" as const,
+    };
+    expect(await unreportedCount("sandbox")).toBe(0);
+    expect((await health()).provider_poll).toBeGreaterThan(1_700);
+
+    const changedAt = new Date().toISOString();
+    await ledger.transitionProviderReport({
+      ...order,
+      report: { status: "unreported", changedAt },
+    });
+    expect(await unreportedCount("sandbox")).toBe(1);
+    expect(await unreportedCount("production")).toBe(0);
+    expect(await health()).toMatchObject({
+      provider_poll: 0,
+      provider_delivery: 0,
+      provider_unreported: 0,
+    });
+    await db.execute(
+      "UPDATE earn_movements SET reconciliation_attempted_at = sdp_format_timestamp(now() - interval '2 hours') WHERE id = ?",
+      [movement.id]
+    );
+    expect((await health()).provider_poll).toBeGreaterThan(3_590);
+
+    await ledger.transitionProviderReport({ ...order, report: { status: "expected", changedAt } });
+    expect(await unreportedCount("sandbox")).toBe(0);
+    expect((await health()).provider_delivery).toBeGreaterThan(86_300);
   });
 
   it("reports persistent missing valuations but quiets after receipt repair", async () => {

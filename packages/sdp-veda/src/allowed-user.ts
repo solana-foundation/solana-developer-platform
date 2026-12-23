@@ -1,4 +1,5 @@
-import { AccountRole, type Address, address, type Instruction } from "@solana/kit";
+import { AccountRole, type Address, type Instruction } from "@solana/kit";
+import { SYSTEM_PROGRAM_ADDRESS } from "./programs";
 
 /**
  * The per-user account Veda's deposit creates, and the prefund that pays for
@@ -49,8 +50,6 @@ export const VEDA_DEPOSIT_ALLOWED_USER_ACCOUNT_INDEX = 14;
  * hardcoded lamport figure — rent parameters are cluster state.
  */
 export const VEDA_ALLOWED_USER_ACCOUNT_SIZE = 57;
-
-const SYSTEM_PROGRAM_ADDRESS = address("11111111111111111111111111111111");
 
 /** The System program's `Transfer` instruction index, u32 little-endian. */
 const SYSTEM_TRANSFER_INSTRUCTION = 2;

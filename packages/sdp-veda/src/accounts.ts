@@ -1,5 +1,6 @@
 import { type Address, fetchEncodedAccounts } from "@solana/kit";
 import { SdpVedaError } from "./errors";
+import { SYSTEM_PROGRAM_ADDRESS } from "./programs";
 import { type createVedaReadRpc, createVedaRpc } from "./rpc";
 
 /**
@@ -28,6 +29,33 @@ export async function accountExists(
     throw new SdpVedaError("VAULT_UNREADABLE", `Veda could not read the account ${account}`, {
       cause,
     });
+  }
+}
+
+/**
+ * Which of `accounts` a program already owns, in one read. An address that only
+ * received lamports is still System-owned: an idempotent create must still run
+ * over it, so it is not reported.
+ */
+export async function initializedAccounts(
+  rpc: ReturnType<typeof createVedaReadRpc>,
+  commitment: "confirmed" | "finalized",
+  accounts: readonly Address[]
+): Promise<ReadonlySet<Address>> {
+  if (accounts.length === 0) return new Set();
+  try {
+    const found = await fetchEncodedAccounts(rpc, [...accounts], { commitment });
+    return new Set(
+      found.flatMap((account) =>
+        account.exists && account.programAddress !== SYSTEM_PROGRAM_ADDRESS ? [account.address] : []
+      )
+    );
+  } catch (cause) {
+    throw new SdpVedaError(
+      "VAULT_UNREADABLE",
+      `Veda could not read the token accounts ${accounts.join(", ")}`,
+      { cause }
+    );
   }
 }
 

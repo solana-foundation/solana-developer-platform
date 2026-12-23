@@ -16,7 +16,7 @@ export const earnBalanceReadContextSchema = z.object({
     .string()
     .optional()
     .describe(
-      "On a position detail read, the accepted movement establishing minimumSlot. Retain this ID as that position's freshness floor instead of accumulating completed movements."
+      "On a position detail read, the movement behind `minimumSlot`. Next time, pass it as `afterMovementIds` instead of every past ID."
     ),
 });
 

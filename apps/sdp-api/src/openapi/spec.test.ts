@@ -60,6 +60,7 @@ interface TestJsonSchema {
   not?: TestJsonSchema;
   nullable?: boolean;
   oneOf?: TestJsonSchema[];
+  pattern?: string;
   properties?: Record<string, TestJsonSchema>;
   required?: string[];
   type?: string;
@@ -183,7 +184,10 @@ describe("OpenAPI response headers", () => {
           if (status === "429" || status === "503") {
             expect(names, where).toContain("Retry-After");
           }
-          if (method === "get") expect(names, where).not.toContain("Idempotent-Replayed");
+          // Neither a read nor a refused oversized body has a stored answer to replay.
+          if (method === "get" || status === "413") {
+            expect(names, where).not.toContain("Idempotent-Replayed");
+          }
         }
       }
     }
@@ -402,6 +406,7 @@ describe("OpenAPI spec", () => {
     expect(operations).toEqual(
       [
         "PUT /v1/earn/customer-reference",
+        "GET /v1/earn/customer-totals",
         "GET /v1/earn/deposit-eligibility",
         "GET /v1/earn/discovery",
         "GET /v1/earn/positions",
@@ -426,11 +431,41 @@ describe("OpenAPI spec", () => {
       for (const method of OPERATION_METHODS) {
         if (!item[method]) continue;
         expect(item[method]?.security, `${method} ${path}`).toEqual(
-          path === "/v1/earn/customer-reference"
+          path.startsWith("/v1/earn/customer-")
             ? [{ clerkBearerAuth: [] }]
             : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]
         );
       }
+    }
+  });
+
+  it("limits the null branch of nextAction to null on both operation reads", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    const detail = getJsonSchema(paths["/v1/operations/{operationId}"].get?.responses[200]);
+    const list = getJsonSchema(paths["/v1/operations"].get?.responses[200]);
+    for (const operation of [
+      detail.properties?.data?.properties?.operation,
+      list.properties?.data?.properties?.operations?.items,
+    ]) {
+      const branches = operation?.properties?.nextAction?.oneOf;
+      expect(branches).not.toContainEqual({ nullable: true });
+      expect(branches).toContainEqual({ type: "object", nullable: true, enum: [null] });
+    }
+  });
+
+  it("publishes usable decimal and exponent patterns for vault percentages", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    const page = getJsonSchema(paths["/v1/earn/discovery"].get?.responses[200]);
+    const composition =
+      page.properties?.data?.properties?.strategies?.items?.properties?.composition?.properties;
+    for (const pattern of [
+      composition?.allocations?.items?.properties?.actualPct?.pattern,
+      composition?.unallocated?.properties?.pct?.pattern,
+    ]) {
+      if (!pattern) throw new Error("Missing percentage pattern");
+      const percentage = new RegExp(pattern);
+      for (const value of ["0", "90.25", "1e-5", "1E-5"]) expect(value).toMatch(percentage);
+      expect("10%").not.toMatch(percentage);
     }
   });
 
@@ -455,6 +490,37 @@ describe("OpenAPI spec", () => {
       const response = paths[path].get?.responses["400"];
       expect(getJsonSchema(response).example, path).toMatchObject({
         error: { code, message, details },
+      });
+    }
+  });
+
+  it("includes preparation refusal examples alongside the Earn field error schema", () => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    for (const [path, action, reason] of [
+      ["/v1/earn/deposit", "deposit", "insufficient_token_balance"],
+      ["/v1/earn/withdraw", "withdrawal", "withdrawal_limit_exceeded"],
+    ] as const) {
+      const response = paths[path].post?.responses["400"];
+      expect(response).toMatchObject({
+        content: {
+          "application/json": {
+            examples: {
+              balance: { value: { error: { details: { reason } } } },
+              fees: {
+                value: {
+                  error: {
+                    message: `Vault ${action} simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.`,
+                    details: {
+                      reason: "insufficient_sol",
+                      payer: "owner",
+                      simulation: '"AccountNotFound"',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
       });
     }
   });

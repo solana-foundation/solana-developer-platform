@@ -62,8 +62,3 @@ it("reads an older withdrawal's only option, so its delayed warning stays", () =
     preparedRoute(withdrawal({ options: [instant, queued] }, submit))
   ).toBeNull();
 });
-
-it("reads none while a recovery waits for a choice", () => {
-  const choosing = withdrawal({ options: [queued] }, { type: "select_option" });
-  expect(preparedRoute(choosing)).toBeNull();
-});

@@ -6,6 +6,7 @@ import {
   divideDecimalAmounts,
   multiplyDecimalAmounts,
   prorateDecimalAmount,
+  roundDecimalAmount,
   subtractDecimalAmounts,
   sumDecimalAmounts,
   sumSignedDecimalAmounts,
@@ -127,6 +128,15 @@ describe("divideDecimalAmounts", () => {
         (error) => error instanceof SdpPaymentsError && error.statusCode === 400
       );
     }
+  });
+});
+
+describe("roundDecimalAmount", () => {
+  it("rounds once at the requested precision with no float conversion", () => {
+    assert.equal(roundDecimalAmount("1.999999999999999999999999", 18), "2");
+    assert.equal(roundDecimalAmount("9007199254740993.125", 2), "9007199254740993.13");
+    assert.equal(roundDecimalAmount("0.004999999999999999999999", 2), "0");
+    assert.equal(roundDecimalAmount("9.00", 9), "9");
   });
 });
 

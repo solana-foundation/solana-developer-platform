@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   hasSavedSubmission,
   prepareDepositOperation,
-  refreshPreparedOperation,
   requestOperationCancellation,
   resumePendingOperation,
   submitPreparedOperation,
@@ -59,32 +58,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("refreshes terms without requesting a signature or submission", async () => {
-  const fetchMock = vi.fn(
-    async (_url: URL | RequestInfo, _init?: RequestInit) =>
-      Response.json({ data: { operation } })
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  await expect(
-    refreshPreparedOperation({ ...operation, nextAction: { type: "refresh" } })
-  ).resolves.toMatchObject({
-    actionId: "replacement",
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(fetchMock.mock.calls[0]?.[0]).toBeDefined();
-  const calls = fetchMock.mock.calls;
-  expect(new URL(String(calls[0]?.[0])).pathname).toBe(
-    "/api/operations/operation/refresh"
-  );
-  expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({
-    actionId: "replacement",
-    version: 2,
-    idempotencyKey: expect.any(String),
-  });
-});
-
-it("retries cancellation of an unsubmitted choice with its saved key", async () => {
-  const choice: EarnOperation = {
+it("retries cancellation of an unsubmitted withdrawal with its saved key", async () => {
+  const prepared: EarnOperation = {
     ...operation,
     kind: "earn.withdraw",
     intent: {
@@ -92,7 +67,6 @@ it("retries cancellation of an unsubmitted choice with its saved key", async () 
       positionId: "position",
       amount: { kind: "all" },
     },
-    nextAction: { type: "select_option" },
     canCancel: true,
   };
   const keys: string[] = [];
@@ -103,7 +77,7 @@ it("retries cancellation of an unsubmitted choice with its saved key", async () 
       return Response.json({
         data: {
           operation: {
-            ...choice,
+            ...prepared,
             status: "cancelled",
             nextAction: null,
             canCancel: false,
@@ -113,10 +87,10 @@ it("retries cancellation of an unsubmitted choice with its saved key", async () 
     }
   );
   vi.stubGlobal("fetch", fetchMock);
-  await expect(requestOperationCancellation(choice)).rejects.toThrow(
+  await expect(requestOperationCancellation(prepared)).rejects.toThrow(
     "Response lost"
   );
-  await requestOperationCancellation(choice);
+  await requestOperationCancellation(prepared);
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
 });
@@ -129,51 +103,6 @@ it("never requests cancellation when the API marks the operation non-cancellable
   );
   expect(fetchMock).not.toHaveBeenCalled();
 });
-
-it("selects a route through version-bound preparation without submission", async () => {
-  const fetchMock = vi.fn(
-    async (_url: URL | RequestInfo, _init?: RequestInit) =>
-      Response.json({ data: { operation } })
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  await refreshPreparedOperation(
-    { ...operation, nextAction: { type: "select_option" } },
-    "delayed"
-  );
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(new URL(String(fetchMock.mock.calls[0]?.[0])).pathname).toBe(
-    "/api/operations/operation/refresh"
-  );
-  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-    actionId: "replacement",
-    version: 2,
-    optionId: "delayed",
-    idempotencyKey: expect.any(String),
-  });
-  expect(localStorage.getItem("northstar:pending-operation:v1")).toBeNull();
-});
-
-it.each([
-  "queued",
-  "awaiting_signature",
-  "submitted",
-  "settling",
-  "failed",
-] as const)(
-  "never requests refresh after a submission reaches %s",
-  async (status) => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(
-      refreshPreparedOperation({
-        ...operation,
-        status,
-        nextAction: { type: "refresh" },
-      })
-    ).rejects.toThrow("cannot be refreshed");
-    expect(fetchMock).not.toHaveBeenCalled();
-  }
-);
 
 it("recovers a lost submission response after reload with the exact action and key", async () => {
   const sent: unknown[] = [];
@@ -224,6 +153,64 @@ it("retains a saved action across malformed success, foreign operation and autho
   await expect(resumePendingOperation()).rejects.toThrow("does not match");
   await expect(resumePendingOperation()).rejects.toThrow("Session expired");
   expect(localStorage.getItem("northstar:pending-operation:v1")).toBe(saved);
+});
+
+it.each([400, 403, 404])(
+  "drops a submission SDP refused with %i and unblocks new transfers",
+  async (status) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: { message: "Refused" } }, { status })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ data: { operations: [operation] } })
+      )
+      .mockResolvedValueOnce(Response.json({ data: { operation } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
+    expect(hasSavedSubmission(operation.id)).toBe(false);
+    await expect(prepareDepositOperation("10")).resolves.toMatchObject({
+      id: "operation",
+    });
+  }
+);
+
+it.each([
+  [
+    "SDP already moved",
+    Response.json({
+      data: { operations: [{ ...operation, status: "queued" }] },
+    }),
+  ],
+  ["the read fails", new Response(null, { status: 500 })],
+])("keeps a refused first send when %s", async (_case, read) => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    )
+    .mockResolvedValueOnce(read);
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(submitPreparedOperation(operation)).rejects.toThrow("Refused");
+  expect(hasSavedSubmission(operation.id)).toBe(true);
+});
+
+it.each([
+  ["resumed", () => resumePendingOperation()],
+  ["confirmed again", () => submitPreparedOperation(operation)],
+])("keeps a refused submission when it is %s", async (_case, resend) => {
+  const fetchMock = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Timed out"))
+    .mockResolvedValueOnce(
+      Response.json({ error: { message: "Refused" } }, { status: 403 })
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(submitPreparedOperation(operation)).rejects.toThrow("Timed out");
+  await expect(resend()).rejects.toThrow("Refused");
+  expect(hasSavedSubmission(operation.id)).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it("blocks new preparation and another operation while submission is uncertain", async () => {

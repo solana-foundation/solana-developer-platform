@@ -152,24 +152,23 @@ Submit authorizes only that exact reviewed transaction. A withdrawal prepares
 the best open route itself, instant before delayed, from the one route table
 `EARN_WITHDRAWAL_ROUTES` (`@sdp/types/earn-withdrawal-routes`, ADR 0013).
 `terms.selectedOptionId` names it and `terms.options` lists the other open routes. The
-request's `route`, or an advertised `optionId` on refresh, names another;
-`select_option` remains only while a recovery waits for the caller. Later
+request's `route`, or an advertised `optionId` on refresh, names another. Later
 refreshes omit `optionId` and retain the route. If it is unavailable, fail
 instead of choosing another route.
 Refresh is preparation-only and requires safe replacement before any submit
-acceptance. Once accepted, refresh and cancellation return `409 CONFLICT`;
-track the original outcome. Definitive signing rejection or proven nonexecution
+acceptance. Once accepted, refresh returns `409 CONFLICT`; track the original
+outcome. Definitive signing rejection or proven nonexecution
 is terminal `failed`. A retry then starts a new deposit/withdrawal request with
 a new idempotency key. Timeout, provider uncertainty and absent RPC history
 never justify another operation or post-submit refresh.
 
-`canCancel` is the authoritative state capability, not a route permission.
-It is false after any accepted submit in the operation's history and while an
-exposed owner transaction outcome is unknown. Consumers
-must not infer cancellation from status or wallet kind. Public `/cancel`
-abandons only safe preparation. Provider signing cleanup for permission loss
-or expiry remains private worker safety; there is no public queued-withdrawal
-cancellation after submit.
+`canCancel` is the authoritative state capability, not a route permission, and
+`/cancel` is the one way to cancel. It abandons a safe preparation, asks a
+custody provider to drop a pending approval, or, once an earn provider holds the
+withdrawal, prepares a second operation that takes it back (ADR 0013). It is
+false while an exposed owner transaction outcome is unknown. Consumers must not
+infer cancellation from status, provider or wallet kind. Provider signing
+cleanup for permission loss or expiry remains private worker safety.
 
 Compose funding swaps and deposits in one atomic transaction, sized to the
 swap's guaranteed minimum output. The
@@ -555,7 +554,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   Mutable provider identity, destination and amount reports remain retryable and
   emit warnings. Only finalized chain contradictions create durable holds.
   Missing RPC metadata or owner attribution remains unknown; complete metadata
-  with no owner credit is a conflict. Health counts holds outside poll/delivery lag.
+  with no owner credit is a conflict. Health counts holds outside poll/delivery
+  lag and unreported orders outside delivery lag.
 
 - SDK-free `buildSwapLegWithFloor` (`@sdp/earn/swap-floor`) owns the shared
   threshold proof and at most one zero-tolerance retry for Ondo/Hastra. Adapters

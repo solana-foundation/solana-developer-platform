@@ -1,12 +1,14 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  type EARN_OWNER_RECEIPT_STATUSES,
+  EARN_OWNER_RECEIPT_STATUSES,
   EARN_OWNER_SCAN_TERMINAL_STATUSES,
   EARN_OWNER_SCAN_TRANSITIONS,
+  EARN_OWNER_UNRECORDED_STATUSES,
   EARN_OWNER_WITHHOLDING_STATUSES,
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
 import { EARN_WITHDRAWAL_ROUTE_BY_ID } from "@sdp/types/earn-withdrawal-routes";
+import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
 import { EARN_ATOMIC_DEPOSIT_PROVIDERS } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
@@ -23,6 +25,12 @@ const ownerTransactionJoin = `JOIN earn_wallet_transactions b
           AND b.id = o.build_ref ->> 'id' AND b.organization_id = o.organization_id
           AND b.project_id = o.project_id AND b.environment = o.environment
           AND b.owner_address = o.source ->> 'ownerAddress'`;
+const unconsumedOwnerBuild = `b.status = 'active' AND b.movement_id IS NULL
+          AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'`;
+/** Acceptance commits before the operation transitions to queued. */
+const executionRequested = `EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
+                           AND a.execution_requested_at IS NOT NULL)`;
+
 /** An owner build still open to observation, however far its scan has got. */
 const preparedOwnerBuild = `(
             o.kind = 'earn.deposit' OR (o.kind = 'earn.withdraw'
@@ -30,8 +38,7 @@ const preparedOwnerBuild = `(
           ) AND o.status = 'prepared'
           AND o.next_action ->> 'type' = 'sign_transaction'
           AND (o.owner_scan_at IS NOT NULL OR ${preparedAt} >= now() - interval '24 hours')
-          AND b.status = 'active' AND b.movement_id IS NULL
-          AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'
+          AND ${unconsumedOwnerBuild}
           AND (
             (o.kind = 'earn.deposit' AND b.direction = 'deposit'
              AND b.strategy_id = o.intent ->> 'strategyId'
@@ -45,20 +52,21 @@ const preparedOwnerBuild = `(
 const preparedOwnerTransaction = `${preparedOwnerBuild}
           AND ${EARN_OWNER_SCAN_TERMINAL_STATUSES.map((status) => `o.owner_scan_status <> '${status}'`).join(" AND ")}`;
 
-/** A matched receipt can withhold earnings even when live shares are unchanged.
- * A held one keeps withholding them: the ledger never recorded what landed. */
+/** The holdings CTE includes both claims on a wallet. A prepared build blocks
+ * inference of an outside transfer. A matched or held receipt also withholds
+ * earnings when the live shares are unchanged. */
 export const PENDING_OWNER_TRANSACTION_POSITIONS = `
-  SELECT p.id
+  SELECT p.id, o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)}) AS matched
     FROM earn_positions p
     JOIN operations o ON o.organization_id = p.organization_id AND o.project_id = p.project_id
           AND o.environment = p.environment AND o.source ->> 'ownerAddress' = p.owner_address
     ${ownerTransactionJoin}
-   WHERE p.organization_id = ? AND p.environment = ? AND p.id = ANY(?::text[])
+   WHERE p.organization_id = ? AND p.environment = ? AND p.id IN (SELECT id FROM holdings)
      AND b.provider = p.provider AND b.vault_address = p.vault_address
      AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
      AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)
      AND ${preparedOwnerBuild}
-     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)})`;
+     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_UNRECORDED_STATUSES)})`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface OwnerTransactionScan {
@@ -77,9 +85,12 @@ export interface OwnerTransactionScan {
   owner_scan_before_signature: string | null;
   owner_scan_until_signature: string | null;
   owner_scan_head_signature: string | null;
+  owner_scan_head_slot: string | null;
+  owner_scan_until_slot: string | null;
   owner_scan_candidate_signature: string | null;
   owner_scan_candidate_slot: string | null;
   owner_scan_status: EarnOwnerTransactionScanStatus;
+  wait_seconds: number | null;
 }
 
 /**
@@ -105,8 +116,7 @@ export function claimOwnerTransactionScans(
           AND (o.claim_until IS NULL OR o.claim_until <= now())
           AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
           AND o.organization_id IN (${earnOrganizationIdsSql(previewOnly)})
-          AND NOT EXISTS (SELECT 1 FROM operation_attempts a WHERE a.operation_id = o.id
-                           AND a.execution_requested_at IS NOT NULL)
+          AND NOT ${executionRequested}
         ORDER BY ${due}, o.id LIMIT 64 FOR UPDATE OF o SKIP LOCKED
      )
      UPDATE operations o SET
@@ -122,24 +132,38 @@ export function claimOwnerTransactionScans(
                  extract(epoch FROM c.prepared)::double precision AS prepared_epoch,
                  extract(epoch FROM c.prepared + interval '24 hours')::double precision AS deadline_epoch,
                  o.owner_scan_at::text AS lease, o.owner_scan_before_signature,
-                 o.owner_scan_until_signature, o.owner_scan_head_signature,
+                 -- An older worker can advance either signature on its own.
+                 -- Resume from the last full pass that also recorded its slot.
+                 o.owner_scan_until_slot_signature AS owner_scan_until_signature,
+                 o.owner_scan_head_signature,
+                 CASE WHEN o.owner_scan_head_slot_signature = o.owner_scan_head_signature
+                      THEN o.owner_scan_head_slot::text END AS owner_scan_head_slot,
+                 o.owner_scan_until_slot::text,
                  o.owner_scan_candidate_signature, o.owner_scan_candidate_slot::text,
-                 o.owner_scan_status`,
+                 o.owner_scan_status,
+                 floor(extract(epoch FROM now() - o.owner_scan_waiting_since))::int AS wait_seconds`,
     [environment]
   );
+}
+
+/** The newest signature and slot in a scan pass. */
+export interface OwnerScanHead {
+  signature: string;
+  slot: string | null;
 }
 
 /** Pin the exact candidate before the receipt RPC. Retries need no history read. */
 export async function pinOwnerCandidate(
   db: DatabaseExecutor,
   scan: OwnerTransactionScan,
-  head: string,
+  head: OwnerScanHead,
   status: (typeof EARN_OWNER_RECEIPT_STATUSES)[number],
   entry: { signature: string; slot: bigint }
 ) {
   return db.execute(
     `UPDATE operations SET owner_scan_status = ?, owner_scan_candidate_signature = ?,
-            owner_scan_candidate_slot = ?, owner_scan_head_signature = ?
+            owner_scan_candidate_slot = ?, owner_scan_head_signature = ?,
+            owner_scan_head_slot = ?, owner_scan_head_slot_signature = ?
       WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
         AND owner_scan_at = ? AND status = 'prepared' AND action_id = ?
         AND owner_scan_status = ?`,
@@ -147,7 +171,9 @@ export async function pinOwnerCandidate(
       status,
       entry.signature,
       entry.slot.toString(),
-      head,
+      head.signature,
+      head.slot,
+      head.slot === null ? null : head.signature,
       scan.id,
       scan.organization_id,
       scan.project_id,
@@ -196,9 +222,13 @@ export async function advanceOwnerTransactionScans(
     status: EarnOwnerTransactionScanStatus;
     before: string | null;
     head: string | null;
+    headSlot: string | null;
   }[]
 ) {
   if (!pages.length) return;
+  // Only a completed pass with a known head can advance the pair.
+  const advancesSlot = `page.before IS NULL AND page."headSlot" IS NOT NULL
+       AND (o.owner_scan_until_slot IS NULL OR page."headSlot" >= o.owner_scan_until_slot)`;
   await db.execute(
     `UPDATE operations o SET
        owner_scan_candidate_signature = NULL,
@@ -206,12 +236,80 @@ export async function advanceOwnerTransactionScans(
        owner_scan_status = page.status,
        owner_scan_before_signature = page.before,
        owner_scan_head_signature = CASE WHEN page.before IS NOT NULL THEN page.head END,
+       owner_scan_head_slot = CASE WHEN page.before IS NOT NULL THEN page."headSlot" END,
+       owner_scan_head_slot_signature = CASE
+         WHEN page.before IS NOT NULL AND page."headSlot" IS NOT NULL THEN page.head END,
        owner_scan_until_signature = CASE WHEN page.before IS NULL THEN page.head ELSE o.owner_scan_until_signature END,
+       owner_scan_until_slot = CASE WHEN ${advancesSlot}
+         THEN page."headSlot" ELSE o.owner_scan_until_slot END,
+       owner_scan_until_slot_signature = CASE WHEN ${advancesSlot}
+         THEN page.head ELSE o.owner_scan_until_slot_signature END,
        owner_scan_at = CASE WHEN page.before IS NULL THEN o.owner_scan_at
                               ELSE now() + interval '1 minute' END
-     FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, "fromStatus" text, status text, before text, head text)
+     FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, "fromStatus" text, status text, before text, head text, "headSlot" bigint)
      WHERE o.id = page.id AND o.status = 'prepared' AND o.owner_scan_at = page.lease
        AND o.action_id = page."actionId" AND o.owner_scan_status = page."fromStatus"`,
     [JSON.stringify(pages)]
   );
+}
+
+/**
+ * A withdrawal prepared from discovered shares can spend a deposit SDP has not
+ * recorded yet. Recorded first, it would import the holding with an unknown
+ * cost basis. It waits while a deposit prepared before it, on the same owner
+ * and vault, is unrecorded and its scan has not searched through the
+ * withdrawal's landing slot: a deposit it spent landed first. An abandoned
+ * preparation holds it only until that scan's next full pass, never for the
+ * 24-hour window. A submitted deposit is no longer scanned, so it holds the
+ * withdrawal until the worker records or fails it.
+ */
+export async function waitsForEarlierDeposit(
+  db: DatabaseExecutor,
+  withdrawal: OwnerTransactionScan,
+  landedSlot: bigint
+) {
+  const blocking = await db.queryOne(
+    `SELECT 1 FROM earn_wallet_transactions landed
+       JOIN operations o ON o.organization_id = landed.organization_id
+        AND o.project_id = landed.project_id AND o.environment = landed.environment
+       ${ownerTransactionJoin}
+      WHERE landed.id = ? AND landed.organization_id = ? AND landed.project_id = ?
+        AND landed.environment = ?
+        AND o.kind = 'earn.deposit' AND o.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
+        AND b.owner_address = landed.owner_address AND b.provider = landed.provider
+        AND b.vault_address = landed.vault_address
+        AND ${preparedAt} < sdp_try_parse_timestamp(landed.created_at)
+        AND ((${unconsumedOwnerBuild} AND ${executionRequested})
+          OR (${preparedOwnerTransaction}
+            AND (o.owner_scan_until_slot IS NULL OR o.owner_scan_until_slot < ?)))
+      LIMIT 1`,
+    [
+      withdrawal.build_id,
+      withdrawal.organization_id,
+      withdrawal.project_id,
+      withdrawal.environment,
+      landedSlot.toString(),
+    ]
+  );
+  const waiting = blocking !== null;
+  // Only write when the wait starts or ends. Retries keep the original start.
+  const wasWaiting = withdrawal.wait_seconds !== null;
+  if (waiting !== wasWaiting) {
+    await db.execute(
+      `UPDATE operations SET owner_scan_waiting_since = CASE WHEN ? THEN now() END
+        WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
+          AND owner_scan_at = ? AND action_id = ? AND status = 'prepared'
+          AND owner_scan_status IN (${sqlLiteralList(EARN_OWNER_RECEIPT_STATUSES)})`,
+      [
+        waiting,
+        withdrawal.id,
+        withdrawal.organization_id,
+        withdrawal.project_id,
+        withdrawal.environment,
+        withdrawal.lease,
+        withdrawal.action_id,
+      ]
+    );
+  }
+  return waiting;
 }

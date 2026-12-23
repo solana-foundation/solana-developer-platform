@@ -191,7 +191,7 @@ describe("buildShareAccountConsolidation", () => {
         accounts: [{ address: address("11111111111111111111111111111113"), amount: 10_000_000n }],
       })
     ).rejects.toMatchObject({
-      code: "INVALID_AMOUNT",
+      code: "WITHDRAWAL_LIMIT_EXCEEDED",
       message: "Kamino wallet holds 10 shares, below the requested 100.",
     });
   });

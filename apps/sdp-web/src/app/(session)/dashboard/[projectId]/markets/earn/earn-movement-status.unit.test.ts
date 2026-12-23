@@ -1,11 +1,21 @@
 import {
+  EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
+  type EarnVaultWithdrawalRequestStatus,
+} from "@sdp/types/earn";
+import {
   isSdpProgressOperationStatus,
+  MOVEMENT_OPERATION_STATUSES,
   OPERATION_STATUSES,
   type Operation,
   SDP_PROGRESS_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
-import { testEarnOperation } from "@/test/earn-operations";
+import {
+  testCancellation,
+  testEarnOperation,
+  testPendingWithdrawal,
+  testUnpaidWithdrawal,
+} from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   type EarnMovement,
@@ -15,10 +25,17 @@ import {
   earnMovementStatus,
   earnMovementStrategy,
   earnTopUpPosition,
+  earnWithdrawalPositionIds,
+  isCancellingExit,
   isEarnMovement,
   isEarnMovementInFlight,
+  isPendingExit,
+  isWithdrawalPosition,
   movementAmountSign,
   movementTokenAmount,
+  type ProviderRequestState,
+  providerRequestState,
+  requestPastWaiting,
 } from "./earn-movement-status";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 
@@ -65,17 +82,16 @@ describe("earnMovementStatus", () => {
     ["earn.deposit", "queued", null, { word: "depositing", tone: "progress" }],
     ["earn.deposit", "awaiting_signature", null, { word: "depositing", tone: "progress" }],
     ["earn.deposit", "submitted", null, { word: "depositing", tone: "progress" }],
-    ["earn.deposit", "settling", null, { word: "depositing", tone: "progress" }],
+    ["earn.deposit", "settling", null, { word: "depositPending", tone: "progress" }],
     ["earn.deposit", "completed", "delivered", { word: "deposited", tone: "positive" }],
     ["earn.deposit", "failed", null, { word: "depositFailed", tone: "critical" }],
     ["earn.deposit", "cancelled", null, { word: "cancelled", tone: "neutral" }],
     ["earn.withdraw", "submitted", null, { word: "withdrawing", tone: "progress" }],
-    ["earn.withdraw", "settling", null, { word: "withdrawing", tone: "progress" }],
+    ["earn.withdraw", "settling", null, { word: "withdrawalPending", tone: "progress" }],
     ["earn.withdraw", "completed", "delivered", { word: "withdrawn", tone: "positive" }],
     ["earn.withdraw", "completed", null, { word: "withdrawn", tone: "positive" }],
-    ["earn.withdraw", "completed", "recovered", { word: "recovered", tone: "neutral" }],
     ["earn.withdraw", "failed", null, { word: "withdrawalFailed", tone: "critical" }],
-    ["earn.withdraw", "cancelled", "cancelled", { word: "sharesReturned", tone: "neutral" }],
+    ["earn.withdraw", "cancelled", "cancelled", { word: "cancelled", tone: "neutral" }],
     ["earn.withdraw", "cancelled", null, { word: "cancelled", tone: "neutral" }],
   ])("reads a %s that is %s (%s) as its word", (kind, status, outcome, expected) => {
     expect(earnMovementStatus(movement(kind, status, outcome))).toEqual(expected);
@@ -94,6 +110,114 @@ describe("earnMovementStatus", () => {
     expect(earnMovementStatus(movement("earn.deposit", "failed", null, refused)).word).toBe(
       "depositFailed"
     );
+  });
+});
+
+describe("a withdrawal its provider holds", () => {
+  /** An instant withdrawal, whose shares are paid for in its own transaction. */
+  const instant = () => {
+    const withdrawal = testPendingWithdrawal();
+    const [option] = withdrawal.terms.options;
+    if (!option) throw new Error("Expected the fixture's option");
+    return testPendingWithdrawal({
+      terms: { ...withdrawal.terms, options: [{ ...option, settlement: "instant" }] },
+    });
+  };
+  const word = (operation: Operation) => {
+    if (!isEarnMovement(operation)) throw new Error(`${operation.id} is no movement`);
+    return earnMovementStatus(operation).word;
+  };
+
+  it("is pending whichever provider holds it, and never for one that pays as it lands", () => {
+    for (const route of ["operator_redemption", "provider_order", "solver_queue"] as const) {
+      const withdrawal = testPendingWithdrawal({}, route);
+      expect(isPendingExit(withdrawal)).toBe(true);
+      expect(word(withdrawal)).toBe("withdrawalPending");
+      // Still SDP's to send, so nothing is pending with the provider yet.
+      expect(word({ ...withdrawal, status: "submitted" })).toBe("withdrawing");
+    }
+    expect(isPendingExit(instant())).toBe(false);
+    expect(word(instant())).toBe("withdrawing");
+    expect(word(testUnpaidWithdrawal())).toBe("withdrawalExpired");
+  });
+
+  it("reads Cancelling once SDP records its cancellation, until it ends", () => {
+    const requested = { cancelRequestedAt: "2026-11-13T00:00:00Z", canCancel: false };
+    expect(isCancellingExit(testPendingWithdrawal(requested))).toBe(true);
+    expect(word(testPendingWithdrawal(requested))).toBe("cancelling");
+    // An earlier attempt that failed leaves it there to cancel again.
+    expect(word(testPendingWithdrawal({ ...requested, canCancel: true }))).toBe(
+      "withdrawalPending"
+    );
+    expect(word(testPendingWithdrawal({ ...requested, status: "cancelled" }))).toBe("cancelled");
+    // A provider order keeps the request from before it was sent, which cancelled nothing.
+    expect(word(testPendingWithdrawal(requested, "provider_order"))).toBe("withdrawalPending");
+  });
+
+  /** A queued withdrawal still settling, its request last observed in this status. */
+  const requestedAs = (status: EarnVaultWithdrawalRequestStatus): Operation => {
+    const { result, ...withdrawal } = testPendingWithdrawal({}, "solver_queue");
+    if (!result) throw new Error("Expected the fixture's result");
+    const request = { status, paymentCanStartAt: null, sharesRecoverableAfter: null };
+    return { ...withdrawal, result: { ...result, withdrawalRequest: request } };
+  };
+  const STATES = {
+    creating: "waiting",
+    pending: "waiting",
+    fulfillable: "waiting",
+    expired_cancelable: "ready",
+    cancelling: "returning",
+    closed_or_unknown: "checking",
+    fulfilled: "checking",
+    cancelled: "checking",
+    failed: "checking",
+  } as const satisfies Record<EarnVaultWithdrawalRequestStatus, ProviderRequestState>;
+
+  it.each(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)(
+    "says where a %s request stands while its withdrawal settles",
+    (status) => {
+      const settling = requestedAs(status);
+      expect(providerRequestState(settling)).toBe(STATES[status]);
+      expect(providerRequestState({ ...settling, status: "completed" })).toBeUndefined();
+      // Its cancellation outranks the status the request was last observed in.
+      const cancelling = { ...settling, cancelRequestedAt: "2026-11-13T00:00:00Z" };
+      expect(providerRequestState(cancelling)).toBe("returning");
+    }
+  );
+
+  it("waits on one with no request to read, and on none that no provider holds", () => {
+    for (const route of ["operator_redemption", "provider_order", "solver_queue"] as const) {
+      expect(providerRequestState(testPendingWithdrawal({}, route))).toBe("waiting");
+    }
+    expect(providerRequestState(instant())).toBeUndefined();
+    expect(providerRequestState(testEarnOperation({ status: "settling" }))).toBeUndefined();
+  });
+
+  it("is past waiting once it can no longer be paid, or may have been", () => {
+    expect(requestPastWaiting(requestedAs("pending"))).toBeUndefined();
+    expect(requestPastWaiting(requestedAs("fulfillable"))).toBeUndefined();
+    expect(requestPastWaiting(instant())).toBeUndefined();
+    expect(requestPastWaiting(requestedAs("expired_cancelable"))).toBe("ready");
+    expect(requestPastWaiting(requestedAs("cancelling"))).toBe("returning");
+    expect(requestPastWaiting(requestedAs("closed_or_unknown"))).toBe("checking");
+  });
+});
+
+describe("the positions a withdrawal names", () => {
+  const discovered = testPendingWithdrawal({
+    intent: { kind: "earn.withdraw", positionId: "discovered", amount: { kind: "all" } },
+  });
+
+  it("are the one asked for and the one SDP recorded, and none for a deposit", () => {
+    expect(earnWithdrawalPositionIds(discovered)).toEqual(["discovered", "position-1"]);
+    expect(earnWithdrawalPositionIds({ ...discovered, result: null })).toEqual(["discovered"]);
+    expect(earnWithdrawalPositionIds(testEarnOperation())).toEqual([]);
+  });
+
+  it("each match it", () => {
+    expect(isWithdrawalPosition(discovered, "discovered")).toBe(true);
+    expect(isWithdrawalPosition(discovered, "position-1")).toBe(true);
+    expect(isWithdrawalPosition(discovered, "other")).toBe(false);
   });
 });
 
@@ -203,16 +327,17 @@ describe("earnMovementStrategy", () => {
 
 describe("isEarnMovement", () => {
   it("leaves out a preparation nobody submitted and keeps everything after it", () => {
-    expect(OPERATION_STATUSES.filter((status) => isEarnMovement({ status }))).toEqual([
-      "queued",
-      "awaiting_signature",
-      "submitted",
-      "settling",
-      "completed",
-      "failed",
-      "cancelled",
-    ]);
-    expect(isEarnMovement({ status: "prepared" })).toBe(false);
+    expect(
+      OPERATION_STATUSES.filter((status) => isEarnMovement(testEarnOperation({ status })))
+    ).toEqual(MOVEMENT_OPERATION_STATUSES);
+  });
+
+  it("leaves out a cancellation, which its withdrawal's own row shows", () => {
+    for (const withdrawal of [testPendingWithdrawal(), testUnpaidWithdrawal()]) {
+      expect(isEarnMovement(withdrawal)).toBe(true);
+      expect(isEarnMovement(testCancellation(withdrawal))).toBe(false);
+      expect(isEarnMovement(testCancellation(withdrawal, { status: "completed" }))).toBe(false);
+    }
   });
 });
 
@@ -400,6 +525,26 @@ describe("movement rows", () => {
         })
       )
     ).toBeUndefined();
+  });
+
+  it("names what a cancelled movement asked to move, unless SDP can prove the shares it gave back", () => {
+    const ask = { kind: "token", mint: USDC, value: "100" } as const;
+    const cancelled = (changes: Parameters<typeof result>[0]) =>
+      movementTokenAmount(
+        withdrawal({
+          status: "cancelled",
+          intent: { kind: "earn.withdraw", positionId: "position-kamino", amount: ask },
+          result: result(changes),
+        })
+      );
+    expect(movementTokenAmount(testEarnOperation({ status: "cancelled" }))).toEqual({
+      mint: USDC,
+      value: "250",
+    });
+    expect(cancelled({})).toEqual(ask);
+    expect(cancelled({ settlementOutcome: "cancelled" })).toEqual(ask);
+    const returned = { mint: "share-kamino", value: "119.5" };
+    expect(cancelled({ settlementOutcome: "cancelled", settledAmount: returned })).toBeUndefined();
   });
 
   it("signs only a proven wallet debit or credit", () => {

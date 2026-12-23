@@ -8,6 +8,10 @@ import {
   EARN_MOVEMENT_TRANSITIONS,
   EARN_TERMINAL_MOVEMENT_STATUSES,
 } from "@sdp/types/earn";
+import {
+  EARN_PROVIDER_REPORT_STATUSES,
+  type EarnProviderReportStatus,
+} from "@sdp/types/earn-provider-orders";
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -216,7 +220,23 @@ describe("Unified earn movement ledger (postgres)", () => {
   }
 
   describe("provider settlement accounting", () => {
-    it("parks mismatched provider evidence, scopes the hold, and blocks later automatic settlement", async () => {
+    const claimInput = { environment: "sandbox" as const, providers: ["wisdomtree"], limit: 1 };
+
+    async function setLastCheck(movementId: string, age: string) {
+      await getDb(env).execute(
+        `UPDATE earn_movements
+            SET reconciliation_attempted_at = sdp_format_timestamp(now() - ?::interval) WHERE id = ?`,
+        [age, movementId]
+      );
+    }
+
+    const report = (status: EarnProviderReportStatus) => ({
+      status,
+      changedAt: new Date().toISOString(),
+    });
+
+    /** A deposit whose source transaction is final and whose provider delivery is not. */
+    async function openOrder() {
       const { movement } = await ledger.createSignedVaultDepositIntent(
         intent({ provider: "wisdomtree" })
       );
@@ -232,18 +252,20 @@ describe("Unified earn movement ledger (postgres)", () => {
         movementId: movement.id,
         observedAt,
       });
-      const claimInput = {
-        environment: "sandbox" as const,
-        providers: ["wisdomtree"],
-        limit: 1,
-        retryBefore: new Date(Date.now() + 60_000).toISOString(),
-      };
-      expect(await ledger.claimProviderOrderMovements(claimInput)).toHaveLength(1);
-      const holdInput = {
+      return {
+        movementId: movement.id,
         organizationId: ORG,
         projectId: PROJECT,
         environment: "sandbox" as const,
-        movementId: movement.id,
+      };
+    }
+
+    it("parks mismatched provider evidence, scopes the hold, and blocks later automatic settlement", async () => {
+      const order = await openOrder();
+      const observedAt = new Date().toISOString();
+      expect(await ledger.claimProviderOrderMovements(claimInput)).toHaveLength(1);
+      const holdInput = {
+        ...order,
         hold: {
           reason: "amount_mismatch" as const,
           message: "Provider amount differs from finalized receipt",
@@ -264,11 +286,12 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(held?.settled_at).toBeNull();
       expect(held?.provider_data.providerSettlementHold).toEqual(holdInput.hold);
       expect(await ledger.holdProviderOrderMovement(holdInput)).toBeNull();
+      await setLastCheck(order.movementId, "1 day");
       expect(await ledger.claimProviderOrderMovements(claimInput)).toEqual([]);
       expect(
         await ledger.advanceVaultMovement({
           organizationId: ORG,
-          movementId: movement.id,
+          movementId: order.movementId,
           toStatus: "finalized",
           confirmedAt: observedAt,
           settledAt: observedAt,
@@ -285,6 +308,94 @@ describe("Unified earn movement ledger (postgres)", () => {
           },
         })
       ).toBeNull();
+    });
+
+    it("changes an open order's report status once, only in its own scope", async () => {
+      const order = await openOrder();
+      await getDb(env).execute(
+        `UPDATE earn_movements SET provider_data = '{"kept":"yes"}'::jsonb WHERE id = ?`,
+        [order.movementId]
+      );
+      const elsewhere = [
+        { ...order, organizationId: ORG_OTHER },
+        { ...order, projectId: "other-project" },
+        { ...order, environment: "production" as const },
+      ];
+      // An order starts as expected, so recording that is no change.
+      expect(
+        await ledger.transitionProviderReport({ ...order, report: report("expected") })
+      ).toBeNull();
+      for (const status of [...EARN_PROVIDER_REPORT_STATUSES].reverse()) {
+        const change = { report: report(status) };
+        for (const other of elsewhere)
+          expect(await ledger.transitionProviderReport({ ...other, ...change })).toBeNull();
+        const changed = await ledger.transitionProviderReport({ ...order, ...change });
+        expect(changed).toMatchObject({ status: "confirmed", settled_at: null });
+        expect(changed?.provider_data).toEqual({ kept: "yes", providerReport: change.report });
+        expect(await ledger.transitionProviderReport({ ...order, ...change })).toBeNull();
+      }
+    });
+
+    it("leaves a held order to its hold", async () => {
+      const order = await openOrder();
+      await ledger.holdProviderOrderMovement({
+        ...order,
+        hold: {
+          reason: "identity_mismatch",
+          message: "Contradictory receipt",
+          observedAt: new Date().toISOString(),
+        },
+      });
+      expect(
+        await ledger.transitionProviderReport({ ...order, report: report("unreported") })
+      ).toBeNull();
+    });
+
+    it("checks an open order every minute, and an unreported one every hour", async () => {
+      const order = await openOrder();
+      const claimedAfter = async (age: string) => {
+        await setLastCheck(order.movementId, age);
+        return (await ledger.claimProviderOrderMovements(claimInput)).length;
+      };
+      expect(await claimedAfter("30 seconds")).toBe(0);
+      expect(await claimedAfter("61 seconds")).toBe(1);
+      await ledger.transitionProviderReport({ ...order, report: report("unreported") });
+      expect(await claimedAfter("55 minutes")).toBe(0);
+      expect(await claimedAfter("61 minutes")).toBe(1);
+      await ledger.transitionProviderReport({ ...order, report: report("expected") });
+      expect(await claimedAfter("30 seconds")).toBe(0);
+      expect(await claimedAfter("61 seconds")).toBe(1);
+    });
+
+    it("claims the most overdue order first, across both intervals and first checks", async () => {
+      const hourly = await openOrder();
+      const everyMinute = await openOrder();
+      const unchecked = await openOrder();
+      await ledger.transitionProviderReport({ ...hourly, report: report("unreported") });
+      await setLastCheck(hourly.movementId, "61 minutes");
+      await setLastCheck(everyMinute.movementId, "10 minutes");
+      // Never checked, so its first minute counts from source finality.
+      await getDb(env).execute(
+        `UPDATE earn_movements
+            SET chain_finalized_at = sdp_format_timestamp(now() - interval '5 minutes') WHERE id = ?`,
+        [unchecked.movementId]
+      );
+      const claimed: string[] = [];
+      for (let claim = 0; claim < 3; claim++)
+        for (const { id } of await ledger.claimProviderOrderMovements(claimInput)) claimed.push(id);
+      // Overdue by nine minutes, four minutes and one minute.
+      expect(claimed).toEqual([everyMinute.movementId, unchecked.movementId, hourly.movementId]);
+    });
+
+    it("holds an order whose last check is unreadable and still claims the others", async () => {
+      const unreadable = await openOrder();
+      const readable = await openOrder();
+      await getDb(env).execute(
+        "UPDATE earn_movements SET reconciliation_attempted_at = 'unreadable' WHERE id = ?",
+        [unreadable.movementId]
+      );
+      const claimed = await ledger.claimProviderOrderMovements({ ...claimInput, limit: 2 });
+      expect(claimed.map((row) => row.id)).toEqual([readable.movementId]);
     });
 
     it("records a cancelled redemption as returned shares with zero payout", async () => {
@@ -967,6 +1078,16 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(reopened.activated_at).not.toBeNull();
     });
 
+    const emptyRead = {
+      oldestSlot: 100,
+      zero: {
+        readStartedAt: "2026-08-19T12:31:00.000Z",
+        observedAt: "2026-08-19T12:31:01.000Z",
+        newestSlot: 100,
+        intermediateMint: null,
+      },
+    };
+
     it("refuses to close a holding while one of its movements is still unsettled", async () => {
       // A read can observe zero shares while a deposit is in flight (recorded,
       // not yet landed). Closing then would hide the position the landing
@@ -975,6 +1096,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       const [pending] = await positions();
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: pending.updated_at,
@@ -993,9 +1115,125 @@ describe("Unified earn movement ledger (postgres)", () => {
       const [settled] = await positions();
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: settled.updated_at,
+        })
+      ).toBe(true);
+    });
+
+    it.each([false, true])(
+      "allows only the closing read's own multi-slot zero (newer balance: %s)",
+      async (refilled) => {
+        const created = await ledger.createSignedVaultDepositIntent(intent());
+        const settledAt = "2026-08-19T12:30:00.000Z";
+        await ledger.advanceVaultMovement({
+          movementId: created.movement.id,
+          organizationId: ORG,
+          toStatus: "finalized",
+          confirmedAt: settledAt,
+          settledAt,
+        });
+        const [row] = await positions();
+        const positionId = created.position.id;
+        const save = (
+          readStartedAt: string,
+          observedAt: string,
+          oldestSlot: number,
+          shares: string
+        ) =>
+          ledger.recordPositionObservations({
+            organizationId: ORG,
+            environment: "sandbox",
+            readStartedAt,
+            observedAt,
+            observations: [
+              {
+                positionId,
+                oldestSlot,
+                newestSlot: oldestSlot + 1,
+                shares,
+                intermediateMint: null,
+                intermediateAmount: "0",
+              },
+            ],
+          });
+        const recordedAt = "2026-08-19T12:31:01.000Z";
+        expect(await save("2026-08-19T12:31:00.000Z", recordedAt, 100, "0")).toContain(positionId);
+        const close = {
+          positionId,
+          organizationId: ORG,
+          observedUpdatedAt: row.updated_at,
+          ...emptyRead,
+        };
+        expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
+        if (refilled) {
+          expect(
+            await save("2026-08-19T12:32:00.000Z", "2026-08-19T12:32:01.000Z", 102, "5")
+          ).toContain(positionId);
+        }
+        expect(
+          await ledger.closeVaultPositionIfEmpty({
+            ...close,
+            zero: { ...close.zero, observedAt: recordedAt, newestSlot: 101 },
+          })
+        ).toBe(!refilled);
+      }
+    );
+
+    it("rejects an overlapping settlement read and rolls back a close if its zero cannot be stored", async () => {
+      const created = await ledger.createSignedVaultDepositIntent(intent());
+      const settledAt = "2026-08-19T12:30:00.000Z";
+      await ledger.advanceVaultMovement({
+        movementId: created.movement.id,
+        organizationId: ORG,
+        toStatus: "finalized",
+        confirmedAt: settledAt,
+        settledAt,
+      });
+      const [row] = await positions();
+      const positionId = row.id;
+      const observedAt = "2026-08-19T12:31:01.000Z";
+      const readStartedAt = "2026-08-19T12:31:00.000Z";
+      const saved = await ledger.recordPositionObservations({
+        organizationId: ORG,
+        environment: "sandbox",
+        readStartedAt,
+        observedAt,
+        observations: [
+          {
+            positionId,
+            oldestSlot: 100,
+            newestSlot: 100,
+            shares: "5",
+            intermediateMint: null,
+            intermediateAmount: "0",
+          },
+        ],
+      });
+      expect(saved).toContain(positionId);
+      const close = {
+        positionId,
+        organizationId: ORG,
+        observedUpdatedAt: row.updated_at,
+        oldestSlot: 101,
+        zero: { readStartedAt, observedAt, newestSlot: 102, intermediateMint: null },
+      };
+      // An overlapping observation still fences the close even at a lower slot.
+      expect(await ledger.closeVaultPositionIfEmpty(close)).toBe(false);
+      // Archiving removes the fence but keeps the primary key. Force the insert
+      // to fail after the UPDATE and check that the row remains eligible for retry.
+      await getDb(env).execute(
+        "UPDATE earn_position_observations SET status = 'archived' WHERE position_id = ?",
+        [positionId]
+      );
+      await expect(ledger.closeVaultPositionIfEmpty(close)).rejects.toThrow();
+      expect((await positions())[0].closed_at).toBeNull();
+      expect(
+        await ledger.closeVaultPositionIfEmpty({
+          ...close,
+          zero: { ...close.zero, observedAt: "2026-08-19T12:31:02.000Z" },
         })
       ).toBe(true);
     });
@@ -1023,6 +1261,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       });
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1047,6 +1286,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       // is idempotent (second call reports nothing to do) and org-scoped.
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG_OTHER,
           observedUpdatedAt: observed.updated_at,
@@ -1054,6 +1294,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(false);
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1061,6 +1302,7 @@ describe("Unified earn movement ledger (postgres)", () => {
       ).toBe(true);
       expect(
         await ledger.closeVaultPositionIfEmpty({
+          ...emptyRead,
           positionId: created.position.id,
           organizationId: ORG,
           observedUpdatedAt: observed.updated_at,
@@ -1299,7 +1541,8 @@ describe("Unified earn movement ledger (postgres)", () => {
 
   describe("reconciliation queue", () => {
     beforeEach(async () => {
-      await getDb(env).prepare("DELETE FROM earn_movements").run();
+      // Another suite's wallet builds in this worker's database can still point at its movements.
+      await getDb(env).prepare("TRUNCATE TABLE earn_movements CASCADE").run();
     });
 
     it("prioritizes blockhash-bound work over older confirmed rows", async () => {

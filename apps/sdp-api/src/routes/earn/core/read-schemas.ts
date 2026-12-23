@@ -18,7 +18,7 @@ const apyFilter = z
 const booleanFlag = z.enum(["true", "false"]).transform((value) => value === "true");
 
 const AFTER_MOVEMENT_IDS =
-  "Up to 100 comma-separated earn.movement ids, each an operation's resourceRef.id. Balances are read at or after the slot where they confirmed, and balanceReadContext reports it.";
+  "Up to 100 comma-separated earn.movement ids, each an operation's resourceRef.id. Balances are read at or after the slot where they confirmed, and balanceReadContext reports it. An unconfirmed or failed one returns 503.";
 
 /**
  * Discovery filters narrow the reviewed deposit shelf of the project's own
@@ -62,7 +62,7 @@ const earnDiscoveryQueryObject = listEarnStrategiesQuerySchema
       .optional(),
     includeCatalogueOnly: booleanFlag
       .describe(
-        "true also lists indexed strategies that take no new deposits, marked capabilities.depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true."
+        "true also lists active strategies closed to new deposits, marked `catalogue_only` in `capabilities.depositUnavailableReason`. Use it to find the strategy of a holding found with `discover=true`."
       )
       .optional(),
   })
@@ -126,7 +126,7 @@ export const earnPositionsQuerySchema = z
     sourceType: z
       .enum(["wallet", "address"])
       .describe(
-        "Without walletId or ownerAddress, lists only SDP custody wallet positions (wallet) or only owner-address positions (address). With one, it must match."
+        "Without `walletId` or `ownerAddress`, `wallet` lists only custody wallet positions and `address` only owner-address ones. With either, it must match."
       )
       .optional(),
     limit: earnVaultPositionsQuerySchema.shape.limit.describe("Positions per page."),

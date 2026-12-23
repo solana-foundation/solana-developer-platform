@@ -13,8 +13,6 @@ import { describe, expect, it } from "vitest";
 import { CUSTOMER_TABLE_FRAME, CUSTOMER_WALLET_TOOLBAR } from "./earn/embedded-yield-layout";
 import {
   HOLDINGS_MOVEMENTS_BODY,
-  HOLDINGS_MOVEMENTS_SEARCH,
-  HOLDINGS_MOVEMENTS_TOOLBAR,
   HOLDINGS_POSITIONS_BODY,
   HOLDINGS_STRATEGIES_BODY,
   HOLDINGS_STRATEGIES_SEARCH,
@@ -115,9 +113,10 @@ describe("Earn tab skeletons", () => {
     expect(html).toContain("data-loading-activity-scope");
     expect(html).toContain('data-earn-loading="movements"');
     expect(html).toContain(HOLDINGS_MOVEMENTS_BODY);
-    // Filter and search hold their places, so the table does not drop when the list loads.
-    expect(html).toContain(HOLDINGS_MOVEMENTS_TOOLBAR);
-    expect(html).toContain(HOLDINGS_MOVEMENTS_SEARCH);
+    // Filter and View all activity hold their places, so the table does not drop when the list
+    // loads.
+    expect(occurrences(html, "h-control-sm")).toBe(1);
+    expect(occurrences(html, "h-9 w-31")).toBe(1);
     expect(occurrences(html, "<th ")).toBe(6);
     expect(occurrences(html, "<tr ")).toBe(5);
     // The tab row's read stamp is the list's refresh, so no button holds a place here.
@@ -128,9 +127,10 @@ describe("Earn tab skeletons", () => {
 describe("Customers route skeleton", () => {
   const html = renderToStaticMarkup(<EmbeddedYieldPortfolioSkeleton />);
 
-  it("draws the readings, strategy list and four-column wallet table", () => {
+  it("draws the readings, period totals, strategy list and four-column wallet table", () => {
     expect(html).toContain('data-embedded-yield-loading="portfolio"');
     expect(html).toContain('data-earn-loading="customer-readings"');
+    expect(html).toContain('data-earn-loading="customer-totals"');
     expect(html).toContain('data-earn-loading="customer-strategies"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(1);
     expect(occurrences(html, "<th ")).toBe(4);

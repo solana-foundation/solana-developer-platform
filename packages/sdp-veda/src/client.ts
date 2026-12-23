@@ -12,6 +12,7 @@ import type {
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultQueuedWithdrawalCancelInput,
+  EarnVaultQueuedWithdrawalCancelPlan,
   EarnVaultQueuedWithdrawalLifecycleEvent,
   EarnVaultQueuedWithdrawalLifecycleInput,
   EarnVaultQueuedWithdrawalLifecycleResult,
@@ -342,6 +343,12 @@ export class VedaVaultDirectClient
     };
   }
 
+  depositSource(cluster: SolanaCluster) {
+    const deployment = vedaDeployment(cluster);
+    if (!deployment) return undefined;
+    return { programAddress: deployment.vaultProgramAddress, name: "user_ata", slot: 5 };
+  }
+
   async buildVaultDeposit(
     ctx: EarnRuntimeContext,
     input: EarnVaultDepositInput
@@ -513,7 +520,7 @@ export class VedaVaultDirectClient
   async buildQueuedWithdrawalCancel(
     ctx: EarnRuntimeContext,
     input: EarnVaultQueuedWithdrawalCancelInput
-  ): Promise<EarnVaultTransactionPlan> {
+  ): Promise<EarnVaultQueuedWithdrawalCancelPlan> {
     const plan = await this.withRuntime(
       ctx,
       "Building the queued vault withdrawal cancellation",
@@ -524,7 +531,10 @@ export class VedaVaultDirectClient
           request: address(input.requestAddress),
         })
     );
-    return toEarnVaultTransactionPlan(plan);
+    return {
+      ...toEarnVaultTransactionPlan(plan),
+      request: toEarnQueuedWithdrawalRequest(plan.request),
+    };
   }
 
   async readQueuedWithdrawalRequests(

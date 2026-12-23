@@ -30,9 +30,6 @@ vi.mock("@/contexts/theme-context", () => ({
   THEME_PREFERENCES: ["system", "light", "dark"],
   useTheme: () => ({ theme: "light", preference: "system", setPreference: vi.fn() }),
 }));
-vi.mock("@/contexts/network-debug-context", () => ({
-  useNetworkDebug: () => ({ available: false, enabled: false, setEnabled: vi.fn() }),
-}));
 
 beforeEach(() => {
   vi.mocked(vi.spyOn(workspaceContext, "useDashboardWorkspace"), {

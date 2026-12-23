@@ -21,7 +21,7 @@ SDP supplies discovery, wallet integration, execution tracking and recovery.
 | `GET /v1/operations/{operationId}`          | Read terms, next action and settlement observations.                |
 | `POST /v1/operations/{operationId}/submit`  | Authorize and queue the exact reviewed transaction.                 |
 | `POST /v1/operations/{operationId}/refresh` | Switch a route or safely replace terms before submit acceptance.    |
-| `POST /v1/operations/{operationId}/cancel`  | Abandon preparation only while `canCancel` permits it.              |
+| `POST /v1/operations/{operationId}/cancel`  | Cancel while `canCancel` is true, a pending withdrawal included.    |
 
 Six independent WisdomTree onboarding operations remain for customer
 verification, documents, corrections and wallet registration. They are
@@ -109,7 +109,8 @@ the dashboard and demo to the core contract.
 4. The worker broadcasts and tracks the same transaction. Poll the operation
    through submission and settlement. A queued exit stays `submitted` until its
    request is verified, then becomes `settling` while payout is pending. Delayed
-   settlement needs no separate claim endpoint. Once submit is accepted, refresh and cancellation are unavailable.
+   settlement needs no separate claim endpoint. Once submit is accepted, refresh
+   is unavailable.
 
 Configured-wallet signing uses `awaiting_signature`. When a person must act in
 the wallet provider, `nextAction: sign_in_provider` supplies instructions such
@@ -122,22 +123,21 @@ A withdrawal prepares the best open route itself, instant before delayed
 `terms.selectedOptionId` names it and `terms.options` lists the open
 alternatives. A caller names another with
 `route` at preparation, or `optionId` on refresh while nothing is in an owner's
-hands; a recovery on record answers `nextAction: select_option`. Later
-refreshes retain the route and fail if it is unavailable. Submit accepts no
-route option.
+hands. Later refreshes retain the route and fail if it is unavailable. Submit
+accepts no route option.
 Refresh only prepares unsigned bytes and terms before the first submit
 acceptance. It never signs, broadcasts or revokes an earlier transaction.
-After acceptance, refresh and cancel return `409 CONFLICT`; only track the
-operation's outcome. A definitive signing rejection or proven nonexecution is
+After acceptance, refresh returns `409 CONFLICT`; track the operation's
+outcome. A definitive signing rejection or proven nonexecution is
 terminal `failed`. Retrying then creates a new deposit or withdrawal with a new
 idempotency key. An unknown outcome never authorizes replacement.
 
 `canCancel` is the server's state capability, independent of route permission.
-It is false after any accepted submit and while an
-exposed owner transaction has an unknown outcome. Call cancel only when it is
-true and the caller has `earn.manage`. Pending provider signing and queued
-withdrawals have no public cancellation flow after submit. Internal permission
-or expiry cleanup remains private worker safety.
+It is true before submit unless an owner already holds the transaction, while a
+wallet provider's approval is pending, and while a provider holds a withdrawal
+that can still be cancelled. Call cancel only when it is true and the caller has
+`earn.manage`, plus `earn.execute` once a provider holds the withdrawal.
+Internal permission or expiry cleanup remains private worker safety.
 
 Swap-funded deposits combine the swap and deposit instructions in one unsigned
 transaction. The deposit uses the swap's guaranteed minimum output. A compact
@@ -150,27 +150,28 @@ Every mutation uses a persisted `Idempotency-Key`. An uncertain HTTP response
 retries the same request and exact signed bytes. Queue acceptance, share escrow,
 signing and chain inclusion do not establish economic payout.
 
-### Recover expired solver escrow
+### Cancel a pending withdrawal
 
-A new `/v1/earn/withdraw` for a tracked position and `amount.kind="all"` can
-offer **Recover expired escrowed shares**, even when its wallet holds no free
-shares. The caller explicitly selects that option through `/refresh`, reviews
-the new action and follows the normal signing and `/submit` flow. It uses
-`earn.execute` and the inherited source's current wallet grants. The original
-accepted operation is not reopened; its `/cancel` remains unavailable.
+Once a provider holds a withdrawal, cancelling it takes a second transaction.
+`/cancel` on the withdrawal answers `202` with a new `earn.withdraw` operation
+that the caller reviews, signs and submits like any other, under the source's
+current wallet grants. When it lands it ends `settlementOutcome="recovered"` and
+the withdrawal ends `cancelled`. The withdrawal's accepted transaction is never
+reopened, and `/v1/earn/withdraw` never offers a cancellation.
 
-Scoped, ordered queries inspect at most three candidates for the position and
-select the first recoverable live escrow. Closed or no-longer-expired candidates
-are skipped. After three stale candidates, one database lookahead returns no
-recovery if history is exhausted, or defers the recovery option if more remain.
-Other available withdrawal routes remain usable; preparation returns retryable
-`503 SERVICE_UNAVAILABLE` only if no route survives. Actual proof or provider
-failures still fail closed.
+| Withdrawal          | Can be cancelled                          |
+| ------------------- | ----------------------------------------- |
+| Operator redemption | While it is pending                       |
+| Solver queue        | Once its window has passed without a fill |
+| Provider order      | Never: SDP builds no cancellation for one |
 
-Live provider proof must match its tenant/source, mints, nonce, creation time,
-deadline and share quantity. The private builder and simulation recheck that
-the expired escrow can return those shares. A different or closed request is
-not proof that a replacement may execute.
+### Return expired solver escrow
+
+SDP reads only the request the operation names. Live provider proof must match
+its tenant/source, mints, nonce, creation time, deadline and share quantity. The
+private builder and simulation recheck that the expired escrow can return those
+shares. A different or closed request is not proof that a replacement may
+execute.
 
 The new operation references its exact cancellation action. Completion requires
 that action to finalize, its canonical build to be consumed by that attempt,
@@ -183,21 +184,20 @@ remain unresolved.
 
 ### Release the current Hastra redemption
 
-A tracked Hastra position with a known pending operator redemption can offer
-`release_current_redemption` through the same withdrawal flow. It requires an
-explicit choice even when it is the only option. The terms show the live
-amount and creation time. Before signing or broadcasting, SDP checks the
-owner's request and its authenticated creation signature again. A new creation
-needs fresh consent, even at the same amount. The instruction targets a reusable
-address. A customer holding signed bytes can submit them independently, and
-the account can change after SDP's last check.
+Cancelling a Hastra redemption prepares `release_current_redemption`. The terms
+show the live amount and creation time. Before signing or broadcasting, SDP
+checks the owner's request and its authenticated creation signature again. A new
+creation needs fresh consent, even at the same amount. The instruction targets a
+reusable address. A customer holding signed bytes can submit them independently,
+and the account can change after SDP's last check.
 
-The bounded lookup stays within the position's project and uses its latest
-recorded pending request to locate the provider account. The new canonical
-cancellation build has `mechanism="operator_redemption"`,
-`withdrawal_request_id=NULL` and `operation_only=true`. It belongs to the new
-operation attempt, not the historical request. No financial request/action row
-is created. Acceptance freezes earlier matching Hastra requests' financial
+The request the operation names locates the provider account. Refreshing the
+review rebuilds it for that redemption alone, and answers `409` once it has
+closed, whatever the address holds by then. The canonical cancellation build has
+`mechanism="operator_redemption"`, `withdrawal_request_id=NULL` and
+`operation_only=true`. It belongs to the new operation attempt, not the
+historical request. No financial request/action row is created. Acceptance
+freezes earlier matching Hastra requests' financial
 reconciliation while the outcome is uncertain. Finalized release retains that
 freeze permanently, so a replacement with the same amount cannot become a
 fictional payout for an earlier request. A definitive no-effect failure lifts
@@ -206,9 +206,11 @@ finalized commitment, SDP never resends it. A second finalized-history miss at
 least 30 seconds after the first fails it `TRANSACTION_EXPIRED` only when every
 RPC endpoint, with at least two distinct endpoints answering at a finalized
 slot past the expiry, also misses it. One endpoint alone keeps the outcome
-pending. The historical financial record stays unchanged. Its operation ends
-`failed` with `REDEMPTION_SUPERSEDED` and no settled amount or settlement outcome;
-that ends tracking, not proof of nonexecution or a historical payout. Covered
+pending. The historical financial record stays unchanged. The operation
+whose request it closed, matched by creation signature, ends `cancelled`; any
+earlier one it covers ends `failed` with `REDEMPTION_SUPERSEDED`. Neither has a
+settled amount or settlement outcome; that ends tracking, not proof of
+nonexecution or a historical payout. Covered
 requests and actions leave background polling. Only the new release completes;
 never automatically retry the superseded withdrawal.
 
@@ -236,7 +238,7 @@ cooldown commit together. It creates no token
 amount or financial payout. Ordinary automatic verification is unchanged.
 
 Source authorization, exact-byte signing, idempotency, retries and post-submit
-cancel/refresh barriers stay unchanged. A different signature, a missing
+refresh barriers stay unchanged. A different signature, a missing
 provider account or a completed historical cycle cannot complete this release.
 Unknown outcomes keep the reservation and remain unresolved.
 
@@ -274,9 +276,10 @@ not weaken the async lifecycle for new actions.
   replaces unsigned terms only when safe. New terms require explicit submission.
   Post-acceptance refusal or proven nonexecution is terminal failure; unknown
   outcomes retain `wait` and the original attempt.
-- Cancellation is limited to safe preparation before any submit acceptance.
-  Its check serializes against submission and survives later refreshes.
-  Internal cleanup never gives a caller post-submission cancellation authority.
+- Cancelling a preparation or a pending provider approval serializes against
+  submission and survives later refreshes. Once a provider holds the withdrawal,
+  cancelling is a second reviewed operation; the accepted attempt never changes.
+  Internal cleanup never gives a caller cancellation authority.
   Observation-only attempts can never regain broadcast authority.
 - Deposit acceptance atomically commits signed bytes, execution acceptance and
   its critical audit intent. Withdrawals keep their queue position during an
@@ -351,21 +354,13 @@ Token-sized exits add one cold share-mint precision read, zero warm reads;
 concurrent precision reads share work and failures are not cached. Required
 simulation remains before returning unsigned bytes.
 
-Solver recovery adds zero provider reads without an eligible recorded candidate
-and one on the usual path. Worst-case proof reads fall from unbounded to three:
-it skips stale candidates in this position's creation order and stops at the
-first proven recovery. After three stale reads, one database lookahead detects
-remaining candidates without another provider call. If any remain, omit the
-recovery option while preserving other available routes; return retryable
-`503 SERVICE_UNAVAILABLE` only if no route survives. Selecting recovery reuses
-that call's validated proof during build admission, avoiding a duplicate read
-before the provider builder's existing validation and simulation.
-That proof is never persisted or accepted from a caller; later preparation or
-refresh reads provider state again. Each review offers at most one recovery
-option and never scans another position or fans out provider reads.
-Hastra release also adds no request read without a known pending candidate and
-one live request read when present. It targets the current owner request, not a
-historical cycle. No provider account is fetched twice in one choice read.
+Preparing a withdrawal looks for nothing to cancel. Cancelling a solver request
+makes one escrow proof read, which build admission reuses before the provider
+builder's existing validation and simulation. That proof is never persisted or
+accepted from a caller; later preparation or refresh reads provider state again.
+Cancelling a Hastra redemption makes one live request read. It targets the
+current owner request, not a historical cycle. No provider account is fetched
+twice in one preparation.
 
 Operation recovery uses the partial index on environment, `next_check_at` and
 ID. Four competing consumers per environment claim only work ready to start;
@@ -447,7 +442,7 @@ progress. Scheduled recovery handles missed wakeups and unresolved obligations.
 | Fast transaction observer  | Same wakeups; recent work due again after 250 ms    | Batch direct and queued-action signatures and record observed progress. Never sign, send or infer expiry.                                        |
 | Movement recovery          | Every minute                                        | Observe unresolved signed transactions, retry identical bytes and apply proven expiry. Claims four rows at a time after shared chain reads.      |
 | Queued withdrawal recovery | Alongside movement recovery                         | Track request/cancel transactions and provider fulfillment. Pending requests back off toward known maturity; escrow is never reported as payout. |
-| Provider-order settlement  | Alongside movement recovery                         | Verify provider delivery and finalized destination evidence independently of the source transaction.                                             |
+| Provider-order settlement  | Alongside movement recovery; hourly once unreported | Verify provider delivery and finalized destination evidence independently of the source transaction.                                             |
 | Payout and receipt repair  | After the movement pass                             | Fill missing withdrawal amounts or deposit receipts from finalized evidence. Never invent a value.                                               |
 | Abandoned-build cleanup    | Within queued recovery                              | Release expired unsigned-build reservations after finalized-height proof; retain recovery metadata.                                              |
 | Catalogue sync             | Startup, then roughly hourly                        | Discover and validate strategy identity and availability.                                                                                        |

@@ -809,6 +809,7 @@ describe("Earn deposit section", () => {
       <EnglishTestI18n>
         <EarnOperationReviewModal
           operation={prepared}
+          rowId={prepared.id}
           name={steakhouse.name}
           provider={steakhouse.provider}
           shareMint={steakhouse.shareMint}

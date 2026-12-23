@@ -80,6 +80,16 @@ export const EARN_POSITION_EXAMPLE = {
   costBasisKnown: true,
   costBasis: "100",
   earned: "0.37",
+  periodStartedAt: "2026-11-20T15:00:41.000Z",
+  attribution: {
+    sdpShares: "98.41",
+    externalShares: "0",
+    sdpIntermediateAmount: "0",
+    externalIntermediateAmount: "0",
+    sdpTokenValue: "100.37",
+    externalTokenValue: "0",
+    lifetimeEarned: "0.37",
+  },
 } satisfies EarnCorePosition;
 
 /** A tracked Veda position with all shares in the expired request's escrow. */

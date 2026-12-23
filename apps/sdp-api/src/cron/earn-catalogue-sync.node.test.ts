@@ -57,6 +57,12 @@ vi.mock("@sdp/earn", async (importOriginal) => {
   };
 });
 
+// Every fixture vault counts as on the shelf; `catalogue-anomaly.test.ts` covers what off it logs.
+vi.mock("@sdp/types/earn-shelf", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/types/earn-shelf")>()),
+  isOnEarnShelf: () => true,
+}));
+
 vi.mock("@/db/repositories/repository-factory", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/db/repositories/repository-factory")>()),
   createEarnRepository: vi.fn(() => ({

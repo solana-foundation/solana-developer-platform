@@ -5,6 +5,7 @@ import {
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
 import type { EarnRuntimeEnvironment, EarnVaultOperationRunner } from "@sdp/earn/types";
+import { KAMINO_KVAULT_PROGRAM_IDS } from "@sdp/types/kamino-programs";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KaminoVaultDirectClient, toEarnVaultTransactionPlan } from "./client";
@@ -62,6 +63,16 @@ const runOperation: EarnVaultOperationRunner = (_label, operation) => operation(
 const client = new KaminoVaultDirectClient(async () => "https://example.invalid", runOperation);
 
 describe("KaminoVaultDirectClient capabilities", () => {
+  it("identifies the K-Vault deposit source on each cluster", () => {
+    for (const cluster of ["devnet", "mainnet"] as const) {
+      expect(client.depositSource(cluster)).toEqual({
+        programAddress: KAMINO_KVAULT_PROGRAM_IDS[cluster],
+        name: "user_token_ata",
+        slot: 6,
+      });
+    }
+  });
+
   it("reports the vault-direct capability", () => {
     expect(supportsVaultDirect(client)).toBe(true);
   });

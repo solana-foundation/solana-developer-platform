@@ -55,9 +55,10 @@ A withdrawal prepares the best open route itself, instant before delayed
 (ADR 0013): `terms.selectedOptionId` names it and `terms.options` lists the
 alternatives.
 A caller names another with `route` on the withdraw request, or with an
-advertised `optionId` on refresh (custody wallets, or `select_option` while a
-recovery waits). Later refreshes retain the route rather than choosing another.
-Refresh is preparation-only and unavailable after any submit acceptance.
+advertised `optionId` on refresh (custody wallets). Later refreshes retain the
+route rather than choosing another. Refresh is preparation-only and unavailable
+after any submit acceptance. While an operation says `canCancel`, `/cancel`
+stops it, or prepares the transaction that takes a pending withdrawal back.
 
 Funding swaps and deposits share one atomic transaction. The deposit uses the
 swap's guaranteed minimum output, leaving any excess in the wallet. Oversized
@@ -74,15 +75,15 @@ outcomes resume their original attempt instead of creating another transaction.
 
 Queued exits stay under the same operation. Request acceptance or share escrow
 is not a payout. Provider and chain observations establish delivery without a
-separate claim endpoint. Only `canCancel=true` permits preparation cancellation,
-and the route still checks `earn.manage`. The capability is false after any
-submit acceptance or while an exposed owner transaction outcome is unknown.
-Pending signing and queued exits remain tracking-only after submit: neither
-refresh nor cancellation can change an accepted operation. A definitive signing
-rejection or proven nonexecution ends it as `failed`; only then may a new
-deposit or withdrawal request use a new idempotency key. Unknown outcomes never
-permit replacement. Internal provider cleanup for permission loss or expiry is
-not an API cancellation feature.
+separate claim endpoint. Only `canCancel=true` permits a cancellation, and the
+route still checks `earn.manage`, plus `earn.execute` once a provider holds the
+withdrawal. The capability is false while an exposed owner transaction outcome
+is unknown. After submit it is true only while a custody approval can still be
+dropped or a provider holds a withdrawal it can give back; refresh never changes
+an accepted operation. A definitive signing rejection or proven nonexecution
+ends it as `failed`; only then may a new deposit or withdrawal request use a new
+idempotency key. Unknown outcomes never permit replacement. Internal provider
+cleanup for permission loss or expiry is not an API cancellation feature.
 
 The 53 former catalogue, program, product and transaction HTTP operations are
 removed. Earn is prelaunch, so no historical-action adoption or compatibility
@@ -238,11 +239,13 @@ threat model EARN-010).
   the sync scoped to its lane's cluster sub-shelf) and diffs the incoming
   figures against them. Every APY or TVL move past a bound, or an APY above
   the absolute ceiling, is one `sdp_api_earn_catalogue_figure_anomaly` warn
-  event; a lane that held rows and reliably received an empty catalogue is
-  one `sdp_api_earn_catalogue_shelf_disappeared` error event, whether or not
-  the lane then delists. New rows are exempt from the diff, never from the
-  ceiling. A missing or unparseable figure on either side is skipped, not
-  guessed.
+  event when the strategy is on the Earn shelf for its cluster, and one
+  `sdp_api_earn_catalogue_figure_anomaly_off_shelf` info event, which no alert
+  matches, when it is not. A lane that held rows and reliably received an empty
+  catalogue is one `sdp_api_earn_catalogue_shelf_disappeared` error event,
+  whether or not the lane then delists. New rows are exempt from the diff,
+  never from the ceiling. A missing or unparseable figure on either side is
+  skipped, not guessed.
 - **What it never does:** block or alter a write. The write paths' own
   invariants (update-only refresh, gated admission, the empty-keep-set
   refusal) are untouched, and a failure reading the stored figures costs the
