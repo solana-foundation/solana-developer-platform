@@ -1010,7 +1010,7 @@ function requestAddressConflict(
   return conflict(
     state === "recorded"
       ? "This wallet's previous redemption request is still closing. Try again in a few minutes."
-      : "This wallet's previous redemption request closed moments ago. Try again in a few minutes."
+      : "Another redemption request from this wallet was just prepared or closed. Try again in a few minutes."
   );
 }
 

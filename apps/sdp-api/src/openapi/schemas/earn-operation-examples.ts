@@ -40,7 +40,6 @@ const DEPOSIT_PREPARED: Operation = {
     strategyId: EARN_EXAMPLE_IDS.strategy,
     source: OWNER,
     amount: { mint: USDC, value: "100" },
-    slippageBps: 50,
   },
   actionId: "opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40",
   version: 1,
@@ -203,6 +202,10 @@ const WITHDRAWAL_CANCELLED: Operation = {
   ...WITHDRAWAL_ROUTE_SWITCHED,
   status: "cancelled",
   nextAction: null,
+  resourceRef: {
+    kind: "operation.preparation",
+    id: "earn_wallet_withdrawal_request_transaction_5a7c9e1b-3d62-4c6a-8e0b-2d4f3c5e7a9b",
+  },
   canCancel: false,
   cancelRequestedAt: "2026-11-21T09:31:05.000Z",
   updatedAt: "2026-11-21T09:31:05.000Z",
@@ -238,6 +241,7 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
       "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
     settledAmount: null,
     settlementOutcome: null,
+    requestAmount: QUEUED_EXIT.amount,
     withdrawalRequest: {
       status: "expired_cancelable",
       paymentCanStartAt: "2026-11-22T09:30:45.000Z",

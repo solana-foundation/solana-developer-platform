@@ -12,15 +12,15 @@ Solana. SDP never holds the funds.
 
 - **Prepare**
 
-  [Prepare a deposit](/docs/earn/deposits#prepare) to get an unsigned transaction.
+  [Get an unsigned transaction](/docs/earn/deposits#prepare).
 
 - **Sign and submit**
 
-  Sign with the wallet that owns the position, then submit the transaction.
+  Sign it with the owner's wallet and submit it.
 
 - **Track**
 
-  Poll the operation until it completes, fails or is cancelled.
+  Poll the operation until it's done.
 
 </EarnFlow>
 
@@ -46,7 +46,7 @@ returns.
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | Lists a wallet's deposits and withdrawals. |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Accepts the signed transaction or starts custody execution. |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Updates terms or selects a withdrawal route while refresh is available. |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Rebuilds a custody operation with new terms or another withdrawal route. |
 | [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels an operation while `canCancel` is true, including a withdrawal its provider hasn't paid yet. |
 
 ## Guides

@@ -197,6 +197,37 @@ describe("Earn core client", () => {
     await expect(client.position("position")).rejects.toThrow();
   });
 
+  it("reads customer totals for the days asked, and all time without them", async () => {
+    const fee = { actual: "0.000005", quoted: "0" };
+    const totals = {
+      totalsByToken: [{ tokenMint: "usdc", deposits: "10.5", withdrawals: "0" }],
+      networkFees: { wallet: fee, partner: fee, sponsored: fee },
+      coverage: {
+        unknownAmountCount: 0,
+        quotedFeeCount: 0,
+        unknownFeeCount: 1,
+        undatedFeeCount: 0,
+      },
+    };
+    const transport = vi.fn(async (_path: string, _init?: RequestInit) =>
+      Response.json({ data: totals })
+    );
+    const client = createEarnClient(transport);
+    await expect(client.customerTotals({ from: "2026-12-01", to: "2026-12-22" })).resolves.toEqual(
+      totals
+    );
+    await client.customerTotals({});
+    expect(transport.mock.calls.map(([path]) => path)).toEqual([
+      "/v1/earn/customer-totals?from=2026-12-01&to=2026-12-22",
+      "/v1/earn/customer-totals",
+    ]);
+  });
+
+  it("rejects customer totals that leave out their gaps instead of showing none", async () => {
+    const client = createEarnClient(async () => Response.json({ data: { totalsByToken: [] } }));
+    await expect(client.customerTotals({})).rejects.toThrow();
+  });
+
   it("prepares an owner-signed deposit without submitting or adding credentials", async () => {
     const transport = vi
       .fn()

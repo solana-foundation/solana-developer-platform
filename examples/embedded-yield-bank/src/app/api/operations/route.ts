@@ -1,5 +1,5 @@
 import { loadOperations } from "@server/embedded-yield";
-import { apiErrorResponse, apiSuccessResponse } from "@server/http";
+import { apiErrorResponse, apiSuccessResponse, readInput } from "@server/http";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,9 @@ const idsSchema = z
 /** Operations in flight, read without the rest of the dashboard. */
 export async function GET(request: Request) {
   try {
-    const ids = idsSchema.parse(new URL(request.url).searchParams.get("ids"));
+    const ids = readInput(
+      idsSchema.safeParse(new URL(request.url).searchParams.get("ids"))
+    );
     return apiSuccessResponse({ operations: await loadOperations(ids) });
   } catch (error) {
     return apiErrorResponse(error);

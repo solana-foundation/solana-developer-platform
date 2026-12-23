@@ -35,3 +35,19 @@ export const CUSTOMER_WALLET_COLUMNS = {
   positions: "w-[14%] text-right",
   value: "w-[22%] text-right",
 } as const;
+
+/** The period totals' controls: the presets, then From and To at a toolbar's 30px and 14px. */
+export const CUSTOMER_TOTALS_CONTROLS =
+  "flex flex-wrap items-center gap-x-6 gap-y-4 [--input-height-xl:1.875rem] [--input-text-size-xl:var(--font-size-body)]";
+
+/** From and To: beside each other, each label over its field on a phone and before it from there. */
+export const CUSTOMER_TOTALS_DATES = "grid w-full grid-cols-2 gap-x-6 sm:flex sm:w-auto";
+
+export const CUSTOMER_TOTALS_DAY =
+  "flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2";
+
+/** Settled amounts beside network fees from 56rem of content, one list over the other below. */
+export const CUSTOMER_TOTALS_COLUMNS = "grid min-w-0 gap-x-12 gap-y-6 @4xl:grid-cols-2";
+
+/** The coverage line, in the height its longest text needs, so new dates never move the page. */
+export const CUSTOMER_TOTALS_NOTE = "min-h-20 text-meta text-secondary @4xl:min-h-10";

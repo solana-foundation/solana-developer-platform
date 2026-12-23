@@ -74,6 +74,14 @@ history pages. A finalized receipt that contradicts its build ends the scan as
 `held`, never claimed again; it stays pinned, and
 `PENDING_OWNER_TRANSACTION_POSITIONS` keeps withholding the holding's earnings.
 Neither the cursor nor the lease wakes an execution worker.
+A full pass advances `owner_scan_until_slot` (0329) to the newest slot it
+searched. Use the signature saved with that slot (0342) as the next pass's
+exclusive bound. An older worker can advance either signature alone. Ignore
+a saved head slot if its signature no longer matches the pass in progress.
+`waitsForEarlierDeposit` holds back a withdrawal from discovered shares until
+each earlier deposit scan searches through its slot. Once an attempt has
+`execution_requested_at`, the worker must record or fail the deposit first,
+even while the operation still says `prepared`.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
@@ -160,6 +168,19 @@ Things that will bite:
   authorized. Custody rows carry no owner address and can carry a null or
   sibling project stamp, so either filter drops deposits, and a dropped
   deposit reads as yield.
+- **A period values a movement the way the lifetime ledger does.**
+  `SETTLED_MOVEMENT_SQL` serves both `aggregatePositionLedgers` and
+  `sumCustomerSettlements` (`earn-customer-totals.repository.ts`), and a test
+  holds an open period equal to the lifetime figures. That query reads each
+  position's movements through `CROSS JOIN LATERAL`: row security hides row
+  counts from the planner, and a plain join compared every position with every
+  movement. `sumCustomerNetworkFees` lists each kind of landed transaction by
+  hand, so a new kind joins its `landed` list or its missing fee goes uncounted.
+  Keep the receipt and quote lookups keyed by attempt ID. Under tenant row
+  security, PostgreSQL can otherwise rescan every fee or action per deposit.
+  Without a fee row, a failure needs `TRANSACTION_FAILED` from a receipt.
+  Movements and queued actions store it in `failure_code`. A redemption release
+  uses the matching operation's error and `updated_at` for its current action.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino
@@ -369,6 +390,11 @@ ledger scan. A failed query must not publish healthy zeros. Provider settlement
 holds leave the provider poll/delivery queues and appear in `provider_hold` with
 a persistent `held_count`. A malformed present hold throws; it never reads as
 an absent hold or authorizes automatic settlement.
+
+The `operations` queue includes pinned withdrawals waiting on earlier deposits.
+Their deadline is two hours after `owner_scan_waiting_since` (0340). Keep the
+predicate aligned with the partial index in 0341. A new scan lease never
+restarts the timer.
 
 ## Ramps: status pull queue
 

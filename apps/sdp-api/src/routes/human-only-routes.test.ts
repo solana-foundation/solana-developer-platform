@@ -16,6 +16,7 @@ import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
  */
 const HUMAN_ONLY_PATHS = [/^\/v1\/api-keys(\/|$)/, /^\/v1\/members(\/|$)/, /^\/v1\/projects(\/|$)/];
 const HUMAN_ONLY_ROUTES = new Set([
+  "GET /v1/earn/customer-totals",
   "PATCH /v1/organizations/:orgId",
   "POST /v1/organizations/:orgId/feedback",
   "GET /v1/organizations/:orgId/mainnet-access",
@@ -54,6 +55,7 @@ describe("human-only routes", () => {
       "DELETE /v1/members/me",
       "GET /v1/api-keys",
       "GET /v1/api-keys/:keyId",
+      "GET /v1/earn/customer-totals",
       "GET /v1/members",
       "GET /v1/members/:memberId/api-keys",
       "GET /v1/members/me",

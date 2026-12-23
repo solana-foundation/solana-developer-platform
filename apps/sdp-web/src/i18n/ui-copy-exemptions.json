@@ -160,10 +160,6 @@
     "reason": "Internal API-playground panel identifier; its display label is translated"
   },
   {
-    "candidate": "src/components/network-debug-panel.tsx:48:7:&middot;",
-    "reason": "Decorative typographic separator"
-  },
-  {
     "candidate": "src/flags/index.ts:282:21:Hidden",
     "reason": "Vercel Flags Explorer metadata for operators (flag description and option labels); never rendered in the product UI"
   },
