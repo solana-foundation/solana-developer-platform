@@ -85,11 +85,10 @@ export function prepareWithdrawalOperation(
  * or can no longer be read, means SDP took nothing.
  */
 async function isRefusedSubmission(
-  error: unknown,
+  error: ApiError,
   operationId: string
 ): Promise<boolean> {
-  if (!(error instanceof ApiError && [400, 403, 404].includes(error.status)))
-    return false;
+  if (![400, 403, 404].includes(error.status)) return false;
   try {
     const operations = await getOperations([operationId]);
     return operations.every((operation) => operation.status === "prepared");
@@ -117,7 +116,11 @@ async function submitSaved(
       }
     );
   } catch (error) {
-    if (firstSend && (await isRefusedSubmission(error, action.operationId)))
+    if (
+      firstSend &&
+      error instanceof ApiError &&
+      (await isRefusedSubmission(error, action.operationId))
+    )
       window.localStorage.removeItem(pendingKey);
     throw error;
   }
