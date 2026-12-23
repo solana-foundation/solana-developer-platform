@@ -72,6 +72,15 @@ again for pre-signed mints. A destination receipt costs one finalized transactio
 read only when provider status supplies a candidate signature. Failed static reads
 are never cached.
 
+A position read across many wallets (`readVaultPositionsForOwners`) proves each
+vault's OFT store, escrow and mints once in one `getMultipleAccounts`, reads
+every wallet's associated share account in batches of up to 100 accounts sent
+alongside that proof, and fetches each vault's price once. It counts only the
+associated share account, as the single read does. Measured on mainnet on
+2026-12-22: 20 nOPAL holders took 20 account reads one by one and 2 batched;
+8 nBND holders took 8 and 2. The single read also sends one price request per
+wallet and vault; the batched read sends one per vault.
+
 ## Source references
 
 - [Plume nOPAL Solana integration](https://app.plume.org/docs/developers/integration-guides/nopal#solana-integration)

@@ -3,6 +3,7 @@ import {
   PartialEarnVaultPositionReadError,
   SdpEarnError,
 } from "@sdp/earn/errors";
+import { toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
 import {
   plumeMintStatusSchema,
   plumePriceSchema,
@@ -20,6 +21,9 @@ import type {
   EarnVaultDepositInput,
   EarnVaultDirectProvider,
   EarnVaultOperationRunner,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+  EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
   EarnVaultPositionSnapshot,
   EarnVaultProviderOrderWithdrawProvider,
@@ -41,6 +45,7 @@ import {
   PLUME_LAYERZERO_SEND_PROGRAMS,
   PLUME_PROGRAMS,
   PLUME_VAULTS,
+  type PlumeVaultDeployment,
   plumeVault,
 } from "@sdp/types/plume-programs";
 import { EARN_PROVIDER_DESCRIPTORS } from "@sdp/types/provider-access";
@@ -51,7 +56,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import type { z } from "zod";
-import { readPlumeVault, readPlumeVaults } from "./chain";
+import { readPlumeVault, readPlumeVaults, readPlumeVaultsForOwners } from "./chain";
 import { SdpPlumeError } from "./errors";
 import { assertPlumeOperationActive, withPlumeOperation } from "./operation";
 import { admitPlumeTransaction } from "./plan";
@@ -71,6 +76,10 @@ function amount(value: string, decimals: number, numeric: boolean) {
     throw new SdpPlumeError("INVALID_AMOUNT", "Enter a smaller amount.");
   return { atoms: accepted.baseUnits, text: accepted.canonical };
 }
+
+type ConfiguredHolding = { owner: string } & ReturnType<typeof configuration>;
+
+type PlumePrice = z.output<typeof plumePriceSchema>;
 
 function configuration(ctx: EarnRuntimeContext, reference: string) {
   const scope = currentClusterScope();
@@ -93,6 +102,7 @@ export class PlumeVaultDirectClient
   extends PlumeEarnClient
   implements
     EarnVaultDirectProvider,
+    EarnVaultOwnerBatchProvider,
     EarnVaultProviderOrderWithdrawProvider,
     EarnProviderSettlementProvider,
     EarnProviderRedemptionModesProvider
@@ -271,17 +281,7 @@ export class PlumeVaultDirectClient
         if (state === undefined)
           throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
         if (state.status === "rejected") throw state.reason;
-        const shares = formatDecimalAmount(state.value.shares, vault.shareDecimals);
-        return {
-          providerReference: vault.shareMint,
-          owner: input.owner,
-          cluster: vault.cluster,
-          shares,
-          withdrawableShares: shares,
-          tokenMint: depositMint,
-          shareMint: vault.shareMint,
-          tokenValue: multiplyDecimalAmounts(shares, decimalStringFromNumber(price.price)),
-        };
+        return plumePositionSnapshot(vault, depositMint, input.owner, state.value.shares, price);
       })
     );
 
@@ -299,6 +299,75 @@ export class PlumeVaultDirectClient
     if (firstFailure === undefined) return snapshots;
     if (snapshots.length === 0) throw firstFailure.cause;
     throw new PartialEarnVaultPositionReadError(snapshots, failures);
+  }
+
+  readVaultPositionsForOwners(ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) {
+    return this.run("Plume readVaultPositionsForOwners", () =>
+      this.readVaultPositionsForOwnersInternal(ctx, input)
+    );
+  }
+
+  private async readVaultPositionsForOwnersInternal(
+    ctx: EarnRuntimeContext,
+    input: EarnVaultOwnerPositionsInput
+  ): Promise<EarnVaultOwnerPositionsRead> {
+    if (input.holdings.length === 0) return { snapshots: [], failures: [] };
+    const holdings: ConfiguredHolding[] = [];
+    const configured = input.holdings.map(
+      ({ owner, providerReference }): PromiseSettledResult<number> => {
+        try {
+          const holding = { owner, ...configuration(ctx, providerReference) };
+          return { status: "fulfilled", value: holdings.push(holding) - 1 };
+        } catch (reason) {
+          return { status: "rejected", reason };
+        }
+      }
+    );
+    const priceRequests = new Map<string, Promise<PlumePrice>>();
+    const priceOf = (vault: PlumeVaultDeployment) => {
+      const requested = priceRequests.get(vault.shareMint);
+      if (requested !== undefined) return requested;
+      const request = plumeExecutionRequest(
+        `/vaults/${encodeURIComponent(vault.slug)}/price`,
+        plumePriceSchema
+      );
+      priceRequests.set(vault.shareMint, request);
+      return request;
+    };
+    const first = holdings[0];
+    const [reads, prices] = await Promise.all([
+      first === undefined
+        ? []
+        : readPlumeVaultsForOwners(createClusterRpc(), holdings, first.depositMint),
+      Promise.allSettled(holdings.map(({ vault }) => priceOf(vault))),
+    ]);
+    const results = configured.map((entry): PromiseSettledResult<EarnVaultPositionSnapshot> => {
+      if (entry.status === "rejected") return entry;
+      const { owner, vault, depositMint } = holdings[entry.value];
+      const read = reads[entry.value];
+      const price = prices[entry.value];
+      if (read.status === "rejected") return read;
+      if (price.status === "rejected") return price;
+      try {
+        return {
+          status: "fulfilled",
+          value: plumePositionSnapshot(vault, depositMint, owner, read.value.shares, price.value),
+        };
+      } catch (reason) {
+        return { status: "rejected", reason };
+      }
+    });
+    return toOwnerPositionsRead(
+      input.holdings,
+      results,
+      (snapshot) => snapshot,
+      (cause) =>
+        new SdpPlumeError(
+          "VAULT_UNREADABLE",
+          `Plume could not read any of ${input.holdings.length} requested vault positions`,
+          { cause }
+        )
+    );
   }
 
   readProviderSettlement(
@@ -380,6 +449,26 @@ export class PlumeVaultDirectClient
       });
     }
   }
+}
+
+function plumePositionSnapshot(
+  vault: PlumeVaultDeployment,
+  depositMint: string,
+  owner: string,
+  shareAtoms: bigint,
+  price: PlumePrice
+): EarnVaultPositionSnapshot {
+  const shares = formatDecimalAmount(shareAtoms, vault.shareDecimals);
+  return {
+    providerReference: vault.shareMint,
+    owner,
+    cluster: vault.cluster,
+    shares,
+    withdrawableShares: shares,
+    tokenMint: depositMint,
+    shareMint: vault.shareMint,
+    tokenValue: multiplyDecimalAmounts(shares, decimalStringFromNumber(price.price)),
+  };
 }
 
 async function plumeExecutionRequest<T>(
