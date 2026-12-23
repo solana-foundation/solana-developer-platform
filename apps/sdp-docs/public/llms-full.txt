@@ -2861,6 +2861,10 @@ A `provider_order` stays `settling` until SDP verifies the provider's delivery
 to the owner on chain. Keep polling. An estimate, a reported refund or an
 unrelated balance change doesn't prove delivery.
 
+If the provider can't find the order more than a day after your transfer
+finalizes, `nextAction.reason` says so and SDP checks hourly. Don't resubmit,
+because the assets may already be in the owner's wallet.
+
 ## Refresh and cancel
 
 Owner-signed operations can't be refreshed or revoked. To decline, close the

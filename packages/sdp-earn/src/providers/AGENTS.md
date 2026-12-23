@@ -283,6 +283,14 @@ A pending or recovery-required response must not invent delivery.
 A conflicting identity or finalized amount creates a durable settlement hold;
 automatic provider reads stop until the evidence is investigated. Unknown
 statuses and inaccessible orders remain pending with structured diagnostics.
+If the provider can hide an order from SDP for good, such as another tenant's,
+report it as a `not_visible` observation with its HTTP status. Take that status
+from the order request alone: a failed login must throw. A 404 more than a day
+after source finality makes the order `unreported`, even if an earlier lookup
+found it: it stays open, its operation says so, and checks drop from every
+minute to hourly. A 403 never does. If a 404 only means the provider hasn't indexed the transaction yet, as on
+Plume, return `processing` instead, so an order that is a day old counts as an
+overdue delivery.
 Registry tests refuse to put a deployed provider-order integration on the shelf without this
 observation capability. Keep an unfinished integration off the shelf and undeployed.
 
@@ -382,7 +390,8 @@ Keep provider-specific signing or broadcast orchestration out of the adapter.
   Complete token metadata with no owner credit is a contradiction; omitted token
   metadata or balance ownership stays retryable. Mutable provider identity,
   destination and amount reports remain retryable with diagnostics. Health emits
-  persistent held counts separately from provider poll and delivery lag.
+  persistent held counts separately from provider poll and delivery lag, and
+  unreported counts separately from delivery lag.
   Settlement uses one destination transaction read while delivery is missing,
   then one additional source-status read once a destination is visible (previously
   one read total). Held rows make no further provider or RPC reads. Quote and
