@@ -1,0 +1,575 @@
+/*
+ * The first screen, on paper: the words at the left and the product's own Earn screen in a glass
+ * frame that runs past the right edge; under them the logo strip. On a tablet standing up the
+ * frame moves under the words; a phone, or a screen too short for it, has the words alone.
+ */
+.hero {
+  --t3: round(clamp(24px, 2.3vw, 32px), 1px);
+  --tl: round(clamp(17px, 1.4vw, 20px), 1px);
+  /* the frame's height; its width and the scale of the screen in it follow */
+  --frame: min(clamp(420px, 39vw, 680px), calc(100svh - 290px));
+
+  position: relative;
+  z-index: 2;
+  isolation: isolate;
+  overflow: clip;
+  margin-top: calc(-1 * var(--nav-height));
+  padding-bottom: 32px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.first {
+  position: relative;
+  container-type: inline-size;
+  min-height: 640px;
+  height: calc(100svh - 104px);
+}
+
+.inner {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% + 28px);
+  transform: translateY(-50%);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  align-items: center;
+  gap: clamp(40px, 7vw, 128px);
+}
+
+/* ── the words, each part rising a beat after the one before it ── */
+.words {
+  position: relative;
+  z-index: 1;
+  container-type: inline-size;
+}
+
+.name,
+.title,
+.lede,
+.facts,
+.cta {
+  animation: rise 900ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.words .name {
+  margin-bottom: clamp(14px, 1.4vw, 20px);
+  font: 500 var(--tl) / round(1em, 4px) var(--font);
+  letter-spacing: -0.01em;
+  animation-delay: 80ms;
+}
+
+.words .title {
+  margin-top: -0.04em;
+  font-size: round(clamp(34px, min(6.1vw, 11.4svh, 11.6cqi), 98px), 1px);
+  line-height: round(1.04em, 4px);
+  letter-spacing: -0.04em;
+  animation-duration: 1000ms;
+  animation-delay: 160ms;
+}
+
+/* the phrase in the brand's glass pill: it turns violet as the pill wipes in from the left */
+.pill {
+  position: relative;
+  isolation: isolate;
+  display: inline-block;
+  margin: 0.08em -0.08em 0;
+  padding: 0 0.14em 0.06em;
+  overflow: hidden;
+  border-radius: 0.2em;
+  color: var(--purple);
+  animation: pillInk 900ms var(--micro) 620ms backwards;
+}
+
+.pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: #ffffff03;
+  box-shadow:
+    inset 0 0 0.19em 0.02em #9945ff66,
+    inset 0 0 0.5em #9945ff66,
+    inset 0 0 0.7em #9945ff33;
+  -webkit-mask: linear-gradient(90deg, #000 40%, #0000 60%) 0 0 / 250% 100% no-repeat;
+  mask: linear-gradient(90deg, #000 40%, #0000 60%) 0 0 / 250% 100% no-repeat;
+  transition:
+    background 300ms,
+    box-shadow 300ms;
+  animation: pillWipe 1100ms var(--micro) 620ms backwards;
+}
+
+@media (hover: hover) {
+  .pill:hover::after {
+    background: #ffffff08;
+    box-shadow:
+      inset 0 0 0.19em 0.03em #9945ffa6,
+      inset 0 0 0.5em #9945ff80,
+      inset 0 0 0.7em #9945ff4d;
+  }
+}
+
+.side {
+  margin-top: clamp(24px, 2.4vw, 36px);
+}
+
+.lede {
+  max-width: 27em;
+  font: 400 var(--tl) / round(1.4em, 4px) var(--font);
+  letter-spacing: -0.01em;
+  color: var(--ink2);
+  text-wrap: pretty;
+  animation-delay: 340ms;
+}
+
+.facts {
+  display: flex;
+  gap: clamp(40px, 4.4vw, 72px);
+  max-width: 27em;
+  margin: clamp(24px, 2.2vw, 32px) 0 0;
+  padding: clamp(18px, 1.6vw, 24px) 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  animation-delay: 400ms;
+}
+
+.facts li {
+  display: grid;
+  gap: 4px;
+}
+
+.facts span {
+  font: 400 16px / 20px var(--font);
+  letter-spacing: -0.005em;
+  color: var(--sub);
+}
+
+.facts b {
+  font: 400 round(clamp(24px, 1.85vw, 30px), 1px) / 1.1 var(--font);
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: clamp(36px, 3.6vw, 56px);
+  animation-delay: 440ms;
+}
+
+/* the second action: a hairline instead of a fill */
+.quiet {
+  --button: none;
+  --button-ink: var(--ink);
+  --button-hover: var(--paper2);
+
+  box-shadow: inset 0 0 0 1px #0f0f1324;
+}
+
+/* ── the frame ── */
+.frame {
+  position: relative;
+  box-sizing: border-box;
+  width: calc((var(--frame) - 24px) * 1.1911 + 24px);
+  height: var(--frame);
+  padding: 12px;
+  border-radius: 28px;
+  background: #ffffff99;
+  box-shadow:
+    inset 0 0 0 1px #0f0f1312,
+    0 30px 60px -36px #54238140;
+  animation: frameIn 1200ms cubic-bezier(0.16, 1, 0.3, 1) 700ms backwards;
+}
+
+/* a violet light behind it */
+.frame::before {
+  content: "";
+  position: absolute;
+  inset: -2% -4% -2% -2%;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(160deg, #e8ccff, #c287ff);
+  filter: blur(90px);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+/*
+ * The product's screen, drawn 900px tall and scaled to the frame. It is laid out as wide as the
+ * part of the frame that is on the page, so the edge of the page never cuts a column.
+ */
+.screen {
+  --scale: tan(atan2(var(--frame) - 24px, 900px));
+  --left: calc((100cqw - var(--band)) / 2 + var(--band) * 0.6 + 12px);
+
+  height: 100%;
+  overflow: hidden;
+  border-radius: 17px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #0f0f1314;
+}
+
+.screen > * {
+  width: max(897px, min((var(--frame) - 24px) * 1.1911, 100cqw - var(--left)) / var(--scale));
+  height: 900px;
+  transform: scale(var(--scale));
+  transform-origin: 0 0;
+}
+
+/* ── the logo strip: one line of partners on the move, the customers standing still ── */
+.logos {
+  box-sizing: border-box;
+  height: 104px;
+  border-top: 1px solid var(--line);
+}
+
+.logosInner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.logoGroup {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(20px, 2.4vw, 40px);
+}
+
+.logoGroup + .logoGroup {
+  padding-left: clamp(20px, 2.4vw, 40px);
+  border-left: 1px solid var(--line);
+}
+
+.logoGroup p {
+  width: min-content;
+  font: 400 14px / 18px var(--font);
+  color: var(--sub);
+}
+
+.logoList {
+  display: flex;
+  align-items: center;
+  gap: clamp(20px, 2.4vw, 40px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* every mark in one grey, cut from its own file */
+.logo {
+  display: block;
+  flex: none;
+  background: var(--ink4);
+  -webkit-mask: var(--logo) 50% / contain no-repeat;
+  mask: var(--logo) 50% / contain no-repeat;
+}
+
+/* the list runs twice over, so the loop has no seam */
+.marquee {
+  display: flex;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(90deg, #0000, #000 48px calc(100% - 48px), #0000);
+  mask: linear-gradient(90deg, #0000, #000 48px calc(100% - 48px), #0000);
+}
+
+.marquee .logoList {
+  flex: none;
+  gap: 56px;
+  padding-right: 56px;
+  animation: marquee 36s linear infinite;
+}
+
+.marquee:hover .logoList {
+  animation-play-state: paused;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 22px;
+  }
+}
+
+@keyframes pillInk {
+  from {
+    color: var(--ink);
+  }
+}
+
+@keyframes pillWipe {
+  from {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+}
+
+@keyframes frameIn {
+  from {
+    opacity: 0;
+    translate: 72px 0;
+  }
+}
+
+@keyframes marquee {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+/* a laptop: everything a step closer, so the facts and the buttons stay on the first screen */
+@media (min-width: 1001px) and (max-height: 900px) {
+  .words .name {
+    margin-bottom: 12px;
+  }
+
+  .words .title {
+    font-size: round(clamp(34px, min(5.3vw, 9.4svh, 10.2cqi), 84px), 1px);
+  }
+
+  .side {
+    margin-top: clamp(20px, 1.6vw, 24px);
+  }
+
+  .facts {
+    margin-top: 20px;
+    padding-top: 16px;
+  }
+
+  .cta {
+    margin-top: 28px;
+  }
+}
+
+@media (min-width: 1001px) and (max-width: 1180px) {
+  .logoGroup > .logoList .logo {
+    zoom: 0.86;
+  }
+}
+
+@media (max-width: 1000px) {
+  .first {
+    height: 100svh;
+  }
+
+  .cta {
+    --button-height: 48px;
+    --button-pad: 18px;
+    --button-size: 15px;
+  }
+
+  .logos {
+    height: auto;
+  }
+
+  .logosInner {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .logoGroup {
+    height: 88px;
+  }
+
+  .logoGroup + .logoGroup {
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .logoGroup p {
+    width: 64px;
+  }
+
+  .logoGroup > .logoList {
+    gap: 56px;
+  }
+}
+
+/* a tablet standing up: the frame under the words, running off the right edge */
+@media (max-width: 1000px) and (min-height: 700px), (max-width: 760px) {
+  .inner {
+    display: flex;
+    flex-direction: column;
+    top: 104px;
+    bottom: clamp(28px, 5svh, 64px);
+    transform: none;
+  }
+
+  .row {
+    flex: 1 1 auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    row-gap: clamp(32px, 5svh, 48px);
+  }
+
+  .frame {
+    align-self: stretch;
+    contain: size;
+    width: max(720px, 190%);
+    height: auto;
+    padding: 12px 0 12px 12px;
+    border-radius: 28px 0 0 28px;
+  }
+
+  .screen {
+    --scale: tan(atan2(100cqw - 32px, 1072px));
+    --left: calc((100cqw - var(--band)) / 2 + 12px);
+
+    border-radius: 17px 0 0 17px;
+  }
+
+  .screen > * {
+    width: calc((100cqw - var(--left)) / var(--scale));
+  }
+}
+
+@media (max-width: 760px) {
+  .first {
+    min-height: 0;
+  }
+
+  .cta {
+    --button-height: 52px;
+    --button-pad: 24px;
+    --button-size: 16px;
+  }
+}
+
+/* too short for the frame: the words alone, as tall as they are */
+@media (min-width: 601px) and (max-width: 1000px) and (max-height: 560px),
+  (min-width: 601px) and (max-width: 760px) and (max-height: 699px) {
+  .first {
+    height: auto;
+    min-height: 0;
+  }
+
+  .inner {
+    position: relative;
+    inset: auto;
+    transform: none;
+    padding: 88px 0 40px;
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .frame {
+    display: none;
+  }
+}
+
+/* a phone: the words fill the first screen, the buttons at its foot, the logos right under it */
+@media (max-width: 600px) {
+  .first {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: calc(100svh - 120px);
+  }
+
+  .inner {
+    position: relative;
+    inset: auto;
+    flex: 1 0 auto;
+    padding: 84px 0 clamp(20px, 3svh, 32px);
+  }
+
+  .row {
+    flex: 1 0 auto;
+    grid-template-rows: auto;
+    align-items: stretch;
+  }
+
+  .words,
+  .side {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .frame {
+    display: none;
+  }
+
+  .facts {
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .facts span {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .cta {
+    --button-pad: 20px;
+
+    display: grid;
+    margin-top: auto;
+    padding-top: 36px;
+  }
+
+  .quiet {
+    --button-height: 48px;
+  }
+
+  .logoGroup {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 14px;
+    height: 120px;
+  }
+
+  .logoGroup p {
+    width: auto;
+  }
+
+  .logoGroup > .logoList {
+    justify-content: space-between;
+    gap: 12px;
+    height: 24px;
+  }
+
+  .marquee {
+    align-items: center;
+    height: 38px;
+    margin-inline: calc(50% - 50vw);
+  }
+}
+
+@media (max-width: 380px) {
+  .logoGroup > .logoList .logo {
+    zoom: 0.86;
+  }
+}
+
+@media (max-width: 359px) {
+  .logoGroup > .logoList .logo {
+    zoom: 0.76;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .name,
+  .title,
+  .pill,
+  .pill::after,
+  .lede,
+  .facts,
+  .cta,
+  .frame,
+  .marquee .logoList {
+    animation: none;
+  }
+
+  .marquee {
+    overflow-x: auto;
+  }
+}

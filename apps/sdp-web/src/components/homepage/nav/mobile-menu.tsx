@@ -8,6 +8,9 @@ import styles from "./nav.module.css";
 import { isOwnMenuKey, WIDE_QUERY } from "./nav-panels";
 import type { NavLink } from "./nav-types";
 
+/** How long after the one before it each link comes in, where the menu animates (`glass`). */
+const LINK_STEP_MS = 45;
+
 /**
  * The phone menu: the page while it is open. It takes focus, holds the page still (scroll lock on
  * the root element) and makes the rest of the homepage inert; Escape, a link, or the page growing
@@ -80,13 +83,15 @@ export function MobileMenu({
       aria-label={label}
       hidden={!open}
     >
-      {links.map((link) => (
+      {links.map((link, index) => (
         <a
           key={link.label}
           className={styles.mobileLink}
+          style={{ animationDelay: `${index * LINK_STEP_MS}ms` }}
           href={link.href}
           {...externalLinkProps(link.external)}
           aria-label={link.ariaLabel}
+          aria-current={link.current ? "page" : undefined}
           onClick={() => onClose(true)}
         >
           {link.label}

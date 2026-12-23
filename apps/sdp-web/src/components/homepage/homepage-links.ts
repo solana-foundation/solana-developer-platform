@@ -9,6 +9,23 @@ import { resolveDocsUrl } from "@/lib/docs-url";
 /** Where a signed-in visitor goes instead of the sign-in and sign-up forms. */
 export const DASHBOARD_PATH = "/dashboard";
 
+/** The public pages that share the bar and the footer. */
+export type SitePage = "home" | "earn";
+
+/** The Earn landing page. */
+export const EARN_PAGE_PATH = "/earn";
+
+/**
+ * A homepage section's link, as the shared bar and footer set it.
+ *
+ * @param page - The page the link stands on.
+ * @param section - The section's id on the homepage.
+ * @returns An in-page anchor on the homepage, the section's full path elsewhere.
+ */
+export function homepageSectionHref(page: SitePage, section: string): string {
+  return page === "home" ? `#${section}` : `/#${section}`;
+}
+
 /**
  * Where each section's "more" link opens. Fixed product routes, whatever the signup state: a
  * signed-out visitor is sent through sign-in by the dashboard's own guard.

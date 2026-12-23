@@ -28,13 +28,15 @@ export function NavShell({
   signup,
   signedIn = false,
   brandBadge = null,
+  currentGroup,
+  glass = false,
 }: NavShellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const burgerRef = useRef<HTMLButtonElement>(null);
   const [openPanel, setOpenPanel] = useState<number | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { ground, scrolled } = useNavScroll(rootRef);
-  const here = useScrollSpy();
+  const { ground, scrolled } = useNavScroll(rootRef, glass);
+  const sectionGroup = useScrollSpy();
 
   const closeMobile = useCallback((returnFocus: boolean) => {
     setMobileOpen(false);
@@ -42,7 +44,12 @@ export function NavShell({
   }, []);
 
   return (
-    <div ref={rootRef} className={styles.root} data-homepage-nav data-ground={ground}>
+    <div
+      ref={rootRef}
+      className={cn(styles.root, glass && styles.glass)}
+      data-homepage-nav
+      data-ground={glass && mobileOpen ? "night" : ground}
+    >
       <a className={styles.skip} href="#main">
         {copy.skip}
       </a>
@@ -74,7 +81,7 @@ export function NavShell({
             groups={groups}
             label={copy.primary}
             openIndex={openPanel}
-            here={here}
+            here={currentGroup ?? sectionGroup}
             onOpenChange={setOpenPanel}
           />
           <div className={styles.right}>

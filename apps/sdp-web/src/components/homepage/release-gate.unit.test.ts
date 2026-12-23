@@ -1,10 +1,15 @@
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type GatedSurface, isComingSoon } from "./release-gate";
+import { type GatedSurface, isComingSoon, servesEarnPage } from "./release-gate";
 
-const cases: { channel: SdpReleaseChannel; comingSoon: Record<GatedSurface, boolean> }[] = [
+const cases: {
+  channel: SdpReleaseChannel;
+  earnPage: boolean;
+  comingSoon: Record<GatedSurface, boolean>;
+}[] = [
   {
     channel: "stable",
+    earnPage: false,
     comingSoon: {
       issuance: true,
       markets: true,
@@ -14,6 +19,7 @@ const cases: { channel: SdpReleaseChannel; comingSoon: Record<GatedSurface, bool
   },
   {
     channel: "beta",
+    earnPage: true,
     comingSoon: {
       issuance: true,
       markets: false,
@@ -23,6 +29,7 @@ const cases: { channel: SdpReleaseChannel; comingSoon: Record<GatedSurface, bool
   },
   {
     channel: "experimental",
+    earnPage: true,
     comingSoon: {
       issuance: false,
       markets: false,
@@ -49,4 +56,11 @@ describe("isComingSoon", () => {
       } satisfies Record<GatedSurface, boolean>).toEqual(comingSoon);
     }
   );
+});
+
+describe("servesEarnPage", () => {
+  it.each(cases)("answers $earnPage on the $channel channel", ({ channel, earnPage }) => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", channel);
+    expect(servesEarnPage()).toBe(earnPage);
+  });
 });

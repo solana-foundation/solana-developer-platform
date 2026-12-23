@@ -1,0 +1,338 @@
+{
+  "EarnLanding": {
+    "metadata": {
+      "title": "Solana Earn",
+      "description": "Solana Earn: yield on stablecoins from tokenized assets and curated lending through one API, for your treasury and inside your product."
+    },
+    "sandbox": "Open Earn in the sandbox",
+    "kinds": {
+      "tokenizedAssets": "Tokenized assets",
+      "lending": "Lending"
+    },
+    "console": {
+      "title": "Earn",
+      "tabs": {
+        "strategies": "Strategies",
+        "activity": "Activity",
+        "customers": "Customers",
+        "embed": "Embed"
+      },
+      "updated": "Just now",
+      "totals": {
+        "positions": "Your active positions",
+        "earned": "Earned to date",
+        "available": "Stablecoins to deposit"
+      },
+      "positions": {
+        "title": "Active positions",
+        "list": "List",
+        "breakdown": "Breakdown"
+      },
+      "wallets": {
+        "operations": "Operations wallet",
+        "treasury": "Treasury wallet",
+        "payouts": "Payouts wallet"
+      },
+      "strategies": {
+        "title": "Available strategies",
+        "filter": "Filter",
+        "sort": "Position",
+        "search": "Search strategy or source",
+        "columns": {
+          "strategy": "Strategy",
+          "position": "Your position",
+          "tvl": "TVL",
+          "liquidity": "Liquidity",
+          "usAccess": "US access"
+        },
+        "usAccess": {
+          "excluded": "Excluded",
+          "notReviewed": "Not reviewed"
+        },
+        "deposit": "Deposit"
+      }
+    },
+    "hero": {
+      "name": "Solana Earn",
+      "title": {
+        "lead": "Many ways to earn,",
+        "highlight": "one integration"
+      },
+      "lede": "Your idle stablecoins can earn in tokenized funds, lending markets and vaults, with enterprise controls built in. Connect Solana Earn once, and your own wallets sign every move.",
+      "facts": {
+        "stablecoins": {
+          "label": "Stablecoins",
+          "value": "Any"
+        },
+        "custody": {
+          "label": "Custody",
+          "value": "Yours"
+        },
+        "fees": {
+          "label": "Solana Earn fees",
+          "value": "$0"
+        }
+      },
+      "logos": {
+        "partners": "Strategies from",
+        "customers": "Early customers"
+      }
+    },
+    "why": {
+      "title": "Why Solana Earn",
+      "hub": {
+        "title": "Solana Earn",
+        "body": "Your wallets sign"
+      },
+      "markets": {
+        "tokenizedAssets": "Tokenized assets",
+        "lending": "Lending markets",
+        "vaults": "Vaults",
+        "custom": "Custom"
+      },
+      "reasons": {
+        "coins": {
+          "title": "Earn on idle balances",
+          "body": "The stablecoins you already hold start earning. USDC, USDT, PYUSD, OUSD or any other goes in the same way."
+        },
+        "hub": {
+          "title": "Your wallets, your rules",
+          "body": "Solana Earn never holds the money. Your SDP policies approve every move."
+        },
+        "markets": {
+          "title": "Trusted names, deep liquidity",
+          "body": "WisdomTree, Kamino, Jupiter and Veda, with $1bn+ deposited across the strategies."
+        }
+      }
+    },
+    "useCases": {
+      "title": "Two ways to use Solana Earn",
+      "treasury": {
+        "earned": "Earned to date",
+        "title": "Your idle balance, working",
+        "body": "Move stablecoins from the custody wallets you already run into a strategy.",
+        "link": "Try Treasury in the sandbox"
+      },
+      "embeddedYield": {
+        "earned": "Earned by 1,284 customers",
+        "title": "Savings in your product",
+        "body": "Offer yield inside your platform or wallet, while customers keep custody.",
+        "link": "Try Embedded Yield in the sandbox"
+      }
+    },
+    "deposit": {
+      "title": "How a deposit works",
+      "steps": {
+        "choose": {
+          "lead": "Your app shows strategies",
+          "rest": "your customer can choose from, and who runs each one.",
+          "caption": "Your customer sees what they can choose, inside your app."
+        },
+        "prepare": {
+          "lead": "Solana Earn prepares the deposit",
+          "rest": "into the strategy they pick, ready to sign.",
+          "caption": "An unsigned deposit into the strategy they pick, ready for their signature."
+        },
+        "sign": {
+          "lead": "Your customer signs",
+          "rest": "in their own wallet. The funds never pass through you.",
+          "caption": "In your app, with their own wallet. The funds never pass through you."
+        },
+        "submit": {
+          "lead": "Your product submits it",
+          "rest": "to the network, where it settles in about a second.",
+          "caption": "The signed deposit goes to the network and settles in about a second."
+        },
+        "track": {
+          "lead": "Solana Earn tracks the position",
+          "rest": "and what it earns, for every customer wallet.",
+          "caption": "The balance and what it earns, for every customer wallet."
+        }
+      },
+      "screens": {
+        "app": {
+          "label": "Your app: three strategies your customer can choose from, each with who runs it, and a Start earning button",
+          "title": "Your app",
+          "hint": "Earn on your USDC",
+          "provider": "Run by {provider}",
+          "action": "Start earning"
+        },
+        "prepare": {
+          "label": "Solana Earn prepares a deposit of 250 USDC: the strategy is picked, your policy is checked, the deposit is built, and it waits for the customer's signature",
+          "title": "Solana Earn",
+          "hint": "Deposit of 250.00 USDC",
+          "checks": {
+            "strategy": {
+              "label": "Strategy",
+              "value": "{strategy}"
+            },
+            "policy": {
+              "label": "Your policy",
+              "value": "Within limits"
+            },
+            "deposit": {
+              "label": "Deposit",
+              "value": "Built, unsigned"
+            },
+            "signature": {
+              "label": "Signature",
+              "value": "Ready to sign"
+            }
+          }
+        },
+        "wallet": {
+          "label": "Your customer's wallet asks to approve a deposit of 250 USDC into Kamino Vault USDC",
+          "title": "Your customer's wallet",
+          "action": "Deposit",
+          "amount": "250.00 USDC",
+          "into": "Into",
+          "requestedBy": "Requested by",
+          "approve": "Approve"
+        },
+        "activity": {
+          "label": "Activity: the deposit of 250 USDC into Kamino Vault USDC, deposited",
+          "title": "Activity",
+          "deposits": {
+            "now": "Deposit · Deposited · just now",
+            "earlier": "Deposit · Deposited · Sep 10",
+            "first": "Deposit · Deposited · Sep 8"
+          }
+        },
+        "customers": {
+          "label": "Earn, Customers: customer wallets, open positions, the amount held and your fee earnings",
+          "totals": {
+            "wallets": "Customer wallets",
+            "positions": "Open positions",
+            "held": "Held for customers",
+            "fees": "Fee earnings, last 30 days"
+          }
+        }
+      }
+    },
+    "benefits": {
+      "title": "Earn on your terms",
+      "exit": {
+        "title": "Know your exit before you deposit",
+        "body": "Each strategy shows how fast you can withdraw, before any money moves.",
+        "times": {
+          "instant": "Instant",
+          "nextDay": "T+1 day",
+          "twoDays": "T+2 days"
+        },
+        "upTo": "Up to {amount}",
+        "rest": "The rest",
+        "full": "In full"
+      },
+      "wallets": {
+        "title": "One wallet or many",
+        "body": "Earn and spend from one treasury wallet, or track positions across every customer wallet in your product.",
+        "treasury": "Treasury wallet",
+        "customer": "Customer {number}"
+      },
+      "mix": {
+        "title": "Set your own mix",
+        "body": "Half in tokenized assets and half in lending, or any split you choose."
+      },
+      "products": {
+        "title": "Launch new products",
+        "body": "Offer savings or investments across countries, with full control of the UX/UI.",
+        "savings": "Savings",
+        "investments": "Investments",
+        "earned": "{amount} earned"
+      },
+      "policies": {
+        "title": "Privacy and controls",
+        "body": "Your SDP policies decide who moves funds and how much.",
+        "team": "Treasury team",
+        "limit": "Up to {amount} a day",
+        "through": "Goes through",
+        "approval": "Admin approval"
+      }
+    },
+    "sources": {
+      "title": "Tokenized assets, onchain lending, or both",
+      "year": "a year on an example $2.75M, at",
+      "rateUpTo": "up to {rate}",
+      "mix": {
+        "tokenizedAssets": "Tokenized assets",
+        "lending": "Curated lending",
+        "label": "Share of the balance in tokenized assets, the rest goes to curated lending",
+        "value": "{tokenizedAssets} tokenized assets, {lending} curated lending, about {year} a year"
+      },
+      "columns": {
+        "today": "Today",
+        "idle": "$2.75M idle",
+        "month": "Month {months}"
+      },
+      "note": "The mix is an example, not a forecast. Rates change with the market.",
+      "available": {
+        "title": "Available today",
+        "body": "Tokenized funds and vaults run by professional curators, all through one integration."
+      },
+      "issuing": "Issuing an asset?",
+      "getInTouch": "Get in touch"
+    },
+    "integration": {
+      "title": "Same integration, sandbox to production",
+      "environment": "Environment",
+      "parts": {
+        "title": "Your integration",
+        "part": "Part",
+        "same": "Same",
+        "routes": "Routes under /v1/earn",
+        "flows": "Deposits and withdrawals",
+        "data": "Strategies and positions",
+        "key": "API key",
+        "network": "Network",
+        "balances": "Balances"
+      },
+      "sandbox": {
+        "name": "Sandbox",
+        "column": "In sandbox",
+        "key": "Sandbox",
+        "network": "Devnet",
+        "balances": "Test",
+        "title": "Try it on devnet",
+        "body": "Sandbox keys in minutes. Try every flow on devnet before a real balance moves."
+      },
+      "production": {
+        "name": "Production",
+        "column": "In production",
+        "key": "Production",
+        "network": "Mainnet",
+        "balances": "Real",
+        "title": "Go live",
+        "body": "Switch to production keys and move real balances. Same calls, same policies and limits."
+      }
+    },
+    "contact": {
+      "title": "Planning a larger rollout?",
+      "body": "Talk to us about deployment support for your treasury or your customers.",
+      "open": "Talk to the team",
+      "form": {
+        "title": "Where can we reach you?",
+        "name": "Name",
+        "company": "Company",
+        "email": "Work email",
+        "emailPlaceholder": "you@company.com",
+        "incomplete": "Fill in your name, company and a work email like you@company.com",
+        "failed": "We could not send this. Try again in a few minutes.",
+        "send": "Send",
+        "back": "Back"
+      },
+      "done": {
+        "title": "Thanks, got it",
+        "before": "We will write to",
+        "after": "with times for a call."
+      }
+    },
+    "close": {
+      "title": {
+        "before": "Put idle balances ",
+        "highlight": "to work",
+        "after": " on Solana"
+      },
+      "sub": "While you read this page, the example balance earned a little. Yours can too."
+    }
+  }
+}

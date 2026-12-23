@@ -1,0 +1,210 @@
+/* The page's last paper section; the closing one slides over its foot. */
+.section {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: -32px;
+  padding-block: var(--pad) calc(var(--pad) + 32px);
+  background: var(--paper);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.switch {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: #0f0f130f;
+}
+
+.switch button {
+  padding: 12px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink3);
+  font: 500 16px / 20px var(--font);
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition:
+    background 240ms var(--e),
+    color 240ms var(--e);
+}
+
+.switch button:focus-visible {
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+.switch [aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+@media (hover: hover) {
+  .switch [aria-pressed="false"]:hover {
+    color: var(--ink);
+  }
+}
+
+/* ── the card: the integration's parts, and the words for where it runs ── */
+.card {
+  margin-top: var(--lead);
+}
+
+.name {
+  color: var(--ink);
+  font: 500 16px / 16px var(--font);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  margin-top: 20px;
+  padding-bottom: 10px;
+  color: var(--ink4);
+  font: 500 14px / 16px var(--font);
+}
+
+.card dl {
+  margin: 0;
+}
+
+.same {
+  color: var(--ink4);
+}
+
+.chip {
+  margin-block: -5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #14f1951f;
+  color: #0a7954;
+}
+
+.card[data-environment="production"] .chip {
+  animation: light 700ms var(--e);
+}
+
+@keyframes light {
+  30% {
+    background: #14f1954d;
+  }
+}
+
+/* ── two values in one place, one crossing over into the other ── */
+.swap {
+  position: relative;
+  display: grid;
+}
+
+.swap > div {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  filter: blur(6px);
+  transform: translateY(0.4em);
+  transition:
+    opacity 200ms var(--e),
+    transform 200ms var(--e),
+    filter 200ms var(--e),
+    visibility 0s 200ms;
+}
+
+.swap > [data-current="true"] {
+  opacity: 1;
+  visibility: visible;
+  filter: none;
+  transform: none;
+  transition:
+    opacity 380ms var(--e) 140ms,
+    transform 380ms var(--e) 140ms,
+    filter 380ms var(--e) 140ms;
+}
+
+/* a value is as wide as the one showing, so its chip hugs it; the words keep the taller one's room */
+.value {
+  display: inline-grid;
+  justify-items: end;
+  white-space: nowrap;
+}
+
+.value > [data-current="false"] {
+  position: absolute;
+  right: 0;
+}
+
+.chip > [data-current="false"] {
+  right: 10px;
+}
+
+@media (min-width: 761px) {
+  .card {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+  }
+
+  .card > :first-child {
+    padding-bottom: clamp(20px, 2.6vw, 36px);
+  }
+}
+
+@media (min-width: 1001px) {
+  .card > :first-child {
+    padding-bottom: 28px;
+  }
+}
+
+.card > :last-child {
+  padding-right: clamp(24px, 4vw, 64px);
+}
+
+.card > :last-child p {
+  margin-top: 16px;
+  text-wrap: pretty;
+}
+
+@media (max-width: 1000px) {
+  .columns {
+    margin-top: 32px;
+    padding-bottom: 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  .switch {
+    display: flex;
+    width: 100%;
+  }
+
+  .switch button {
+    flex: auto;
+    padding-inline: 10px;
+    font-size: 15px;
+  }
+
+  .columns {
+    gap: 8px;
+    font-size: 13px;
+    line-height: 12px;
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swap > div,
+  .swap > [data-current="true"] {
+    transition: none;
+  }
+
+  .card[data-environment="production"] .chip {
+    animation: none;
+  }
+}

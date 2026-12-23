@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { SDP_GITHUB_REPO_URL, SDP_TERMS_PATH } from "@sdp/types/site";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import type { HomepageLinks } from "./homepage-links";
+import type { HomepageLinks, SitePage } from "./homepage-links";
 
 vi.mock("@/i18n/server", async () => {
   const { getMessages } = await import("@/i18n/messages");
@@ -26,10 +26,20 @@ const links: HomepageLinks = {
   llms: "https://docs.example/docs/ai/llms.txt",
 };
 
-async function renderFooter() {
-  const html = renderToStaticMarkup(await HomepageFooter({ links }));
+async function renderFooter(page: SitePage = "home") {
+  const html = renderToStaticMarkup(await HomepageFooter({ page, links }));
   return new DOMParser().parseFromString(html, "text/html");
 }
+
+function listedLinks(doc: Document) {
+  return Object.fromEntries(
+    Array.from(doc.querySelectorAll("li a")).map((a) => [a.textContent, a.getAttribute("href")])
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("HomepageFooter", () => {
   it("is the page's footer on the night ground", async () => {
@@ -53,11 +63,8 @@ describe("HomepageFooter", () => {
   });
 
   it("points every link at a real target", async () => {
-    const doc = await renderFooter();
-    const hrefs = Object.fromEntries(
-      Array.from(doc.querySelectorAll("li a")).map((a) => [a.textContent, a.getAttribute("href")])
-    );
-    expect(hrefs).toEqual({
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
+    expect(listedLinks(await renderFooter())).toEqual({
       Issuance: "#issuance",
       Payments: "#payments",
       Markets: "#markets",
@@ -67,6 +74,24 @@ describe("HomepageFooter", () => {
       GitHub: SDP_GITHUB_REPO_URL,
       Partners: "#stack",
       Builders: "#builders",
+    });
+  });
+
+  it("links the Earn page in place of Markets where the deployment serves it", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
+    const listed = listedLinks(await renderFooter());
+    expect(listed["Solana Earn"]).toBe("/earn");
+    expect(listed).not.toHaveProperty("Markets");
+  });
+
+  it("leads back to the homepage's sections from the Earn page", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
+    expect(listedLinks(await renderFooter("earn"))).toMatchObject({
+      Issuance: "/#issuance",
+      Payments: "/#payments",
+      Interfaces: "/#interfaces",
+      Partners: "/#stack",
+      Builders: "/#builders",
     });
   });
 

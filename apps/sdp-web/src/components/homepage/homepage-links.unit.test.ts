@@ -4,6 +4,7 @@ import { SIGN_IN_PATH } from "@/lib/clerk-config";
 import {
   DASHBOARD_PATH,
   externalLinkProps,
+  homepageSectionHref,
   resolveHomepageLinks,
   waitlistHref,
 } from "./homepage-links";
@@ -63,6 +64,13 @@ describe("resolveHomepageLinks", () => {
     const links = resolveHomepageLinks({ openSignup: true, ...labels });
 
     expect(links.llms).toBe("https://preview.example/docs/ai/llms.txt");
+  });
+});
+
+describe("homepageSectionHref", () => {
+  it("stays on the homepage and leads back to it from another page", () => {
+    expect(homepageSectionHref("home", "payments")).toBe("#payments");
+    expect(homepageSectionHref("earn", "payments")).toBe("/#payments");
   });
 });
 

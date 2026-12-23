@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { prerender } from "react-dom/static";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as i18nServer from "@/i18n/server";
+import { EnglishI18n, translateEnglish } from "@/test/i18n";
+import { LAYOUT_SHARE_IMAGES, layoutMetadata } from "@/test/layout-metadata";
+import EarnPage, { generateMetadata } from "./page";
+
+vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: null }) }));
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
+vi.mock("@/flags", () => ({
+  betaLabel: async () => false,
+  homepageOpenSignup: async () => true,
+  sandboxOnBeta: async () => false,
+}));
+
+async function renderPage(): Promise<Document> {
+  const { prelude } = await prerender(<EnglishI18n>{await EarnPage()}</EnglishI18n>);
+  return new DOMParser().parseFromString(await new Response(prelude).text(), "text/html");
+}
+
+beforeEach(() => {
+  vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
+  vi.spyOn(i18nServer, "getTranslations").mockResolvedValue(translateEnglish);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("EarnPage", () => {
+  it("does not exist on a deployment that does not run Earn", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
+    await expect(EarnPage()).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  it("reads as one h1 and a h2 for each section", async () => {
+    const doc = await renderPage();
+    const headings = Array.from(doc.querySelectorAll("main h1, main h2"));
+    expect(headings.map((heading) => heading.tagName)).toEqual(["H1", ...Array(6).fill("H2")]);
+    expect(headings.slice(1).map((h2) => h2.querySelector(".sr-only")?.textContent)).toEqual([
+      translateEnglish("EarnLanding.why.title"),
+      translateEnglish("EarnLanding.useCases.title"),
+      translateEnglish("EarnLanding.benefits.title"),
+      translateEnglish("EarnLanding.sources.title"),
+      translateEnglish("EarnLanding.integration.title"),
+      "Put idle balances to work on Solana",
+    ]);
+  });
+
+  it("has a target for every link into itself", async () => {
+    const doc = await renderPage();
+    const anchors = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'));
+    expect(anchors.length).toBeGreaterThan(0);
+    for (const { hash } of anchors) expect(doc.querySelector(hash), hash).not.toBeNull();
+  });
+
+  it("ships every picture it shows", async () => {
+    const markup = (await renderPage()).documentElement.outerHTML;
+    const pictures = new Set(markup.match(/\/earn-landing\/[\w./-]+/g));
+    expect(pictures.size).toBeGreaterThan(0);
+    for (const picture of pictures) {
+      expect(existsSync(path.join(process.cwd(), "public", picture)), picture).toBe(true);
+    }
+  });
+});
+
+describe("Earn page metadata", () => {
+  it("has its own title and description, in the page, the card and the share", async () => {
+    const metadata = await generateMetadata(
+      { searchParams: Promise.resolve({}) },
+      layoutMetadata()
+    );
+    const words = {
+      title: translateEnglish("EarnLanding.metadata.title"),
+      description: translateEnglish("EarnLanding.metadata.description"),
+    };
+    expect(metadata).toMatchObject({
+      ...words,
+      openGraph: { ...words, images: LAYOUT_SHARE_IMAGES.openGraph },
+      twitter: { ...words, images: LAYOUT_SHARE_IMAGES.twitter },
+    });
+  });
+
+  it("names production's page as the one to list, whichever deployment serves it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SDP_WEB_URL", "https://platform-devnet.solana.com");
+    const { alternates } = await generateMetadata(
+      { searchParams: Promise.resolve({}) },
+      layoutMetadata()
+    );
+    expect(alternates?.canonical).toBe("https://platform.solana.com/earn");
+  });
+});

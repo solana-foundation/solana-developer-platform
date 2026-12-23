@@ -1,0 +1,66 @@
+import { DEFAULT_SDP_WEB_URL } from "@sdp/types/site";
+import type { Metadata, ResolvingMetadata } from "next";
+import { notFound } from "next/navigation";
+import { BenefitsSection } from "@/components/earn-landing/benefits-section";
+import { ContactProvider } from "@/components/earn-landing/contact/contact-provider";
+import styles from "@/components/earn-landing/earn-landing.module.css";
+import { HeroSection } from "@/components/earn-landing/hero-section";
+import { IntegrationSection } from "@/components/earn-landing/integration-section";
+import { earnSandboxLink } from "@/components/earn-landing/sandbox-link";
+import { SourcesSection } from "@/components/earn-landing/sources-section";
+import { StickyLink } from "@/components/earn-landing/sticky-link";
+import { UseCasesSection } from "@/components/earn-landing/use-cases-section";
+import { WhySection } from "@/components/earn-landing/why-section";
+import { EARN_PAGE_PATH } from "@/components/homepage/homepage-links";
+import { publicPageMetadata } from "@/components/homepage/page-metadata";
+import { servesEarnPage } from "@/components/homepage/release-gate";
+import { loadHomepageLinks, SiteFrame } from "@/components/homepage/site-frame";
+import { Close } from "@/components/homepage/start/close";
+import { getTranslations } from "@/i18n/server";
+
+export async function generateMetadata(
+  _props: { searchParams: Promise<Record<string, string | string[] | undefined>> },
+  parent: ResolvingMetadata
+): Promise<Metadata> {
+  const t = await getTranslations();
+  const metadata = await publicPageMetadata(parent, {
+    title: t("EarnLanding.metadata.title"),
+    description: t("EarnLanding.metadata.description"),
+  });
+  // The hosted sandbox serves this page too, so search engines are told which one to list.
+  return {
+    ...metadata,
+    alternates: { canonical: `${DEFAULT_SDP_WEB_URL}${EARN_PAGE_PATH}` },
+  };
+}
+
+/** Solana Earn's landing page. A deployment that does not run Earn has no such page. */
+export default async function EarnPage() {
+  if (!servesEarnPage()) notFound();
+  const [t, links] = await Promise.all([getTranslations(), loadHomepageLinks()]);
+  const sandbox = earnSandboxLink(links, t("EarnLanding.sandbox"));
+
+  return (
+    <SiteFrame page="earn" links={links} className={styles.page}>
+      <ContactProvider>
+        <HeroSection links={links} />
+        <WhySection />
+        <UseCasesSection links={links} />
+        <BenefitsSection />
+        <SourcesSection links={links} />
+        <IntegrationSection />
+        <StickyLink link={sandbox} />
+      </ContactProvider>
+      <Close
+        look="earn"
+        title={{
+          before: t("EarnLanding.close.title.before"),
+          highlight: t("EarnLanding.close.title.highlight"),
+          after: t("EarnLanding.close.title.after"),
+        }}
+        sub={t("EarnLanding.close.sub")}
+        door={sandbox}
+      />
+    </SiteFrame>
+  );
+}

@@ -3,6 +3,7 @@
 import { useReducedMotion } from "motion/react";
 import { useRef } from "react";
 import { useLazyScene } from "@/lib/use-scene-active";
+import type { CloseLook } from "./close-light";
 import styles from "./start.module.css";
 import { StartMark } from "./start-mark";
 
@@ -11,7 +12,7 @@ import { StartMark } from "./start-mark";
  * then and wherever WebGL is missing or lost. The light keeps its headline (`data-light-clearing`
  * in the same section) on clean ground.
  */
-export function StartLight() {
+export function StartLight({ look }: { look: CloseLook }) {
   const reducedMotion = useReducedMotion() ?? false;
   const hostRef = useRef<HTMLDivElement>(null);
 
@@ -22,6 +23,7 @@ export function StartLight() {
       const copy = host?.closest("section")?.querySelector<HTMLElement>("[data-light-clearing]");
       if (!host || !copy) return null;
       return createCloseLight({
+        look,
         host,
         copy,
         canvasClassName: styles.lightCanvas,

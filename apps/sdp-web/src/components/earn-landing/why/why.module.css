@@ -1,0 +1,351 @@
+/* The dark sheet under the first screen: the drawing at the left, its three reasons at the right. */
+.section {
+  position: relative;
+  z-index: 2;
+  margin-top: calc(-1 * var(--sheet));
+  padding-block: var(--pad) calc(var(--pad) + var(--sheet));
+  border-radius: var(--sheet) var(--sheet) 0 0;
+  background:
+    radial-gradient(58% 78% at 100% 0, #54238173, #54238100),
+    radial-gradient(44% 56% at 0 100%, #54238133, #54238100), #0a090d;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 560px) minmax(0, 470px);
+  justify-content: space-between;
+  gap: clamp(40px, 6vw, 96px);
+  margin-top: clamp(32px, 3vw, 48px);
+}
+
+/* ── the drawing: coins, Solana Earn and markets, one under another, lines across the gaps ── */
+.drawing {
+  --gap: 8px;
+  --fall: clamp(40px, 4vw, 56px);
+
+  display: grid;
+  grid-template-rows: auto minmax(var(--fall), 1fr) auto minmax(var(--fall), 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+.drawing b {
+  white-space: nowrap;
+}
+
+.coins,
+.hub,
+.markets {
+  opacity: 0.4;
+  transition: opacity 400ms;
+}
+
+.coins,
+.markets {
+  display: flex;
+  gap: var(--gap);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drawing li {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 12px;
+  border-radius: 16px;
+  background: #ffffff0a;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+  backdrop-filter: blur(8px);
+}
+
+.markets li {
+  padding-inline: 8px;
+}
+
+.drawing li b {
+  font: 500 15px / 24px var(--font);
+  letter-spacing: -0.01em;
+}
+
+.coins :is(img, i) {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+/* a coin with no mark of its own: its letter */
+.coins i {
+  border-radius: 50%;
+  background: #ffffff1f;
+  font: 500 12px / 24px var(--font);
+  text-align: center;
+}
+
+.hub {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: clamp(28px, 2.8vw, 42px) clamp(40px, 4.4vw, 68px);
+  border-radius: 999px;
+  background: #ffffff03;
+  box-shadow:
+    inset 0 0 8px 1px #9945ff66,
+    inset 0 0 20px #9945ff66,
+    inset 0 0 30px #9945ff33;
+}
+
+.hub span {
+  font: 500 14px / 20px var(--font);
+  color: var(--sub-n);
+}
+
+/* the part a reason is about is lit, the rest stays dim */
+.drawing[data-lit="coins"] .coins,
+.drawing[data-lit="hub"] .hub,
+.drawing[data-lit="markets"] .markets {
+  opacity: 1;
+}
+
+.drawing[data-lit="hub"] .hub {
+  box-shadow:
+    inset 0 0 8px 2px #9945ffa6,
+    inset 0 0 22px #9945ff80,
+    inset 0 0 34px #9945ff4d,
+    0 0 60px #9945ff33;
+}
+
+/* half a gap wider at each side, so even shares of it are the boxes' middles; as tall as the row,
+   without giving the row its height */
+.toHub,
+.toMarkets,
+.toMarketsColumn {
+  --line: #ffffff38;
+  --dot: #4e4d54;
+  --glow: none;
+
+  width: calc(100% + var(--gap));
+  height: 0;
+  min-height: 100%;
+  overflow: visible;
+  fill: none;
+  pointer-events: none;
+}
+
+.drawing[data-lit="hub"] > svg {
+  --dot: #9c9ba1;
+}
+
+.drawing[data-lit="coins"] .toHub,
+.drawing[data-lit="markets"] :is(.toMarkets, .toMarketsColumn) {
+  --line: #9945ffa6;
+  --dot: #c287ff;
+  --glow: drop-shadow(0 0 5px #b570ffb3);
+}
+
+.toMarketsColumn {
+  display: none;
+}
+
+.drawing stop {
+  stop-color: var(--line);
+  transition: stop-color 400ms;
+}
+
+.line {
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.dot {
+  fill: var(--dot);
+  filter: var(--glow);
+  opacity: 0;
+  transition: fill 400ms;
+  animation: flow 4400ms linear infinite;
+}
+
+.section[data-loops="off"] .dot {
+  animation-play-state: paused;
+}
+
+/* a dot leaves one box, crosses at one speed and slows into the next, then waits for its turn */
+@keyframes flow {
+  0% {
+    offset-distance: 10%;
+    opacity: 0;
+    animation-timing-function: ease-in;
+  }
+
+  9% {
+    offset-distance: 24%;
+    opacity: 1;
+    animation-timing-function: linear;
+  }
+
+  31% {
+    offset-distance: 76%;
+    opacity: 1;
+    animation-timing-function: ease-out;
+  }
+
+  37%,
+  100% {
+    offset-distance: 90%;
+    opacity: 0;
+  }
+}
+
+/* ── the reasons ── */
+.reasons {
+  display: grid;
+  align-content: space-between;
+  gap: clamp(36px, 3.4vw, 52px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reasons button {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  padding: 28px 0 0;
+  border: 0;
+  border-top: 1px solid #ffffff24;
+  background: none;
+  color: #fbfaf966;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 400ms;
+}
+
+.reasons button:focus-visible {
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+
+.reasons span {
+  color: #fbfaf94d;
+  text-wrap: pretty;
+  transition: color 400ms;
+}
+
+.reasons [aria-current="true"] {
+  color: var(--night-ink);
+}
+
+.reasons [aria-current="true"] span {
+  color: var(--sub-n);
+}
+
+/* the line over the reason fills as its turn runs out, and stays full on one the reader picked */
+.reasons button::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  border-radius: 1px;
+  background: #b570ff;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+.reasons [aria-current="true"]::before {
+  transform: none;
+}
+
+.reasons[data-playing="true"] [aria-current="true"]::before {
+  animation: fill var(--turn) linear;
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (min-width: 1001px) and (max-width: 1180px) {
+  .row {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .drawing li b {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drawing li {
+    padding-block: 14px;
+  }
+
+  .drawing li b {
+    font-size: 16px;
+  }
+
+  .hub {
+    padding: clamp(20px, 2vw, 28px) clamp(28px, 3vw, 44px);
+  }
+
+  .reasons {
+    gap: clamp(24px, 2.4vw, 32px);
+  }
+
+  .reasons button {
+    gap: 10px;
+    padding-top: 22px;
+  }
+}
+
+/* a phone: the coins stacked, the markets in a column under one line */
+@media (max-width: 760px) {
+  .drawing {
+    --gap: 6px;
+  }
+
+  .coins li {
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 4px;
+  }
+
+  .markets {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .toMarkets {
+    display: none;
+  }
+
+  .toMarketsColumn {
+    display: block;
+  }
+}
+
+@media (max-width: 600px) {
+  .reasons span {
+    max-width: 38ch;
+    font-size: 15px;
+    line-height: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot {
+    animation: none;
+  }
+}

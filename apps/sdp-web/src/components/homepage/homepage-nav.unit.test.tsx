@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 import { getMessages } from "@/i18n/messages";
 import { translate } from "@/i18n/translate";
 import { EnglishI18n } from "@/test/i18n";
-import type { HomepageLinks } from "./homepage-links";
+import type { HomepageLinks, SitePage } from "./homepage-links";
 import { HomepageNav } from "./homepage-nav";
 import { pickGround } from "./nav/use-nav-scroll";
 
@@ -39,8 +39,12 @@ const openLinks: HomepageLinks = {
   sandbox: { href: "/sign-up", label: "Create account", external: false },
 };
 
-async function renderNav(links: HomepageLinks) {
-  render(await HomepageNav({ links }), { wrapper: EnglishI18n });
+async function renderNav(links: HomepageLinks, page: SitePage = "home") {
+  return render(await HomepageNav({ page, links }), { wrapper: EnglishI18n });
+}
+
+function hrefsIn(container: HTMLElement, id: string) {
+  return Array.from(container.querySelectorAll(`#${id} a`)).map((a) => a.getAttribute("href"));
 }
 
 beforeEach(() => {
@@ -49,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   document.documentElement.style.overflow = "";
 });
 
@@ -117,11 +122,10 @@ describe("HomepageNav", () => {
   });
 
   it("points the panels at the in-page sections and the docs", async () => {
-    const { container } = render(await HomepageNav({ links: openLinks }), { wrapper: EnglishI18n });
-    const hrefs = (id: string) =>
-      Array.from(container.querySelectorAll(`#${id} a`)).map((a) => a.getAttribute("href"));
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
+    const { container } = await renderNav(openLinks);
 
-    expect(hrefs("homepage-nav-platform")).toEqual([
+    expect(hrefsIn(container, "homepage-nav-platform")).toEqual([
       "#issuance",
       "#payments",
       "#markets",
@@ -131,13 +135,41 @@ describe("HomepageNav", () => {
       "/sign-up",
     ]);
     expect(screen.getByRole("link", { name: t("Homepage.nav.platform.sandbox") })).toBeTruthy();
-    const docs = hrefs("homepage-nav-docs");
+    const docs = hrefsIn(container, "homepage-nav-docs");
     expect(docs.slice(0, 3)).toEqual([openLinks.docs, openLinks.openapi, openLinks.llms]);
     expect(docs).toContain("/sign-in");
   });
 
+  it("links the Earn page in place of Markets where the deployment serves it", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
+    const { container } = await renderNav(openLinks);
+
+    const platform = hrefsIn(container, "homepage-nav-platform");
+    expect(platform).toContain("/earn");
+    expect(platform).not.toContain("#markets");
+    expect(container.querySelector("[aria-current]")).toBeNull();
+  });
+
+  it("names the Earn page as the current one, and leads back to the homepage's sections", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
+    const { container } = await renderNav(openLinks, "earn");
+
+    expect(hrefsIn(container, "homepage-nav-platform")).toEqual([
+      "/#issuance",
+      "/#payments",
+      "/earn",
+      "/#stack",
+      "/#interfaces",
+      "/#network",
+      "/sign-up",
+    ]);
+    // once in the panel, once in the phone menu
+    const current = Array.from(container.querySelectorAll('[aria-current="page"]'));
+    expect(current.map((link) => link.getAttribute("href"))).toEqual(["/earn", "/earn"]);
+  });
+
   it("leaves Builders out of the bar; the footer keeps it", async () => {
-    const { container } = render(await HomepageNav({ links: openLinks }), { wrapper: EnglishI18n });
+    const { container } = await renderNav(openLinks);
     expect(container.querySelector("#homepage-nav-builders")).toBeNull();
     expect(screen.queryByRole("button", { name: "Builders" })).toBeNull();
     expect(container.querySelector('a[href="#builders"]')).toBeNull();
@@ -243,6 +275,12 @@ describe("pickGround", () => {
     section("night", 100, 900);
     expect(pickGround(null, 500)).toBe("night");
     expect(pickGround(null, 50)).toBe("paper");
+  });
+
+  it("takes the later of two sections that overlap, the one on top", () => {
+    section("paper", 0, 500);
+    section("night", 468, 900);
+    expect(pickGround(null, 480)).toBe("night");
   });
 
   it("counts a section without the mark as paper", () => {

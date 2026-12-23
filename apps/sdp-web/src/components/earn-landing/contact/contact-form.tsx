@@ -1,0 +1,109 @@
+"use client";
+
+import { cn } from "@sdp/ui/cn";
+import { type ComponentProps, type RefObject, useId, useRef, useState, useTransition } from "react";
+import page from "@/components/earn-landing/earn-landing.module.css";
+import { useTranslations } from "@/i18n/provider";
+import { useZodForm } from "@/lib/use-zod-form";
+import styles from "./contact.module.css";
+import { CONTACT_SCHEMA, sendContactRequest } from "./contact-request";
+
+function Field({ label, className, ...input }: { label: string } & ComponentProps<"input">) {
+  return (
+    <label className={className}>
+      <span>{label}</span>
+      <input {...input} />
+    </label>
+  );
+}
+
+/** The contact card's fields. One line under them says what is missing or that a send failed. */
+export function ContactForm({
+  firstField,
+  onSent,
+  onBack,
+}: {
+  firstField: RefObject<HTMLInputElement | null>;
+  onSent: (email: string) => void;
+  onBack: () => void;
+}) {
+  const t = useTranslations();
+  const form = useZodForm(CONTACT_SCHEMA, { name: "", company: "", email: "" });
+  const [sending, startSend] = useTransition();
+  const [failed, setFailed] = useState(false);
+  const element = useRef<HTMLFormElement>(null);
+  const errorId = useId();
+
+  const incomplete = Object.keys(form.errors).length > 0;
+
+  const submit = () => {
+    setFailed(false);
+    const parsed = form.validate();
+    if (!parsed.ok) {
+      // The errors render before the next frame, which is when the first marked field exists.
+      requestAnimationFrame(() =>
+        element.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus()
+      );
+      return;
+    }
+    startSend(async () => {
+      if (await sendContactRequest(parsed.data)) onSent(parsed.data.email);
+      else setFailed(true);
+    });
+  };
+
+  const field = (name: keyof typeof form.values) => ({
+    name,
+    label: t(`EarnLanding.contact.form.${name}`),
+    value: form.values[name],
+    onChange: (event: { target: HTMLInputElement }) => form.setField(name, event.target.value),
+    disabled: sending,
+    "aria-invalid": form.errors[name] !== undefined,
+    "aria-describedby": form.errors[name] === undefined ? undefined : errorId,
+  });
+
+  return (
+    <form
+      ref={element}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !sending) onBack();
+      }}
+    >
+      <h3 className={page.itemTitle}>{t("EarnLanding.contact.form.title")}</h3>
+      <div className={styles.fields}>
+        <Field ref={firstField} type="text" autoComplete="name" {...field("name")} />
+        <Field type="text" autoComplete="organization" {...field("company")} />
+        <Field
+          className={styles.wide}
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          autoCapitalize="off"
+          spellCheck={false}
+          placeholder={t("EarnLanding.contact.form.emailPlaceholder")}
+          {...field("email")}
+        />
+      </div>
+      {incomplete || failed ? (
+        <p id={errorId} role="alert" className={cn(page.text, styles.error)}>
+          {t(
+            incomplete ? "EarnLanding.contact.form.incomplete" : "EarnLanding.contact.form.failed"
+          )}
+        </p>
+      ) : null}
+      <div className={styles.actions}>
+        <button type="submit" className={cn(page.button, styles.go)} disabled={sending}>
+          {t("EarnLanding.contact.form.send")}
+        </button>
+        <button type="button" className={styles.back} disabled={sending} onClick={onBack}>
+          {t("EarnLanding.contact.form.back")}
+        </button>
+      </div>
+    </form>
+  );
+}

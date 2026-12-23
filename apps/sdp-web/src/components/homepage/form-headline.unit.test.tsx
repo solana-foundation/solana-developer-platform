@@ -65,6 +65,25 @@ describe("FormHeadline", () => {
     expect(heading.dataset.state).toBe("solid");
   });
 
+  it("blooms once, for as long as its last letter takes, and then sets", () => {
+    render(<FormHeadline parts={["Hello"]} motion="bloom" stagger={30} start />);
+    const heading = screen.getByRole("heading", { level: 2 });
+
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(heading.dataset.state).toBe("bloom");
+    /* the fifth letter starts at 120ms and takes a second */
+    act(() => {
+      vi.advanceTimersByTime(1119);
+    });
+    expect(heading.dataset.state).toBe("bloom");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(heading.dataset.state).toBe("solid");
+  });
+
   it("stays hidden until started", () => {
     render(<FormHeadline parts={["Hello"]} start={false} />);
     act(() => {

@@ -1,0 +1,43 @@
+.sticky {
+  --button-height: 44px;
+  --button-pad: 21px;
+  --button-size: 15px;
+
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 40;
+  box-shadow:
+    0 0 0 1px #ffffff2e,
+    0 14px 34px -14px #0f0f1399;
+}
+
+/* below the screen's edge until it is wanted */
+.sticky[data-shown="false"] {
+  visibility: hidden;
+  transform: translateY(calc(100% + 40px));
+  transition:
+    transform 360ms var(--e),
+    visibility 0s 360ms;
+}
+
+.sticky[data-shown="true"] {
+  transition: transform 360ms var(--e);
+}
+
+/* a wide page has the bar's button in reach, and the open phone menu has its own */
+@media (min-width: 1181px) {
+  .sticky[data-shown] {
+    display: none;
+  }
+}
+
+:root:has(nav[data-open="true"]) .sticky {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sticky[data-shown] {
+    transition: none;
+  }
+}

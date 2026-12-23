@@ -4,7 +4,7 @@ import { type ComponentPropsWithoutRef, useEffect, useRef, useState } from "reac
 import { watchActive } from "@/lib/use-scene-active";
 
 /**
- * The close's section element. Its CSS loops (the pill's breath, the mark's drift) run only while
+ * A section with CSS loops (the close's breathing pill and drifting mark). They run only while
  * `data-loops="on"`: the section is near the screen and the tab is visible.
  */
 export function LoopGate(props: ComponentPropsWithoutRef<"section">) {

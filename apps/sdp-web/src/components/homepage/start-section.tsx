@@ -1,48 +1,27 @@
-import { cn } from "@sdp/ui/cn";
 import { getTranslations } from "@/i18n/server";
-import { FormHeadline } from "./form-headline";
-import shared from "./homepage.module.css";
 import type { HomepageLinks } from "./homepage-links";
-import { Rise } from "./rise";
-import { LoopGate } from "./start/loop-gate";
-import styles from "./start/start.module.css";
-import { StartDoor } from "./start/start-door";
-import { StartLight } from "./start/start-light";
+import { Close } from "./start/close";
 
-/** The close: the last headline, the Solana mark in light, and the sign-up door across the page. */
+/** The homepage's close: the last headline, the Solana mark in light, and the sign-up door. */
 export async function StartSection({ links }: { links: HomepageLinks }) {
   const t = await getTranslations();
 
   return (
-    <LoopGate id="start" data-ground="night" className={cn(shared.night, styles.section)}>
-      <StartLight />
-      <div className={cn(shared.wrap, styles.inner)}>
-        <Rise index={0} className={styles.text} data-light-clearing>
-          <FormHeadline
-            as="h2"
-            className={styles.title}
-            parts={[
-              t("Homepage.start.titleBefore"),
-              { text: t("Homepage.start.titleHighlight"), className: styles.pill },
-              t("Homepage.start.titleAfter"),
-            ]}
-          />
-          <p className={styles.sub}>{t("Homepage.start.sub")}</p>
-        </Rise>
-        <Rise index={1} className={styles.doorRise}>
-          {/* the note promises devnet keys, which the waitlist cannot give */}
-          <StartDoor
-            signup={
-              links.sandbox.external
-                ? links.sandbox
-                : { ...links.sandbox, label: t("Homepage.start.openSandbox") }
-            }
-            note={
-              links.sandbox.external || links.signedIn ? undefined : t("Homepage.start.doorNote")
-            }
-          />
-        </Rise>
-      </div>
-    </LoopGate>
+    <Close
+      look="home"
+      title={{
+        before: t("Homepage.start.titleBefore"),
+        highlight: t("Homepage.start.titleHighlight"),
+        after: t("Homepage.start.titleAfter"),
+      }}
+      sub={t("Homepage.start.sub")}
+      door={
+        links.sandbox.external
+          ? links.sandbox
+          : { ...links.sandbox, label: t("Homepage.start.openSandbox") }
+      }
+      // the note promises devnet keys, which the waitlist cannot give
+      doorNote={links.sandbox.external || links.signedIn ? undefined : t("Homepage.start.doorNote")}
+    />
   );
 }

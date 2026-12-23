@@ -125,3 +125,33 @@
     font-size: 11px;
   }
 }
+
+/* the Earn page's footer: the same, set closer, its columns side by side on all but the smallest
+   phones, and a pixel over the close so no seam shows between the two */
+.close {
+  margin-top: -1px;
+  padding: 40px 0 24px;
+  line-height: 24px;
+}
+
+.close .columnTitle {
+  line-height: 12px;
+}
+
+.close .bottom {
+  margin-top: 28px;
+  padding-top: 20px;
+  line-height: 12px;
+}
+
+@media (min-width: 1001px) and (pointer: fine) {
+  .close .link {
+    min-height: 32px;
+  }
+}
+
+@media (min-width: 360px) and (max-width: 600px) {
+  .close .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

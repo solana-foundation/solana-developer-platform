@@ -1,0 +1,109 @@
+"use client";
+
+import Image from "next/image";
+import { type CSSProperties, useRef } from "react";
+import page from "@/components/earn-landing/earn-landing.module.css";
+import { useTurns } from "@/components/earn-landing/use-turns";
+import { useTranslations } from "@/i18n/provider";
+import { FlowLines } from "./flow-lines";
+import styles from "./why.module.css";
+
+const COINS = [
+  { name: "USDC", src: "/earn-landing/coins/usdc.svg" },
+  { name: "USDT", src: "/earn-landing/coins/usdt.svg" },
+  { name: "PYUSD", src: "/earn-landing/coins/pyusd.svg" },
+  { name: "OUSD", src: null },
+] as const;
+
+const MARKETS = ["tokenizedAssets", "lending", "vaults", "custom"] as const;
+
+/** What each reason lights up in the drawing, in reading order. */
+const REASONS = ["coins", "hub", "markets"] as const;
+
+const TURN_MS = 5000;
+
+/** The middles of four even boxes across the drawing, and of one across all of it. */
+const FOUR_ACROSS = [0.125, 0.375, 0.625, 0.875];
+const ONE_ACROSS = [0.5];
+
+/** The dots run as one wave: the second half leaves as the first arrives. */
+const SECOND_HALF_MS = 1700;
+
+/**
+ * Three reasons beside one drawing: coins run into Solana Earn and on to the markets. The reasons
+ * take turns, each lighting its part, until the reader points at one or clicks it.
+ */
+export function WhyScene() {
+  const t = useTranslations();
+  const drawing = useRef<HTMLDivElement>(null);
+  const { current, playing, pick } = useTurns(drawing, {
+    count: REASONS.length,
+    turnMs: TURN_MS,
+    threshold: 0.4,
+  });
+
+  return (
+    <div className={styles.row}>
+      <div ref={drawing} className={styles.drawing} data-lit={REASONS[current]}>
+        <ul className={styles.coins}>
+          {COINS.map(({ name, src }) => (
+            <li key={name}>
+              {src ? (
+                <Image src={src} alt="" width={24} height={24} unoptimized />
+              ) : (
+                <i aria-hidden="true">{name.charAt(0)}</i>
+              )}
+              <b>{name}</b>
+            </li>
+          ))}
+        </ul>
+        <FlowLines className={styles.toHub} boxes={FOUR_ACROSS} into="hub" startMs={0} />
+        <div className={styles.hub}>
+          <b className={page.itemTitle}>{t("EarnLanding.why.hub.title")}</b>
+          <span>{t("EarnLanding.why.hub.body")}</span>
+        </div>
+        <FlowLines
+          className={styles.toMarkets}
+          boxes={FOUR_ACROSS}
+          into="boxes"
+          startMs={SECOND_HALF_MS}
+        />
+        <FlowLines
+          className={styles.toMarketsColumn}
+          boxes={ONE_ACROSS}
+          into="boxes"
+          startMs={SECOND_HALF_MS}
+        />
+        <ul className={styles.markets}>
+          {MARKETS.map((market) => (
+            <li key={market}>
+              <b>{t(`EarnLanding.why.markets.${market}`)}</b>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ol
+        className={styles.reasons}
+        data-playing={playing}
+        // SAFETY: CSSProperties has no entry for custom properties; --turn times the filling line.
+        style={{ "--turn": `${TURN_MS}ms` } as CSSProperties}
+      >
+        {REASONS.map((reason, index) => (
+          <li key={reason}>
+            <button
+              type="button"
+              aria-current={index === current}
+              onClick={() => pick(index)}
+              onPointerEnter={(event) => {
+                if (event.pointerType === "mouse") pick(index);
+              }}
+            >
+              <b className={page.itemTitle}>{t(`EarnLanding.why.reasons.${reason}.title`)}</b>
+              <span className={page.text}>{t(`EarnLanding.why.reasons.${reason}.body`)}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}

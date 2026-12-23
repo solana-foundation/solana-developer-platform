@@ -15,6 +15,16 @@ const GATED_SURFACE_MODULES = {
 export type GatedSurface = keyof typeof GATED_SURFACE_MODULES;
 
 /**
+ * Whether this deployment serves the Earn page, so the bar and the footer may link it. Promoting
+ * Earn to `stable` is what publishes the page on production.
+ *
+ * @returns True when the deployment's release channel runs Earn.
+ */
+export function servesEarnPage(): boolean {
+  return isModuleInDeploymentReleaseChannel("earn");
+}
+
+/**
  * Whether the deployment's release channel holds `surface` back, so the homepage marks it
  * "Coming soon" instead of presenting it as live.
  *
