@@ -12,9 +12,10 @@ import { StickyLink } from "@/components/earn-landing/sticky-link";
 import { UseCasesSection } from "@/components/earn-landing/use-cases-section";
 import { WhySection } from "@/components/earn-landing/why-section";
 import { EARN_PAGE_PATH } from "@/components/homepage/homepage-links";
+import { loadSite } from "@/components/homepage/load-site";
 import { publicPageMetadata } from "@/components/homepage/page-metadata";
 import { servesEarnPage } from "@/components/homepage/release-gate";
-import { loadSite, SiteFrame } from "@/components/homepage/site-frame";
+import { SiteFrame } from "@/components/homepage/site-frame";
 import { Close } from "@/components/homepage/start/close";
 import { getTranslations } from "@/i18n/server";
 

@@ -1,11 +1,8 @@
-import { auth } from "@clerk/nextjs/server";
 import { cn } from "@sdp/ui/cn";
 import type { ReactNode } from "react";
-import { betaLabel, homepageOpenSignup, sandboxOnBeta } from "@/flags";
-import { getTranslations } from "@/i18n/server";
 import styles from "./homepage.module.css";
 import { HomepageFooter } from "./homepage-footer";
-import { type HomepageLinks, resolveHomepageLinks, type SitePage } from "./homepage-links";
+import type { HomepageLinks, SitePage } from "./homepage-links";
 import { HomepageNav } from "./homepage-nav";
 import { homepageRootStyle } from "./layout";
 
@@ -22,32 +19,6 @@ const NOSCRIPT_CSS = [
   "[data-form-letter]{color:inherit!important;-webkit-text-stroke:0!important;filter:none!important;opacity:1!important;transform:none!important}",
   "[data-state=hidden] [data-form-phrase]::before{opacity:1!important}",
 ].join("");
-
-/**
- * What a public page asks for before it renders, in one round: its links into the product for this
- * visitor and deployment, and the badge beside the wordmark (Beta on the hosted sandbox).
- */
-export async function loadSite(): Promise<{ links: HomepageLinks; brandBadge: string | null }> {
-  const [t, openSignup, hostedSandbox, beta, { userId }] = await Promise.all([
-    getTranslations(),
-    homepageOpenSignup(),
-    sandboxOnBeta(),
-    betaLabel(),
-    auth(),
-  ]);
-  return {
-    links: resolveHomepageLinks({
-      signedIn: Boolean(userId),
-      openSignup,
-      hostedSandbox,
-      createAccountLabel: t("Homepage.cta.createAccount"),
-      joinWaitlistLabel: t("Homepage.cta.joinWaitlist"),
-      dashboardLabel: t("Homepage.cta.dashboard"),
-      trySandboxLabel: t("Homepage.cta.trySandbox"),
-    }),
-    brandBadge: beta ? t("Shared.authShell.beta") : null,
-  };
-}
 
 /** What every public page stands in: the site's palette, its bar and its footer. */
 export function SiteFrame({
