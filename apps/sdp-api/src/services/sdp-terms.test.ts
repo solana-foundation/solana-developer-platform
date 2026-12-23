@@ -22,15 +22,20 @@ function textHash(): string {
 
 describe("SDP Terms and Conditions", () => {
   it("pins the current version to its text", () => {
-    expect({ version: SDP_TERMS.version, hash: textHash() }).toEqual({
-      version: SDP_TERMS.version,
-      hash: new Map<string, string>(Object.entries(TERMS_TEXT_BY_VERSION)).get(SDP_TERMS.version),
-    });
+    // The hash is the whole pin: an entry missing for the current version fails here
+    // as `undefined`, and an edited text fails until its new hash is recorded.
+    expect(textHash()).toBe(
+      new Map<string, string>(Object.entries(TERMS_TEXT_BY_VERSION)).get(SDP_TERMS.version)
+    );
   });
 
   it("is enforced from a UTC instant, or not yet", () => {
     const { enforcedFrom } = SDP_TERMS;
-    if (enforcedFrom !== null) expect(new Date(enforcedFrom).toISOString()).toBe(enforcedFrom);
+    // Asserts even while `null` (not yet scheduled): a set instant must be canonical
+    // UTC — exactly what `toISOString()` emits — so every reader parses the same time.
+    expect(enforcedFrom === null || new Date(enforcedFrom).toISOString() === enforcedFrom).toBe(
+      true
+    );
   });
 
   it("reads every line of the source text into a section", () => {
