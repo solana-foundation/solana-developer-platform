@@ -22,20 +22,16 @@ For an owner-address position, request [SDP sponsorship](/docs/guides/embedded-y
 with `"sponsorFees": true` at the top level. Omit `feePayer` and submit the
 owner-signed transaction to SDP with the sponsor signature empty.
 
-`slippageBps` is optional and goes at the top level. It sets the payout floor,
-`terms.minimum`, below the quote, and the program checks it on chain. A route
-with no on-chain payout floor, such as a Kamino vault's, returns
-`terms.minimum: null` and ignores `slippageBps`. See
+`slippageBps` is optional and goes at the top level. It sets `terms.minimum`,
+the least the withdrawal pays, which the program checks on chain. If you omit
+it, the strategy's `withdrawalSlippage.defaultToleranceBps` applies. Swap
+exits have a default. Vault exits have none, so they can pay less than quoted.
+Kamino vaults ignore `slippageBps` and return `terms.minimum: null`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
-
-When you omit `slippageBps`, the strategy's
-`withdrawalSlippage.defaultToleranceBps` applies. That default is `null` for a
-vault's own exit, so the withdrawal sets no floor and still lands if the
-vault's rate falls before it does. A swap exit keeps a default.
 
 | `amount.kind` | Withdraws |
 | --- | --- |
-| `all` | The whole position. |
+| `all` | All your shares, or your intermediate token when you hold no shares. |
 | `shares` | `value` shares. |
 | `token` | Shares worth `value` of the strategy's deposit token `mint`. |
 | `intermediate` | `value` of a held intermediate token `mint`. Some strategies redeem in two steps, through a token you hold in between. |
@@ -47,10 +43,8 @@ the supported range or precision returns `400 BAD_REQUEST`.
 ## Withdrawal limits
 
 For `400 BAD_REQUEST`, check [`error.details.reason`](/docs/earn/api-overview#preparation-errors).
-For `withdrawal_limit_exceeded` on an intermediate withdrawal, keep the same
-mint and reduce the amount. For shares or a token amount, request less or
-withdraw all shares with `amount.kind` of `all`. When you hold both shares
-and an intermediate token, `all` selects the shares first.
+For `withdrawal_limit_exceeded`, request less or use `amount.kind` of `all`.
+For an intermediate withdrawal, keep the same mint and request less.
 
 ```json title="Withdrawal above the position value"
 {
@@ -63,42 +57,38 @@ and an intermediate token, `all` selects the shares first.
 }
 ```
 
-A vault can close instant withdrawals or its queue even when the owner
-holds enough shares. For `withdrawal_route_unavailable`, check `details.routes`
-for other open exits. An empty list means SDP couldn't confirm another open
-route for this amount. For `insufficient_sol`, [check the payer](/docs/earn/deposits#funding-errors).
+A route can close even when the owner holds enough shares. For
+`withdrawal_route_unavailable`, `details.route` names it and `details.routes`
+lists the other open ones. Prepare again with one of them. An empty list means
+SDP couldn't confirm another. With `amount.kind: "shares"`, a shortfall found
+while building returns the balance error instead.
+
+For `insufficient_sol`, [check the payer](/docs/earn/deposits#funding-errors).
 For `provider_refused`, show `error.message`.
 
 A balance shows what the position is worth. Fees, available funds and
 withdrawal limits affect what you can take out now.
 
-- Kamino checks each redemption against the vault's current minimum after
-  fees, before final rounding. Idle funds and the first reserve count
-  together. If a withdrawal spans several reserves, each redemption must
-  exceed the minimum.
-- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. It rounds
-  the quoted rates, so the actual payout can be higher or lower. SDP checks
-  that available funds cover the highest possible payout. For
-  `terms.minimumRemainingShares`, SDP uses the lowest price consistent with
-  those rates. A smaller balance may still qualify at execution.
-- A queue can require a minimum number of shares. A request that would pay
-  zero after the discount can't proceed.
+- Kamino refuses a redemption below the vault's minimum, including any part
+  split across reserves.
+- Jupiter Lend pays at least 0.00001 USDC or USDT, and can pay slightly more
+  or less than quoted.
+- A queue can require a minimum number of shares.
 
-Show `terms.inputAmount` as the amount the transaction spends. For a share
-redemption, a requested token amount sizes the shares. Use `terms.estimate`
-for estimated proceeds. It already accounts for any quoted
-`terms.providerFee` or queue discount. Only a `terms.providerFee.value` of
-`"0"` means no provider fee. A missing fee means the amount is unknown.
-A `null` `minimum` means the transaction doesn't guarantee a payout amount.
+Show `terms.inputAmount` as what the transaction spends, so a `token` request
+shows shares. `terms.estimate` is the estimated payout after any
+[`terms.providerFee`](/docs/earn/integration-details#fees-and-rates) or queue
+discount. A `null` `terms.minimum` guarantees no payout amount.
 
-Use `all` to exit a whole position. A partial exit can leave shares worth
-too little to redeem. When SDP quotes `terms.minimumRemainingShares`, warn
-if the remaining share balance would be positive and below that amount.
-This threshold applies to the selected route at the quoted rate. The rate
-and available liquidity can change.
+To exit, use `all`. If the position still has `parIntermediate` afterwards,
+withdraw again. A partial exit can leave shares too small to redeem, so warn
+when the remaining balance would be positive but below
+`terms.minimumRemainingShares`.
 
-After delivery, show the verified `result.settledAmount` in its own mint.
-Keep all significant decimals. If it's `null`, leave the payout unknown.
+When `result.settlementOutcome` is `delivered`, show `result.settledAmount`
+unless `terms.payout` specifies a [swap](#receive-another-stablecoin). For a
+swap, show `result.settledPayout`. Keep all significant decimals and leave
+the payout unknown if the relevant amount is `null`.
 
 ## Receive another stablecoin
 
@@ -130,10 +120,12 @@ If SDP can't swap the payout, preparation returns `400` with `details.reason`
 | `unsupported` | This deployment, cluster or token doesn't offer payout swaps, or the withdrawal redeems an intermediate (`amount.kind: "intermediate"`). |
 | `short_payout` | The vault would pay less than the swap needs. |
 
-If the withdrawal pays less than quoted when it lands, the transaction fails
-and nothing moves. Either way, withdraw without `payoutMint`.
+If the vault pays less than the swap needs at execution, both steps fail.
+Network fees can still apply. After confirming the failure, you can prepare
+a withdrawal without `payoutMint`.
 
-A position read's `suggestedPayoutMint` names the stablecoin the position's
+On [position detail](/docs/earn/balances#read-one-position),
+`suggestedPayoutMint` names the stablecoin the position's
 deposits were swapped from, a good default for `payoutMint`. It's `null` when
 SDP can't name one, and absent where payout swaps aren't offered.
 
@@ -155,32 +147,22 @@ option's `settlement` and estimated `amount`. For delayed payouts,
 
 Check `terms.fees` for the [network fee and payer](/docs/earn/integration-details#fees-and-rates)
 when quoted. The position's `feeSponsored` applies only to direct custody
-withdrawals. For a delayed exit the quote covers the transaction that opens
-the request or order. Final settlement happens later.
+withdrawals. For a delayed exit, the quote covers only the transaction that
+opens the request or order.
 
-A queued withdrawal also carries its terms. `discountBps` is the discount a
-solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
-how long solvers have once it matures. If none fills it in time, the request
-expires and its shares wait in escrow until you
-[cancel the withdrawal](#cancel-a-pending-withdrawal).
+A `solver_queue` option adds `discountBps`, already taken off its `amount`,
+and `fillWindowSeconds`, how long solvers have once it matures. An unfilled
+request expires, and you [cancel it](#cancel-a-pending-withdrawal) to get the
+shares back.
 
-SDP skips unavailable routes, including closed vaults, amounts below the
-minimum and swaps without a quote. If no route is open, `400 BAD_REQUEST`
-lists each reason. If SDP can't check the preferred route, it returns
-`503 PROVIDER_UNAVAILABLE`. Retry with the same key and body.
+SDP skips routes that can't pay. If none can, `400 BAD_REQUEST` lists why. If
+SDP can't check the preferred route you get `503 PROVIDER_UNAVAILABLE`, so
+retry with the same key and body. For `transaction_too_large`, retry without
+`feePayer` if you set one.
 
-If SDP can't fit a withdrawal in one Solana transaction, it returns
-`400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
-is signed. If you set `feePayer`, retry without it. For a position held by a
-custody wallet whose provider signs v1 transactions, SDP builds one v1
-transaction instead when the withdrawal fits v1.
-
-An external owner and any separate `feePayer` must be signing wallets.
-A program the transaction invokes cannot pay its fees.
-If preparation returns `400 BAD_REQUEST` with the [field error](/docs/earn/integration-details#field-errors)
-`invalid_signing_address` on `positionId`, check who owns the position.
-For an invalid `feePayer`, use a signing wallet or omit the field to let
-the position owner pay.
+The owner and any `feePayer` must be wallets that can sign, or you get the
+[field error](/docs/earn/integration-details#field-errors)
+`invalid_signing_address`.
 
 ## Take another route
 
@@ -231,12 +213,6 @@ Switching a Veda withdrawal to the queue puts that option first.
 }
 ```
 
-Sometimes a vault's liquidity shortfall appears only when SDP builds the
-transaction. For `400` with `details.reason` set to
-`withdrawal_route_unavailable`, check `details.route` for the failed route.
-Prepare again with a route from `details.routes`. This check applies when
-SDP calculates the shares, so it excludes `amount.kind: "shares"`.
-
 ## Routes by strategy
 
 A strategy can stop accepting deposits and still allow withdrawals. For
@@ -262,57 +238,44 @@ poll the [operation](/docs/earn/api-overview#operation):
   `settling` while SDP tracks its outcome. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step.
-- `completed` means SDP verified the payout. A `null` `result.settledAmount`
-  means there's no verified amount, so don't show it as zero.
+- Check `result.settlementOutcome` on a `completed` operation. `delivered`
+  confirms a payout. `recovered` means the cancellation returned assets to
+  the wallet without a payout.
 
-A failed operation with `TRANSACTION_EXPIRED` means the submitted transaction
-expired without landing. This differs from `expired_cancelable`, where shares
-remain in escrow. A cancellation that ran and failed on chain returns
-`TRANSACTION_FAILED` even when the request stays open.
-[Check the operation](/docs/earn/integration-details#transaction-expiry)
-before retrying.
+If the operation fails, check its
+[failure code](/docs/earn/integration-details#failure-codes), and only replace
+a withdrawal you know never ran. A failed cancellation leaves the original
+request open. `TRANSACTION_EXPIRED` differs from `expired_cancelable`, where
+shares stay in escrow.
 
 After submission you can't refresh, but you can
 [cancel](/docs/earn/integration-details#cancellation) while `canCancel` is
-`true`. The withdrawal can still settle until it reads `cancelled`, so keep
-polling it.
-
-For `CUSTODY_EXECUTION_REFUSED`, contact support and keep polling. Never
-retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
-replacement with a new `Idempotency-Key` after confirming the withdrawal
-never ran.
+`true`. Until it reads `cancelled` it can still settle, so keep polling.
 
 ### Broadcast an instant withdrawal
 
-Use `/submit` for reliable tracking. If the owner wallet broadcasts an
-unsponsored `direct` withdrawal, keep the memo and the rest of the prepared
-message intact. You can refresh the recent blockhash before signing.
+Use `/submit` for reliable tracking, and always for delayed withdrawals,
+cancellations and sponsored transactions.
 
-SDP checks finalized transactions that land within 24 hours of preparation.
-It verifies the prepared message, the shares taken from the owner, and the
-payout to the owner before it records the withdrawal. Check
-`result.signature` and `result.settledAmount` on the same operation. The
-last scan and receipt retries can finish later.
-
-Save the signature and check it on Solana before retrying or refreshing the
-operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
-cancellations, and sponsored transactions.
+If the owner wallet broadcasts an unsponsored `direct` withdrawal itself, the
+[deposit broadcast rules](/docs/earn/deposits#broadcast-from-your-wallet)
+apply. Keep the memo, save the signature and check it on Solana before
+preparing another.
 
 ### Track a queued request
 
-Both operation reads return `result.withdrawalRequest` for a solver-queue
-withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
-to show its progress.
+Operation reads return `result.withdrawalRequest` for a `solver_queue`
+withdrawal. `resourceRef.id` identifies the request. Show its progress from
+`status`.
 
 Once SDP observes the solver request, use `result.requestAmount` to value it.
 It can differ from the original quote in `terms.estimate`. Only
 `result.settledAmount` shows what the provider paid.
 
-An `operator_redemption` also includes `result.withdrawalRequest` while its outcome is
-unknown. The status is `closed_or_unknown` and both dates are `null`.
-Keep polling. Leave the position total blank until SDP confirms the outcome.
-During cancellation, the wallet may already hold the returned funds. Without
-a balance from before cancellation, wait for the outcome before showing a total.
+An `operator_redemption` also includes `result.withdrawalRequest` while its
+outcome is unknown, with status `closed_or_unknown` and both dates `null`.
+Keep polling, and don't show a position total yet. Returned funds can already
+be in the wallet.
 
 | Request status | What it means |
 | --- | --- |
@@ -328,7 +291,7 @@ a balance from before cancellation, wait for the outcome before showing a total.
 
 `paymentCanStartAt` is the earliest time the solver can pay.
 `sharesRecoverableAfter` is the deadline after which you can cancel an unpaid
-request. Both are stored UTC dates. They read `null` until SDP observes the
+request. Both are UTC and read `null` until SDP observes the
 request's creation. Use `terms.options` for timing estimates before submission.
 
 Once SDP records a queued withdrawal's payout, `result.movementId` is its

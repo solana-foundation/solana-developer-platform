@@ -48,21 +48,15 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
       request.headers = declaredIdempotencyHeaders({ key: "required", serverErrors: "store" });
     }
     if (body !== undefined) request.body = { required: true, content: jsonContent(body) };
-    const code = path.endsWith("/documents") ? 201 : 200;
-    const responses: NonNullable<Parameters<OpenAPIRegistry["registerPath"]>[0]["responses"]> = {
-      200: {
-        description: "Onboarding result",
+    const upload = path.endsWith("/documents");
+    const responses = {
+      [upload ? 201 : 200]: {
+        description: upload ? "Document stored" : "Onboarding result",
         content: jsonContent(successResponseSchema(response)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 413, 429, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
+      ...(method === "post" && errorResponses(errorResponseSchema, [413, 422])),
     };
-    // Document storage creates a reference; every other route returns 200.
-    if (code === 201) {
-      responses[201] = {
-        description: "Document stored",
-        content: jsonContent(successResponseSchema(response)),
-      };
-    }
     registry.registerPath({
       method,
       path: `/v1/earn/onboarding/wisdomtree/${path}`,

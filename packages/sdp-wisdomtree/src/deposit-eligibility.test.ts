@@ -13,7 +13,11 @@ import type { WisdomTreeChainAccount, WisdomTreeChainReader } from "./chain";
 import { WisdomTreeVaultDirectClient } from "./client";
 import { WISDOMTREE_CREDENTIAL_FIXTURE } from "./credential-fixtures.test-helper";
 import { readWisdomTreeOnChainEligibility } from "./deposit-eligibility";
-import { fakeReader, wtgxxMintAccountData } from "./fixtures.test-helper";
+import {
+  fakeReader,
+  pausedWtgxxMintAccountData,
+  wtgxxMintAccountData,
+} from "./fixtures.test-helper";
 import { encodeWisdomTreeFundTokenAccount } from "./token-account";
 import { deriveExtraAccountMetasAddress, resolveTransferHookAccounts } from "./transfer-hook";
 
@@ -87,6 +91,7 @@ async function fixture() {
     [configAddress]: config,
     [mintAddress]: mint,
     [credentialAddress]: credential,
+    [fund.mint]: { owner: tokenProgram, data: wtgxxMintAccountData() },
   };
   return { config, mint, credential, accounts, mintAddress, credentialAddress };
 }
@@ -99,6 +104,7 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     const real = WISDOMTREE_CREDENTIAL_FIXTURE;
     const reader = fakeReader({
       [configAddress]: f.config,
+      [fund.mint]: f.accounts[fund.mint],
       [real.mintAddress]: {
         owner: tokenProgram,
         data: Uint8Array.from(Buffer.from(real.mintDataBase64, "base64")),
@@ -113,7 +119,7 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     });
     expect(reader.requests).toEqual([
       [configAddress],
-      [real.mintAddress, real.holderAddress, await fundAccountAddress(real.holderOwner)],
+      [real.mintAddress, real.holderAddress, await fundAccountAddress(real.holderOwner), fund.mint],
     ]);
   });
 
@@ -139,8 +145,39 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     expect(await readWisdomTreeOnChainEligibility(reader, fund, owner)).toEqual({ eligible: true });
     expect(reader.requests).toEqual([
       [configAddress],
-      [f.mintAddress, f.credentialAddress, await fundAccountAddress(owner)],
+      [f.mintAddress, f.credentialAddress, await fundAccountAddress(owner), fund.mint],
     ]);
+  });
+
+  it("refuses a pause after preparing a first purchase, then sees the unpause", async () => {
+    const { accounts } = await fixture();
+    const reader = fakeReader(accounts);
+    const client = offlineClient(reader);
+    vi.spyOn(connectApi, "getWisdomTreeOnReceiptWallet").mockResolvedValue(
+      "ComputeBudget111111111111111111111111111111"
+    );
+    expect(
+      await client.checkDepositEligibility(runtime, { ...input, phase: "before_build" })
+    ).toEqual({ eligible: true });
+    await client.buildVaultDeposit(runtime, { ...input, amount: "1" });
+    expect(reader.requests).toHaveLength(3);
+    expect(reader.reads.filter((key) => key === fund.mint)).toHaveLength(1);
+
+    accounts[fund.mint] = { owner: tokenProgram, data: pausedWtgxxMintAccountData() };
+    await expect(client.checkDepositEligibility(runtime, input)).rejects.toMatchObject({
+      code: "DEPOSIT_REFUSED",
+    });
+    accounts[fund.mint] = { owner: tokenProgram, data: wtgxxMintAccountData() };
+    expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
+    expect(reader.requests).toHaveLength(7);
+  });
+
+  it("fails closed if the fund mint disappears before broadcast", async () => {
+    const { accounts } = await fixture();
+    delete accounts[fund.mint];
+    await expect(
+      offlineClient(fakeReader(accounts)).checkDepositEligibility(runtime, input)
+    ).rejects.toMatchObject({ code: "MINT_MISMATCH" });
   });
 
   it("rechecks the fund account after approval even when the credential stays active", async () => {
@@ -196,7 +233,6 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     const ata = await fundAccountAddress(owner);
     const data = encodeWisdomTreeFundTokenAccount(address(fund.mint), owner, 1n);
     data[108] = AccountState.Frozen;
-    f.accounts[fund.mint] = { owner: tokenProgram, data: wtgxxMintAccountData() };
     f.accounts[ata] = { owner: tokenProgram, data };
     const reader = fakeReader(f.accounts);
     const client = offlineClient(reader);
@@ -321,7 +357,7 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     ]);
   });
 
-  it("decides on the on-chain credential alone, with no Connect login or request", async () => {
+  it("decides on Solana alone, with no Connect login or request", async () => {
     const f = await fixture();
     const reader = fakeReader(f.accounts);
     const client = offlineClient(reader);

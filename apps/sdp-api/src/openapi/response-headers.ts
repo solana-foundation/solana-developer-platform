@@ -11,6 +11,8 @@ import { errorResponseSchema } from "./schemas/base";
 
 /** Refusals before commitment and rerunnable failures leave no answer to replay. */
 function canReplay(policy: IdempotencyDocumentation, status: number): boolean {
+  // The body limit refuses an oversized request before any route runs.
+  if (status === 413) return false;
   // A key mismatch is rejected before the handler can store a response.
   if (status === 422) return policy.storesSigningRefusal === true;
   if (status >= 500) {

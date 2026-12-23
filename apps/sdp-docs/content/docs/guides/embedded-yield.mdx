@@ -41,18 +41,14 @@ for devnet deposits and withdrawals in a Next.js app.
 SDP can pay network fees and eligible account rent on supported routes.
 The customer still owns the position and signs each action.
 
-1. **Prepare.** Add `"sponsorFees": true` next to `amount` on
-   each request. Use `source.ownerAddress` for
-   `POST /v1/earn/deposit` and `positionId` for `POST /v1/earn/withdraw`.
-   Omit `feePayer`. If sponsorship is unavailable, preparation fails
-   without charging the customer.
-2. **Sign.** Prepare when the customer is ready to sign. Show the terms,
-   then sign `nextAction.transaction` with the owner's wallet. Leave the
-   first signature slot empty. The wallet must support signing without sending.
-3. **Submit.** Send the partially signed transaction as base64 in
-   `signedTransaction` with `actionId` and `version` to
-   `POST /v1/operations/{operationId}/submit`. SDP verifies the exact message,
-   co-signs and broadcasts. Poll the operation for the result.
+1. **Prepare.** When the customer is ready, prepare with
+   `"sponsorFees": true` and no `feePayer`. If SDP can't sponsor it,
+   preparation fails and nothing is charged.
+2. **Sign.** Show the terms, then have the owner's wallet sign
+   `nextAction.transaction` without sending it. Leave the first signature slot
+   empty.
+3. **Submit.** Send it as `signedTransaction` with `actionId` and `version` to
+   `POST /v1/operations/{operationId}/submit`. SDP co-signs and broadcasts.
 
 **Keep the original blockhash.** If it expires before you send anything,
 prepare again with a new idempotency key and have the customer sign again.
@@ -64,58 +60,38 @@ confirms that the transaction never landed.
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
-2. Prepare the deposit with the signing wallet's address as `source.ownerAddress`.
-   For `400 BAD_REQUEST`, use the [preparation reason](/docs/earn/api-overview#preparation-errors) to choose the next step.
-   If you get `409 CONFLICT` with `details.reason` set to `deposit_ineligible`,
-   wait until [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
-   changes before retrying.
-3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
-   and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
-   Show estimated shares and the provider fee separately. Only a
-   `terms.providerFee.value` of `"0"` means no provider fee. A missing fee
-   means the charge is unknown.
-   Have the wallet sign `nextAction.transaction` unchanged. Your backend
-   submits the signed transaction to SDP.
-4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
-   it's `completed`, show the wallet's positions from
+2. Prepare the deposit with the signing wallet's address as
+   `source.ownerAddress`. If it fails, act on
+   [`details.reason`](/docs/earn/api-overview#preparation-errors).
+3. Show the [deposit terms](/docs/earn/deposits#review), then have the wallet
+   sign `nextAction.transaction` unchanged. Your backend submits it to SDP.
+4. Once the operation is `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-For unsponsored deposits, if the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
-keep the SDP memo intact and save the signature. Tracking can take longer or
-miss a deposit. Check the signature before retrying.
+Unsponsored deposits and instant withdrawals can also be
+[broadcast by the wallet](/docs/earn/deposits#broadcast-from-your-wallet).
+Keep the SDP memo, save the signature and check it before retrying.
 
-For customer earnings, use the position's `earned` estimate. The wallet can
-also hold shares acquired elsewhere. SDP splits withdrawals proportionally
-and starts a new earnings period after a full exit. See
-[Balances and earnings](/docs/earn/balances#earnings-from-sdp-deposits)
-for the limits of balance observations.
+For customer earnings, show the position's [`earned` estimate](/docs/earn/balances#earnings-from-sdp-deposits).
 
-For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
-the route and [limits](/docs/earn/withdrawals#withdrawal-limits) before signing.
-For unsponsored withdrawals, the wallet can also [broadcast an instant
-withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
-using SDP's prepared transaction.
+For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Show the
+route, [limits](/docs/earn/withdrawals#withdrawal-limits) and `terms.estimate`
+before signing. Once `result.settlementOutcome` is `delivered`, show
+`result.settledPayout` for a
+[payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and
+`result.settledAmount` otherwise. A `null` payout is unknown.
 
-Show `terms.estimate` as estimated proceeds. It already accounts for any
-quoted `terms.providerFee` or queue discount. After delivery, show the
-verified `result.settledAmount` or leave the payout unknown if it's `null`.
-Keep token amounts as decimal strings.
-
-For a queued withdrawal, show the [request state and dates](/docs/earn/withdrawals#track-a-queued-request).
-Track it until settlement. [Check the original operation](/docs/earn/integration-details#retries-and-idempotency)
-before retrying an uncertain submission. While its `canCancel` is `true`, offer
-the signer [Cancel](/docs/earn/withdrawals#cancel-a-pending-withdrawal). It pays
+For a queued withdrawal, show its
+[request state and dates](/docs/earn/withdrawals#track-a-queued-request).
+While `canCancel` is `true`, offer the signer
+[Cancel](/docs/earn/withdrawals#cancel-a-pending-withdrawal), which pays
 nothing out.
 
 ## Server requests
 
-Grant `earn.execute` on your project API key. It includes Earn Read. Add
-`earn.manage` to cancel pending withdrawals.
-Keep `SDP_API_KEY` on the backend and use the API URL for your project.
-
-Use the same wallet address for the deposit and balance read. Take the
-withdrawal's `positionId` from that response. The [quickstart](/docs/earn/quickstart)
-shows how to sign and submit.
+Give your project API key `earn.execute`, plus `earn.manage` to cancel
+pending withdrawals. Take the withdrawal's `positionId` from the balance read.
+The [quickstart](/docs/earn/quickstart) shows how to sign and submit.
 
 ### Deposits
 
@@ -131,67 +107,36 @@ shows how to sign and submit.
 
 ## Review customer activity
 
-In the dashboard, **Activity** and **Earn → Activity** open on **Organization**.
-Select **Customers** for external owners or **All** to see both. Sending
-funds from treasury to a customer and receiving them back are organization
-transfers. A deposit or withdrawal signed by that customer stays with the
-customer even if you sponsor the network fee. The Activity CSV follows
-the selected filters.
+To link a wallet to your own records, send an optional
+`"externalId": "customer_12345"` next to `source` in `POST /v1/earn/deposit`.
+Use 1 to 128 letters, digits, underscores or hyphens, and keep personal
+details in your system. A wallet's first ID is permanent in that project and
+environment. Repeat it or omit it later, since a different one returns `409`.
 
-In **Earn → Customers**, use **Active** for current holdings and pending
-payouts, **Closed** for wallets with a past holding and no remaining
-position or pending payout, or **All** for both. A returning wallet
-appears once. Select a wallet under **By wallet** or **By strategy** to
-see its strategies, settled amounts by deposit token and operation history.
+In the dashboard, **Earn → Customers** lists external wallets as **Active**,
+**Closed** or **All**, searchable by this ID. Open a wallet to see its
+strategies, settled amounts and history. Members with `earn.manage` can add a
+missing ID there. **Activity** separates customer and organization movements,
+and a deposit or withdrawal the customer signs stays theirs even if you sponsor
+the fee. See [customer balances](/docs/earn/concepts#customer-balances-in-the-dashboard).
 
-To link a wallet to your own records, include an optional `"externalId": "customer_12345"`
-alongside `source` in the `POST /v1/earn/deposit` request.
-Use 1 to 128 letters, digits, underscores or hyphens. Keep names, emails and
-other personal details in your system.
+The **Deposits, withdrawals and fees** block totals all your customer wallets,
+whichever view you select. It opens on the last 30 days. Pick **Last 90 days**
+or **All time**, or set your own **From** and **To** dates. Dates are UTC, both
+ends are included, and they change only this block.
 
-If the wallet has no ID, dashboard members with `earn.manage` can also
-open the wallet in **Earn → Customers** and choose **Add reference**.
-Check the ID before saving. The first ID supplied through either the dashboard
-or an accepted deposit preparation is permanent for this wallet in this
-project and environment. SDP audits dashboard assignments.
+Deposits and withdrawals count on the day they settle, for positions tracked in
+**Customers**. Network fees are in SOL, with rows for what your customers, your
+fee payer and SDP paid. They cover every external wallet, so a withdrawal from a
+position outside **Customers** adds its fee but not its amount. Failed
+transactions count once SDP knows they reached the chain. Account rent isn't
+included.
 
-Repeat the same ID or omit it on later deposits. A different ID returns 409.
-A preparation alone does not add a wallet to Customers. You can search for
-the ID even after the wallet exits.
+A fee counts on the day Solana charged it, and one with no date yet counts only
+in **All time**. When SDP has no record of a fee, the row shows the amount quoted
+before signing, labeled **quoted**. With no quote either, the fee is unknown and
+left out. Quoted and unknown fees count on the day SDP saw the outcome, which
+can be the next UTC day.
 
-The summary follows the selected wallet view. Estimated APY weights current
-rates by open position value. A closed wallet has no current APY. The dollar
-figures count supported USD stablecoins at face value. Other assets keep
-their token units on the detail page. Each operation retains its token amount.
-
-The **Deposits, withdrawals and fees** block covers all your customer
-wallets together, whichever view you select. Pick a preset, or set **From**
-and **To**. Both days are included, in UTC. The dates don't change the
-figures above the block or the wallets below it.
-
-Deposits and withdrawals count only for positions tracked in **Customers**,
-on the day they settle. Fees cover all external wallets. For example, if you
-withdraw through SDP from a position outside **Customers**, the fee counts
-even though the withdrawal amount doesn't.
-
-Recorded fees count on the day Solana charged them. Quoted and unknown fees
-count on the day SDP observed the outcome, which can be the next UTC day.
-
-Network fees are in SOL, with a row for what your customers, your fee payer
-and SDP each paid. If SDP has no record of a fee, the row shows the amount
-quoted before signing when available, labeled as quoted. A note under the
-totals counts quoted fees, unknown fees and unknown amounts. Activity outside
-SDP isn't included.
-
-Lifetime amounts cover settlements recorded by SDP. An unsigned preparation
-or a failed operation can appear in history without changing those totals.
-A balance can include funds deposited outside SDP. Estimated earnings
-are unavailable when SDP cannot reconcile the balance with its records.
-
-If SDP can't save a balance change, show the live balance and leave earnings
-unavailable until a later read returns an estimate.
-
-If shares leave without a known payout, a new deposit after a full exit
-starts a fresh [earnings period](/docs/earn/balances). Use `periodStartedAt`
-for that date when `costBasis` is available. SDP omits the date while
-`costBasis` is null. Lifetime earnings remain unknown.
+A note under the totals counts the quoted, unknown and undated fees and the
+unknown amounts. Activity outside SDP isn't included.

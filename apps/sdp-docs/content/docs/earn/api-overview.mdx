@@ -26,7 +26,7 @@ Give each `POST` its own `Idempotency-Key`. Reuse it only when
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress` for an external wallet, optional `walletId` for custody | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | An operation `id` | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version` and, for `sign_transaction`, `signedTransaction` | The accepted [operation](#operation) |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version` and, to switch routes, `optionId` | The [operation](#operation), with new terms or the route you chose |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version` and, to switch routes, `optionId` | A custody [operation](#operation) with new terms or the route you chose |
 | [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | `{}`, or `sponsorFees` or `feePayer` for a pending withdrawal | The [operation](#operation), or a new one that [takes a pending withdrawal back](/docs/earn/withdrawals#cancel-a-pending-withdrawal) |
 
 Success responses include `data` and `meta.requestId`. For errors, check
@@ -36,40 +36,41 @@ Success responses include `data` and `meta.requestId`. For errors, check
 
 ## Preparation errors
 
-SDP simulates a deposit or withdrawal before returning a transaction to
-sign. If preparation or refresh fails, use `error.details.reason` when
-present. The same reasons apply across providers. If the reason is absent or
-unfamiliar, show `error.message`. Avoid matching message text or simulation logs.
+SDP simulates a deposit or withdrawal before it returns a transaction to sign.
+When preparation or refresh returns `400`, act on `error.details.reason`. The
+reasons are the same for every provider. If the reason is absent or new, show
+`error.message`. Don't match on message text or simulation logs. See
+[deposit funding errors](/docs/earn/deposits#funding-errors) for examples.
 
 | Reason | What to do |
 | --- | --- |
-| `insufficient_sol` | Check that `details.payer` identifies a signing wallet with enough SOL for fees or account rent. |
-| `insufficient_token_balance` | Fund the owner's account for `details.mint` or reduce the deposit. |
-| `deposit_limit_exceeded` | Reduce the deposit or wait for vault capacity. |
-| `withdrawal_limit_exceeded` | For an intermediate withdrawal, keep the mint and request less. For shares or a token amount, request less or [withdraw all shares](/docs/earn/withdrawals#withdrawal-limits). |
-| `withdrawal_route_unavailable` | Choose an [available route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
-| `provider_refused` | Show the provider's explanation in `error.message`, for example a minimum amount or a pause. |
+| `insufficient_sol` | Send SOL to the source wallet, or to `details.feePayer` when `details.payer` is `feePayer`. |
+| `insufficient_token_balance` | Fund the owner's account for `details.mint` or deposit less. |
+| `deposit_limit_exceeded` | Deposit less or wait for vault capacity. |
+| `withdrawal_limit_exceeded` | Request less or [withdraw all shares](/docs/earn/withdrawals#withdrawal-limits). For an intermediate withdrawal, keep the mint and request less. |
+| `withdrawal_route_unavailable` | Choose another [route](/docs/earn/withdrawals#take-another-route) or wait for liquidity. |
+| `payout_swap_unavailable` | Withdraw in the deposit token. [`details.cause`](/docs/earn/withdrawals#receive-another-stablecoin) says why. |
+| `provider_refused` | Show `error.message`, such as a minimum amount or a pause. |
+| `slippage_exceeded` | Prepare again for a new quote. |
+| `transaction_too_large` | If you sent `feePayer`, retry without it. Otherwise show `error.message`. |
+| `catalogue_only` | Choose another strategy. `details.catalogueReason` says why it's closed. |
+| `invalid_swap_amount` | Check the funding amount and the token's decimals. |
+| `swap_requires_mainnet`, `swap_requires_atomic_deposit` | Fund with the strategy's deposit token, `details.depositTokenMint`. |
+| `swap_route_unavailable`, `atomic_swap_route_unavailable`, `atomic_swap_deposit_too_large` | Choose another funding token or use the deposit token. |
 
-For `409 CONFLICT` with `deposit_ineligible`, check
-[wallet eligibility](/docs/earn/integration-details#provider-eligibility) with the issuer.
-
-These reasons cover common refusals. See [deposits](/docs/earn/deposits#funding-errors)
-and [withdrawals](/docs/earn/withdrawals#withdrawal-limits) for examples and
-other limits. A provider outage can return `503` and an SDP fee sponsor
-failure can return `500`. Neither asks the owner to fund the wallet.
+A `403` with `region_unavailable` means the organization's jurisdiction
+[blocks the deposit](/docs/earn/strategies#pick-one-that-accepts-deposits). A
+`409` with `deposit_ineligible` means the wallet
+[isn't eligible](/docs/earn/integration-details#provider-eligibility). A
+provider outage returns `503` and a sponsor failure returns `500`. Don't ask
+the owner for funds after either.
 
 ## How the calls fit together
 
-1. Choose a strategy for a [deposit](/docs/earn/deposits) or a position for
-   a [withdrawal](/docs/earn/withdrawals).
-2. Prepare the operation and review `terms`.
-3. For `sign_transaction`, sign the unchanged transaction with the owner's
-   wallet and any fee payer, then submit it. For `submit`, omit
-   `signedTransaction` and follow any [custody approval steps](/docs/earn/integration-details#async-custody-execution).
-4. Poll the operation and follow [`nextAction`](/docs/earn/integration-details#next-actions).
-   Check the [outcome](#operation) before updating the balance.
-
-Try a deposit in the [quickstart](/docs/earn/quickstart).
+Prepare a [deposit](/docs/earn/deposits) or
+[withdrawal](/docs/earn/withdrawals), sign or authorize it, submit, then poll
+until the operation is final. The [quickstart](/docs/earn/quickstart) shows
+each call.
 
 ## Strategy
 
@@ -107,13 +108,13 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `id` | Pass it as `strategyId` when you deposit. |
 | `depositMints` | The tokens it takes directly. For eligible mainnet deposits, another supported stablecoin adds a [funding swap](/docs/earn/deposits#funding-swaps). |
 | `shareMint` | The receipt token a deposit gives you. |
-| `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every sandbox strategy. |
+| `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every devnet strategy. |
 | `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
-| `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. Preparing one still checks its status, limits and exposure cap. |
+| `capabilities.deposit` | `true` when you can deposit. Preparation still checks status, limits and the exposure cap. |
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
-| `jurisdictionRules` | The strategy's screening rules: countries its terms bar, and countries open only to qualified investors. `capabilities.deposit` says whether your organization can deposit. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
+| `jurisdictionRules` | Countries the strategy's terms bar, and countries open only to qualified investors. See [screen your customers](/docs/earn/strategies#screen-your-customers). |
 
 Participation fields describe the issuer's requirements. They don't confirm
 investor approval, location or acceptance of terms. Additional agreements
@@ -160,16 +161,8 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `periodStartedAt` | First SDP deposit of the current period. SDP omits it when `costBasis` is null. The date can be available before the live value. |
 | `earned` | Estimated earnings for this period equal `attribution.sdpTokenValue` minus `costBasis`. `null` while either is unknown or a movement just settled. |
 
-SDP splits units and value between SDP deposits and outside activity in
-`attribution`. Each withdrawal takes the same proportion from both. Use
-`attribution.lifetimeEarned` to include earlier periods when available.
-If shares leave without a known payout, lifetime earnings stay `null` even
-after a new period starts. SDP omits `attribution` when it can't establish
-the split or the live value.
-
-SDP leaves out a live value it can't read. If SDP reads a balance change
-but can't save it, the position still shows the balance. Its `costBasis`
-and `earned` are `null` and SDP omits `attribution`. See
+`attribution` splits the holding between SDP deposits and outside funds.
+SDP leaves out any value it can't read or work out. See
 [Balances and earnings](/docs/earn/balances).
 
 ## Operation
@@ -211,10 +204,10 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [deposit terms](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). Check the [`providerFee`](/docs/earn/integration-details#fees-and-rates) and the selected route's [`minimumRemainingShares`](/docs/earn/withdrawals#withdrawal-limits) when available. |
 | `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
-| `canCancel` | Whether `/cancel` works now: before the operation is sent, during custody approval, or while a provider holds a [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal). `cancelRequestedAt` alone doesn't confirm cancellation. |
+| `canCancel` | Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal) whose route allows it. Never for a transaction an owner still has to sign. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
-| `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
+| `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` before showing a payout. |
+| `error` | A `code` and a `message`. Final only when `status` is `failed`. See [failure codes](/docs/earn/integration-details#failure-codes). |
 
 | `status` | Meaning |
 | --- | --- |
@@ -227,21 +220,13 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `failed` | Final, without a verified result. `error` says why. |
 | `cancelled` | Ended without a payout: stopped before anything moved, or cancelled while its provider held it. |
 
-For `CUSTODY_EXECUTION_REFUSED` while `settling`, contact support and
-[keep tracking the operation](/docs/earn/integration-details#execution-outcomes).
-Review can resume settlement. Never retry automatically.
-
 Check the final outcome before acting.
 
 | Outcome | What to do |
 | --- | --- |
-| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
-| `completed` with `result.settlementOutcome: "recovered"` | A cancellation finished, and the withdrawal it took back ends `cancelled`. Don't show it as a payout. |
-| `failed` | Check `error.code`. Only prepare another operation once you know it's safe to retry. |
-| `failed` with `TRANSACTION_EXPIRED` | The transaction expired without landing. [Prepare again with a new key](/docs/earn/integration-details#transaction-expiry). |
-| `failed` with `TRANSACTION_FAILED` | Check the transaction and resolve the failure before retrying. An execution error keeps this code even after the blockhash expires. |
-| `failed` with `CUSTODY_EXECUTION_REFUSED` | Review found no effect on the position. Don't retry automatically. |
-| `failed` with `REDEMPTION_SUPERSEDED` | Tracking ended without proof either way, because a later redemption from the same wallet was cancelled. Never retry it automatically. |
+| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. Show `result.settledPayout` for a [payout swap](/docs/earn/withdrawals#receive-another-stablecoin) and `result.settledAmount` otherwise. A `null` amount is unknown. |
+| `completed` with `result.settlementOutcome: "recovered"` | A cancellation finished, and the withdrawal it took back ends `cancelled`. It isn't a payout. |
+| `failed` | Check `error.code` against the [failure codes](/docs/earn/integration-details#failure-codes) before preparing again. |
 | `cancelled` | No payout happened, so you can prepare again. |
 
 The reference lists every field, for example in

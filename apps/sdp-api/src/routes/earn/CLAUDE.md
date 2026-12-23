@@ -16,6 +16,7 @@ two dashboard-only customer routes and six WisdomTree onboarding operations:
   It answers the project's own cluster. Only a dashboard session may pass
   `cluster` (the Strategies tab's mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
+- `GET /positions/:positionId` reads one tracked or discovered holding.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
 - `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
@@ -26,8 +27,10 @@ two dashboard-only customer routes and six WisdomTree onboarding operations:
   route checks return verified mints in `swapMints` and inconclusive checks in
   `unverifiedSwapMints` so the picker can hold the input until its next read.
 - `PUT /customer-reference` and `GET /customer-totals`: dashboard sessions only.
-  An API key gets 403 even when it holds the action. Customer totals checks
-  the session before validating dates, so an invalid date still returns 403.
+  An API key gets 403 even when it holds the action. Members with `earn.manage`
+  use the first to set a permanent owner wallet reference within the project and
+  environment. Customer totals checks the session before validating dates, so an
+  invalid date still returns 403.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
 
@@ -56,10 +59,10 @@ provider holds the withdrawal, because it then prepares a transaction.
 
 Earn and shared operations follow the same module release channel as the
 runtime. The public contract contains five core endpoints and five operation
-routes; provider eligibility and the customer routes stay internal. Keep the
-explicit public inventory in `openapi/spec.test.ts` aligned with the router and
-normal publication rules. Do not add rewrite-specific flags or preview
-visibility exceptions.
+routes; provider eligibility, the customer routes and onboarding stay internal.
+Keep the explicit public inventory in `openapi/spec.test.ts` aligned with the
+router and normal publication rules. Do not add rewrite-specific flags or
+preview visibility exceptions.
 
 Update OpenAPI descriptions, authored guides and dashboard clients together.
 Regenerate OpenAPI, route actions, served paths, playground, API reference,
@@ -496,9 +499,10 @@ Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
 have unknown acquisition time and cost basis. A live balance is not earned yield.
 A withdrawal through a selector that names a tracked holding resolves to it,
-as position detail does, and keeps its cost basis. An imported holding stays
-visible and active without a successful movement, so a failed first exit never
-hides it.
+as position detail does, and keeps its cost basis. With `afterMovementIds`,
+detail also resolves to that holding once it has closed, so a full exit reads
+back as closed. An imported holding stays visible and active without a
+successful movement, so a failed first exit never hides it.
 
 Read `aggregatePositionLedgers` once after all live reads. Replay deposits,
 payouts and request reservations in time order. `costBasis` and `earned` cover
