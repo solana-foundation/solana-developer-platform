@@ -150,7 +150,9 @@
       "programStatusCreating": "En cours de création",
       "programStatusReady": "Prêt",
       "programStatusBusy": "Occupé",
-      "programStatusFailed": "Échec"
+      "programStatusFailed": "Échec",
+      "summaryDeployedAwaitsPayout": "En attente d'un montant de retrait",
+      "positionPendingUnpriced": "Montant en attente"
     },
     "earnProgram": {
       "eyebrow": "Yield intégré",
@@ -739,7 +741,7 @@
       "answerTimingUnknown": "{provider} n'a pas publié à quel moment il verse un retrait.",
       "answerTimingSchedule": "La liquidité indique combien {provider} s'engage à verser à chaque échéance.",
       "questionStablecoins": "Quels stablecoins puis-je déposer ?",
-      "answerStablecoins": "Uniquement {tokens}, depuis un wallet custody qui le détient.",
+      "answerStablecoins": "Déposez {token} directement.",
       "questionShares": "Qu'est-ce que je récupère en échange d'un dépôt ?",
       "answerShares": "Des parts dans la stratégie, sous forme de share token. La valeur d'une part évolue avec les rendements de la stratégie, si bien que les parts que vous détenez et leur valeur sont deux nombres différents.",
       "answerSharesUnpublished": "Des parts dans la stratégie. {provider} n'a pas encore publié son share token. La valeur d'une part évolue avec les rendements de la stratégie, si bien que les parts que vous détenez et leur valeur sont deux nombres différents.",
@@ -751,7 +753,12 @@
       "loadFailedTitle": "Impossible de lire cette stratégie",
       "loadFailedBody": "La liste des stratégies n'a pas pu être lue pour le moment. Aucune modification n'a été apportée.",
       "retry": "Réessayer",
-      "backToEarn": "Retour à Earn"
+      "backToEarn": "Retour à Earn",
+      "requestPayableMeta": "{wallet} · Payable après {date}",
+      "requestExpiredMeta": "{wallet} · Expiré {date}",
+      "requestDatedMeta": "{wallet} · Demandé {date}",
+      "stateWithdrawingUnpriced": "{provider} fixe le montant au moment du versement.",
+      "answerStablecoinsSwap": "Déposez {token} directement. Si vous voyez « Pay with », vous pouvez choisir un autre stablecoin depuis votre wallet. Jupiter l'échange contre {token} dans la même transaction."
     },
     "earn": {
       "tabs": {
@@ -852,7 +859,70 @@
       "emptyLine": "Après avoir préparé un dépôt pour un wallet client, le solde qu'il détient dans cette stratégie apparaît ici.",
       "openEmbed": "Ouvrir Embed",
       "walletHoldings": "Avoirs du wallet",
-      "walletHoldingsHint": "Inclut les fonds déposés hors SDP."
+      "walletHoldingsHint": "Inclut les fonds déposés hors SDP.",
+      "earnedCaption": "Les gains estimés cumulés sur les dépôts SDP sont de {amount}, positions clôturées incluses.",
+      "walletStatus": "Statut du Wallet",
+      "organization": "Organisation",
+      "customers": "Clients",
+      "all": "Tous",
+      "ownership": "Propriétaire de l'actif",
+      "active": "Actif",
+      "closed": "Clôturé",
+      "pending": "En attente",
+      "history": "Historique Earn",
+      "deposit": "Dépôt",
+      "withdrawal": "Retrait",
+      "back": "Retour aux clients",
+      "reference": "Référence client",
+      "addReference": "Ajouter une référence",
+      "saveReference": "Enregistrer la référence",
+      "cancelReference": "Annuler",
+      "referenceHint": "Utilisez un identifiant tel que customer_12345, sans informations personnelles. Cela définit l'externalId de l'API de façon permanente. Les dépôts ultérieurs doivent utiliser le même identifiant ou l'omettre.",
+      "invalidReference": "Utilisez de 1 à 128 lettres, chiffres, tirets bas ou traits d'union.",
+      "referenceConflict": "Ce wallet possède déjà une référence. Actualisez pour la voir.",
+      "referenceFailed": "Impossible d'enregistrer la référence. Réessayez.",
+      "referenceSaved": "Référence client enregistrée.",
+      "activeStrategies": "Stratégies actives",
+      "earningsHint": "Les gains estimés cumulés incluent les avoirs actuels et les retraits réglés, moins les dépôts réglés. Un coût d'acquisition manquant ou un règlement en attente peut rendre les gains indisponibles.",
+      "apyHint": "APY actuel pondéré par la valeur investie sur les stratégies ouvertes. Disponible lorsque tous les taux et les soldes comparables sont connus.",
+      "dollarHint": "Les stablecoins USD pris en charge sont comptés à leur valeur nominale. Les autres actifs sont affichés dans leur unité d'origine.",
+      "deposits": "Dépôts réglés cumulés",
+      "withdrawals": "Retraits réglés cumulés",
+      "earned": "Gains est.",
+      "first": "Première activité",
+      "last": "Dernière activité",
+      "settlementHint": "Les totaux cumulés n'incluent que les montants réglés. Les stablecoins USD sont comptés à leur valeur nominale. Les autres actifs conservent leur unité d'origine. Un tiret signifie qu'une valeur ou son coût d'acquisition est indisponible.",
+      "emptyView": "Aucun wallet dans cette vue",
+      "periodTotals": "Dépôts, retraits et frais",
+      "periodScopeHint": "Ces dates UTC ne s'appliquent qu'ici. Pour les positions suivies dans Clients, les dépôts et les retraits comptent le jour de leur règlement. Les frais enregistrés utilisent le jour où Solana les a facturés. Les frais devisés et inconnus utilisent le jour où SDP a vu le résultat.",
+      "period": "Période",
+      "last30Days": "30 derniers jours",
+      "last90Days": "90 derniers jours",
+      "allTime": "Tout l'historique",
+      "periodFrom": "Du",
+      "periodTo": "À",
+      "settled": "Règlements",
+      "periodDeposits": "Dépôts",
+      "periodWithdrawals": "Retraits",
+      "networkFees": "Frais réseau",
+      "networkFeeScopeHint": "Les frais couvrent tous les wallets externes. Ils incluent les retraits de positions non suivies. Si SDP n'a pas enregistré de frais, vous verrez le montant devisé avant la signature lorsqu'il est disponible. Les frais de rente du compte ne sont pas inclus.",
+      "paidByCustomers": "Payé par les clients",
+      "paidByFeePayer": "Payé par votre payeur de frais",
+      "paidBySdp": "Payé par SDP",
+      "quotedAmount": "{amount} devisé",
+      "noTrackedSettlements": "Aucun dépôt ni retrait réglé pour les positions suivies au cours de cette période.",
+      "oneQuotedFee": "{count} transaction ne comporte qu'un frais devisé.",
+      "quotedFeeCount": "{count} transactions ne comportent qu'un frais devisé.",
+      "oneUnknownFee": "{count} frais réseau est inconnu et exclu.",
+      "unknownFeeCount": "{count} frais réseau sont inconnus et exclus.",
+      "oneUndatedFee": "{count} frais n'a pas encore de date, il ne compte donc que dans Toutes les périodes.",
+      "undatedFeeCount": "{count} frais n'ont pas encore de date, ils ne comptent donc que dans Toutes les périodes.",
+      "oneUnknownAmount": "{count} montant réglé est inconnu et exclu.",
+      "unknownAmountCount": "{count} montants réglés sont inconnus et exclus.",
+      "outsideSdp": "L'activité hors SDP n'est pas incluse.",
+      "totalsFailed": "Impossible de charger ces totaux.",
+      "totalsStale": "Impossible d'actualiser ces totaux. Ils peuvent être obsolètes.",
+      "totalsRetry": "Réessayer"
     },
     "embeddedYield": {
       "eyebrow": "Rendement intégré",
@@ -1680,7 +1750,20 @@
       "payoutMinimumHelp": "Le swap verse au moins ce montant ; sinon, le retrait échoue et rien n'est déplacé.",
       "payoutSwap": "Swap",
       "payoutSwapRoute": "{input} vers {to}, dans la même transaction",
-      "payoutSwapRouteHelp": "Tout {from} au-dessus du montant d'entrée du swap reste dans le wallet."
+      "payoutSwapRouteHelp": "Tout {from} au-dessus du montant d'entrée du swap reste dans le wallet.",
+      "cancelDeposit": "Annuler le dépôt",
+      "cancelWithdrawal": "Annuler le retrait",
+      "keepWithdrawal": "Conserver le retrait",
+      "cancelNotes": {
+        "operator_redemption": "Vous conservez vos wYLDS dans votre wallet. Rééchangez-les dans quelques minutes.",
+        "solver_queue": "Vos parts reviennent sur cette position."
+      },
+      "wYldsHelp": "wYLDS est le Token qu'Hastra utilise pour échanger PRIME contre de l'USDC. L'annulation vous laisse avec des wYLDS. Elle ne restaure pas PRIME.",
+      "viewPosition": "Voir la position",
+      "walletPaidFee": "Payé par {wallet}",
+      "strategyProvider": "{provider} gère cette stratégie.",
+      "requestedAt": "Demandé",
+      "canCancelAfter": "Annulable après"
     },
     "refreshHoldings": "Actualiser les positions, soldes et activités",
     "activity": {
@@ -1706,7 +1789,20 @@
       "errorDescription": "Actualisez pour réessayer.",
       "readFailed": "Toute l'activité de ce filtre n'a pas pu être lue. Actualisez pour réessayer.",
       "olderFailed": "Les activités plus anciennes n'ont pas pu être lues. Réessayez.",
-      "openTransaction": "Ouvrir {movement}"
+      "openTransaction": "Ouvrir {movement}",
+      "estimate": "Estimation",
+      "setWhenPaid": "Défini au moment du paiement",
+      "requested": "{amount} demandé",
+      "requestedAmount": "Demandé",
+      "noUsdPrice": "Pas de prix en USD",
+      "walletSearch": "Nom ou adresse",
+      "walletNotOrganization": "Passez sur « Tous » pour rechercher les wallets des clients.",
+      "createdUtc": "Créé (UTC)",
+      "noMatchDropFilter": "Supprimez un filtre pour élargir la liste.",
+      "emptyOrganizationLine": "Les dépôts et retraits apparaissent ici.",
+      "emptyCustomersLine": "Les dépôts et retraits des wallets des clients apparaissent ici.",
+      "emptyAllLine": "Tous les dépôts et retraits apparaissent ici.",
+      "viewStrategies": "Voir les stratégies"
     },
     "needsYou": {
       "title": "Action requise",
@@ -1726,7 +1822,11 @@
       "tabCountOne": "requiert une action",
       "waitedMinutes": "{count} min",
       "waitedHours": "{count} h",
-      "waitedDays": "{count} j"
+      "waitedDays": "{count} j",
+      "rejectedOnChain": "Rejeté on-chain. Déposez à nouveau depuis {wallet}.",
+      "noFundsMoved": "Aucun fonds déplacé. Déposez à nouveau depuis {wallet}.",
+      "refused": "{wallet} · {reason}",
+      "cancelToReturn": "Annulez pour restituer vos parts au {wallet}."
     },
     "movementStatus": {
       "depositing": "Dépôt en cours",
@@ -1739,7 +1839,12 @@
       "withdrawalFailed": "Échec du retrait",
       "sharesReturned": "Parts restituées",
       "recovered": "Récupéré",
-      "cancelled": "Annulé"
+      "cancelled": "Annulé",
+      "depositPending": "Dépôt en attente",
+      "withdrawalPending": "Retrait en attente",
+      "checkingOutcome": "Vérification du résultat",
+      "withdrawalExpired": "Retrait expiré",
+      "cancelling": "Annulation en cours"
     },
     "outcome": {
       "depositing": "Dépôt de {amount} demandé",
@@ -1775,7 +1880,15 @@
       "withdrawalExpired": "Retrait expiré",
       "withdrawalCancelled": "Retrait annulé",
       "nothingMoved": "Rien n'a été déplacé.",
-      "payoutSwapFailedRetry": "Si le vault a versé moins que le devis, réessayez et recevez {token} à la place."
+      "payoutSwapFailedRetry": "Si le vault a versé moins que le devis, réessayez et recevez {token} à la place.",
+      "depositNote": "{amount} dans {strategy}",
+      "withdrawalNote": "{amount} de {strategy}",
+      "cancellingDeposit": "Annulation du dépôt",
+      "cancelling": "Annulation du retrait",
+      "withdrawalNotCancelled": "Retrait non annulé",
+      "noFundsMoved": "Aucun fonds n'a été déplacé.",
+      "rejectedOnChain": "Rejeté on-chain. Aucun fonds n'a été déplacé.",
+      "payoutRejectedOnChain": "Rejeté on-chain. Réessayez, ou recevez {token} à la place."
     }
   }
 }

@@ -253,7 +253,8 @@
     "environmentProductionHostedDetail": "Cadastro no Mainnet · {host}",
     "mainnetAccessAdminOnly": "Somente um administrador pode solicitar acesso ao mainnet.",
     "requestMainnetAccess": "Solicitar acesso",
-    "organizationSettings": "Configurações da organização"
+    "organizationSettings": "Configurações da organização",
+    "onlySearchMatch": "{option} é o único resultado. Pressione Enter para selecioná-lo."
   },
   "dashboardShell": {
     "workspace": "Espaço de trabalho",
@@ -1020,5 +1021,16 @@
     "justNow": "Agora mesmo",
     "minutesAgo": "{count} min atrás",
     "hoursAgo": "{count} h atrás"
+  },
+  "termsAcceptance": {
+    "title": "Aceite os Termos de Uso",
+    "body": "Leia e aceite os termos atuais de {organization} para continuar ao Dashboard.",
+    "accept": "Aceitar e continuar",
+    "failed": "Não foi possível registrar sua aceitação: {error}",
+    "askAdminTitle": "Um Admin precisa aceitar os Termos de Uso",
+    "askAdminBody": "Peça a um Admin de {organization} para entrar e aceitar os termos atuais. Depois disso, você poderá usar o Dashboard. As chaves de API continuam funcionando.",
+    "readTerms": "Ler os termos",
+    "checkAgain": "Verificar novamente",
+    "openingOrganization": "Abrindo sua organização"
   }
 }

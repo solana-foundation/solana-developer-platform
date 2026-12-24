@@ -1383,7 +1383,8 @@
       "noRunsTitle": "Aún no hay ejecuciones",
       "noRunsPendingBody": "No se ha intentado nada. La primera ejecución se programa en el momento en que se activa la programación.",
       "noRunsBody": "Todavía no se ha intentado nada. Cada ejecución aparece aquí con su resultado.",
-      "runHistoryUnavailable": "No se pudo leer el historial de ejecuciones: {error}"
+      "runHistoryUnavailable": "No se pudo leer el historial de ejecuciones: {error}",
+      "scheduleTerms": "Cronograma de pagos"
     },
     "transactions": {
       "searchPlaceholder": "Busca ID, firma, dirección, referencia o contraparte (3 o más caracteres)",
@@ -1498,7 +1499,9 @@
           "deposit": "Depósito",
           "request_deposit": "Solicitar depósito",
           "onramp": "Onramp",
-          "offramp": "Offramp"
+          "offramp": "Offramp",
+          "external_send": "Envío externo",
+          "internal_transfer": "Transferencia interna"
         },
         "earn": {
           "deposit": "Depósito",
@@ -1750,7 +1753,9 @@
       "openSale": {
         "title": "Depósito",
         "depositAmount": "Cantidad a enviar"
-      }
+      },
+      "titleIn": "{amount} en {party}",
+      "sharesRedeemed": "{shares} canjeados"
     },
     "requestDetail": {
       "paymentLink": "Enlace de pago",

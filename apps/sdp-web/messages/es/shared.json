@@ -253,7 +253,8 @@
     "environmentProductionHostedDetail": "Registro de Mainnet · {host}",
     "mainnetAccessAdminOnly": "Solo un administrador puede solicitar acceso a mainnet.",
     "requestMainnetAccess": "Solicitar acceso",
-    "organizationSettings": "Configuración de la organización"
+    "organizationSettings": "Configuración de la organización",
+    "onlySearchMatch": "{option} es la única coincidencia. Presiona Entrar para seleccionarla."
   },
   "dashboardShell": {
     "workspace": "Espacio de trabajo",
@@ -1020,5 +1021,16 @@
   },
   "moduleMaturity": {
     "beta": "Beta"
+  },
+  "termsAcceptance": {
+    "title": "Acepta los Términos de Uso",
+    "body": "Lee y acepta los términos vigentes para {organization} para continuar al Dashboard.",
+    "accept": "Aceptar y continuar",
+    "failed": "No se pudo registrar tu aceptación: {error}",
+    "askAdminTitle": "Un Admin debe aceptar los Términos de Uso",
+    "askAdminBody": "Pide a un Admin de {organization} que inicie sesión y acepte los términos vigentes. Después podrás usar el Dashboard. Las claves de la API siguen funcionando.",
+    "readTerms": "Leer los términos",
+    "checkAgain": "Verificar de nuevo",
+    "openingOrganization": "Abriendo tu organización"
   }
 }

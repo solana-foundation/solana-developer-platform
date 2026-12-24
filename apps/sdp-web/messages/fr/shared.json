@@ -253,7 +253,8 @@
     "environmentProductionHostedDetail": "Inscription Mainnet · {host}",
     "mainnetAccessAdminOnly": "Seul un administrateur peut demander l'accès au mainnet.",
     "requestMainnetAccess": "Demander l'accès",
-    "organizationSettings": "Paramètres de l'organisation"
+    "organizationSettings": "Paramètres de l'organisation",
+    "onlySearchMatch": "{option} est le seul résultat. Appuyez sur Entrée pour le sélectionner."
   },
   "dashboardShell": {
     "workspace": "Espace de travail",
@@ -1025,5 +1026,16 @@
     "justNow": "À l'instant",
     "minutesAgo": "Il y a {count} min",
     "hoursAgo": "Il y a {count} h"
+  },
+  "termsAcceptance": {
+    "title": "Accepter les conditions d'utilisation",
+    "body": "Lisez et acceptez les conditions actuelles de {organization} pour accéder au tableau de bord.",
+    "accept": "Accepter et continuer",
+    "failed": "Impossible d'enregistrer votre acceptation : {error}",
+    "askAdminTitle": "Un Admin doit accepter les conditions d'utilisation",
+    "askAdminBody": "Demandez à un Admin de {organization} de se connecter et d'accepter les conditions actuelles. Vous pourrez ensuite utiliser le tableau de bord. Les clés API continueront de fonctionner.",
+    "readTerms": "Lire les conditions",
+    "checkAgain": "Vérifier à nouveau",
+    "openingOrganization": "Ouverture de votre organisation"
   }
 }

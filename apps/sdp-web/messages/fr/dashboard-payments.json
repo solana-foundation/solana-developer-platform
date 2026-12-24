@@ -1321,7 +1321,8 @@
       "noRunsTitle": "Aucune exécution pour l'instant",
       "noRunsPendingBody": "Rien n'a été tenté. La première exécution est planifiée dès l'activation de la planification.",
       "noRunsBody": "Rien n'a encore été tenté. Chaque exécution apparaît ici avec son résultat.",
-      "runHistoryUnavailable": "L'historique des exécutions n'a pas pu être lu : {error}"
+      "runHistoryUnavailable": "L'historique des exécutions n'a pas pu être lu : {error}",
+      "scheduleTerms": "Planification des paiements"
     },
     "requests": {
       "loadFailed": "Impossible de charger les demandes de paiement",
@@ -1572,7 +1573,9 @@
           "deposit": "Dépôt",
           "request_deposit": "Demande de dépôt",
           "onramp": "Onramp",
-          "offramp": "Offramp"
+          "offramp": "Offramp",
+          "external_send": "Envoi externe",
+          "internal_transfer": "Transfert interne"
         },
         "earn": {
           "deposit": "Dépôt",
@@ -1750,7 +1753,9 @@
       "openSale": {
         "title": "Dépôt",
         "depositAmount": "Montant à envoyer"
-      }
+      },
+      "titleIn": "{amount} reçus de {party}",
+      "sharesRedeemed": "{shares} rachetées"
     },
     "requestDetail": {
       "paymentLink": "Lien de paiement",
