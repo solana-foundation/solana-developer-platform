@@ -3,21 +3,19 @@
 import { cn } from "@sdp/ui/cn";
 import { useEffect, useState } from "react";
 import { externalLinkProps, type SignupLink } from "@/components/homepage/homepage-links";
-import { useContact } from "./contact/contact-context";
+import { CONTACT_CARD_ID } from "./contact/contact-context";
 import page from "./earn-landing.module.css";
 import styles from "./sticky-link.module.css";
 
-/** The blocks with a way in of their own: the first screen's buttons, the close and the footer. */
-const OWN_WAY_IN = "[data-hero-cta], #start, footer";
-
 /**
- * On a phone or a tablet, the way into the sandbox at the foot of the screen, there whenever no
- * other one is and nobody is filling in the contact card.
+ * The blocks it makes way for: those with a way in of their own (the first screen's buttons, the
+ * close, the footer), and the contact card, whose fields it would cover.
  */
+const MAKES_WAY_FOR = `[data-hero-cta], #${CONTACT_CARD_ID}, #start, footer`;
+
+/** On a phone or a tablet, the way into the sandbox at the foot of the screen. */
 export function StickyLink({ link }: { link: SignupLink }) {
-  const { face } = useContact();
-  const [alone, setAlone] = useState(false);
-  const shown = alone && face !== "form";
+  const [shown, setShown] = useState(false);
 
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") return;
@@ -27,9 +25,9 @@ export function StickyLink({ link }: { link: SignupLink }) {
         if (isIntersecting) onScreen.add(target);
         else onScreen.delete(target);
       }
-      setAlone(onScreen.size === 0);
+      setShown(onScreen.size === 0);
     });
-    for (const block of document.querySelectorAll(OWN_WAY_IN)) observer.observe(block);
+    for (const block of document.querySelectorAll(MAKES_WAY_FOR)) observer.observe(block);
     return () => observer.disconnect();
   }, []);
 

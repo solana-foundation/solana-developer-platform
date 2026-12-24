@@ -137,6 +137,18 @@ describe("ContactCard", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("says something is missing until the last marked field is put right", async () => {
+    renderCard();
+    await openForm();
+    fillIn({ name: ADA.name });
+    await send();
+
+    fillIn({ company: ADA.company });
+    expect(screen.queryByRole("alert")).not.toBeNull();
+    fillIn({ email: ADA.email });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says so when the request did not get through, and keeps what was typed", async () => {
     vi.spyOn(contactRequest, "sendContactRequest").mockResolvedValue(false);
     renderCard();

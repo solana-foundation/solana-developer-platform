@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { prerender } from "react-dom/static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONTACT_CARD_ID } from "@/components/earn-landing/contact/contact-context";
+import * as contactRequest from "@/components/earn-landing/contact/contact-request";
 import * as i18nServer from "@/i18n/server";
 import { EnglishI18n, translateEnglish } from "@/test/i18n";
 import { LAYOUT_SHARE_IMAGES, layoutMetadata } from "@/test/layout-metadata";
@@ -59,6 +61,16 @@ describe("EarnPage", () => {
     const anchors = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'));
     expect(anchors.length).toBeGreaterThan(0);
     for (const { hash } of anchors) expect(doc.querySelector(hash), hash).not.toBeNull();
+  });
+
+  it.each([
+    { reachable: false, cards: 0, links: 0 },
+    { reachable: true, cards: 1, links: 2 },
+  ])("offers a way to the team only if requests reach them ($reachable)", async (contact) => {
+    vi.spyOn(contactRequest, "takesContactRequests").mockReturnValue(contact.reachable);
+    const doc = await renderPage();
+    expect(doc.querySelectorAll(`#${CONTACT_CARD_ID}`)).toHaveLength(contact.cards);
+    expect(doc.querySelectorAll(`a[href="#${CONTACT_CARD_ID}"]`)).toHaveLength(contact.links);
   });
 
   it("ships every picture it shows", async () => {

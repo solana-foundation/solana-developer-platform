@@ -1,5 +1,6 @@
 import { cn } from "@sdp/ui/cn";
 import { ContactLink } from "@/components/earn-landing/contact/contact-link";
+import { takesContactRequests } from "@/components/earn-landing/contact/contact-request";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { earnSandboxLink } from "@/components/earn-landing/sandbox-link";
 import { externalLinkProps, type HomepageLinks } from "@/components/homepage/homepage-links";
@@ -47,10 +48,12 @@ export async function StrategyList({ links }: { links: HomepageLinks }) {
           </li>
         ))}
       </ul>
-      <p className={cn(page.text, styles.issuing)}>
-        {t("EarnLanding.sources.issuing")}{" "}
-        <ContactLink>{t("EarnLanding.sources.getInTouch")}</ContactLink>
-      </p>
+      {takesContactRequests() ? (
+        <p className={cn(page.text, styles.issuing)}>
+          {t("EarnLanding.sources.issuing")}{" "}
+          <ContactLink>{t("EarnLanding.sources.getInTouch")}</ContactLink>
+        </p>
+      ) : null}
     </div>
   );
 }

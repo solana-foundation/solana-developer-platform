@@ -14,14 +14,14 @@ export function ContactLink({
   className?: string;
   children: ReactNode;
 }) {
-  const { face, turnTo } = useContact();
+  const contact = useContact();
 
   return (
     <a
       href={`#${CONTACT_CARD_ID}`}
       className={className}
       onClick={() => {
-        if (openForm && face === "ask") turnTo("form", FOCUS_AFTER_GLIDE_MS);
+        if (openForm && contact.card.face === "ask") contact.openForm(FOCUS_AFTER_GLIDE_MS);
       }}
     >
       {children}

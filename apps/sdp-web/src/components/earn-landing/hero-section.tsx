@@ -3,13 +3,14 @@ import shared from "@/components/homepage/homepage.module.css";
 import { externalLinkProps, type HomepageLinks } from "@/components/homepage/homepage-links";
 import { getTranslations } from "@/i18n/server";
 import { ContactLink } from "./contact/contact-link";
+import { takesContactRequests } from "./contact/contact-request";
 import page from "./earn-landing.module.css";
 import { ConsoleScreen } from "./hero/console-screen";
 import styles from "./hero/hero.module.css";
 import { PartnerLogos } from "./hero/partner-logos";
 import { earnSandboxLink } from "./sandbox-link";
 
-/** The first screen: what Solana Earn is, three facts, the two ways in, and the product itself. */
+/** The first screen: what Solana Earn is, three facts, the ways in, and the product itself. */
 export async function HeroSection({ links }: { links: HomepageLinks }) {
   const t = await getTranslations();
   const sandbox = earnSandboxLink(links, t("EarnLanding.sandbox"));
@@ -50,9 +51,11 @@ export async function HeroSection({ links }: { links: HomepageLinks }) {
                   >
                     {sandbox.label}
                   </a>
-                  <ContactLink className={cn(page.button, styles.quiet)} openForm>
-                    {t("EarnLanding.contact.open")}
-                  </ContactLink>
+                  {takesContactRequests() ? (
+                    <ContactLink className={cn(page.button, styles.quiet)} openForm>
+                      {t("EarnLanding.contact.open")}
+                    </ContactLink>
+                  ) : null}
                 </div>
               </div>
             </div>

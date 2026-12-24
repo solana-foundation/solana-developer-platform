@@ -1,27 +1,39 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { intersect, stubIntersectionObserver } from "@/test/visibility";
-import { ContactLink } from "./contact/contact-link";
-import { ContactProvider } from "./contact/contact-provider";
+import { type FakeIntersectionObserver, stubIntersectionObserver } from "@/test/visibility";
+import { CONTACT_CARD_ID } from "./contact/contact-context";
 import { StickyLink } from "./sticky-link";
 
-function renderPage() {
-  render(
-    <ContactProvider>
-      <div data-hero-cta />
-      <ContactLink openForm>Talk to the team</ContactLink>
-      <section id="start" />
-      <footer />
-      <StickyLink link={{ href: "/sign-up", label: "Open the sandbox", external: false }} />
-    </ContactProvider>
-  );
+let observers: readonly FakeIntersectionObserver[];
+
+/** The reader scrolls to where `block` is the only one the link makes way for, or to none. */
+function scrollTo(block: string | null) {
+  act(() => {
+    for (const observer of observers) {
+      const entries = observer.targets.map((target) => ({
+        target,
+        isIntersecting: block !== null && target.matches(block),
+      }));
+      // SAFETY: the link reads only an entry's target and whether it is on screen.
+      observer.callback(entries as IntersectionObserverEntry[], observer);
+    }
+  });
 }
 
 const shown = () => screen.getByRole("link", { name: "Open the sandbox" }).dataset.shown;
 
 beforeEach(() => {
-  stubIntersectionObserver();
+  observers = stubIntersectionObserver();
+  render(
+    <>
+      <div data-hero-cta />
+      <div id={CONTACT_CARD_ID} />
+      <section id="start" />
+      <footer />
+      <StickyLink link={{ href: "/sign-up", label: "Open the sandbox", external: false }} />
+    </>
+  );
 });
 
 afterEach(() => {
@@ -30,19 +42,21 @@ afterEach(() => {
 });
 
 describe("StickyLink", () => {
-  it("is there only while no other way in is on screen", () => {
-    renderPage();
+  it("waits until it knows what is on screen", () => {
     expect(shown()).toBe("false");
-    intersect(true);
-    expect(shown()).toBe("false");
-    intersect(false);
-    expect(shown()).toBe("true");
   });
 
-  it("makes room for the contact card's fields", async () => {
-    renderPage();
-    intersect(false);
-    fireEvent.click(screen.getByRole("link", { name: "Talk to the team" }));
-    await waitFor(() => expect(shown()).toBe("false"));
+  it.each([
+    ["the first screen's buttons", "[data-hero-cta]"],
+    ["the contact card", `#${CONTACT_CARD_ID}`],
+    ["the close", "#start"],
+    ["the footer", "footer"],
+  ])("makes way for %s, and is back once they are off screen", (_, block) => {
+    scrollTo(null);
+    expect(shown()).toBe("true");
+    scrollTo(block);
+    expect(shown()).toBe("false");
+    scrollTo(null);
+    expect(shown()).toBe("true");
   });
 });
