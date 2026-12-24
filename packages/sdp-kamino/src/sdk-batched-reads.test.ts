@@ -2,11 +2,18 @@ import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
 import { withMinimumRpcSlot } from "@sdp/rpc/read-context";
-import { address, getAddressEncoder, none } from "@solana/kit";
-import { AccountState, getTokenEncoder, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { address, getAddressDecoder, getAddressEncoder, none } from "@solana/kit";
+import {
+  AccountState,
+  findAssociatedTokenPda,
+  getTokenEncoder,
+  TOKEN_PROGRAM_ADDRESS,
+} from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KaminoVaultDirectClient } from "./client";
-import { readKaminoPositions } from "./sdk";
+import { SdpKaminoError } from "./errors";
+import { readKaminoPositions, readKaminoPositionsForOwners } from "./sdk";
+import type { KaminoPosition } from "./types";
 
 /**
  * Position reads, quotes and builds against account bytes recorded from
@@ -31,10 +38,11 @@ const FARM_USER_STATE_B = "5613k9NeKqSzCB1FfHxtZ8eHQFiBwMG19tpPTAmtA6F4";
 const HOLDER_A = address("FZM6FehZn9uq9vnJWkL1TBz1wqibJL7ESYRFaViCs1dy");
 const HOLDER_B = address("8fita6dq8PGtMNtHkDeans1hhg8XUREjv35sVCVnw99Q");
 const SHARE_ATA_A = "VpGvYiutrcX4MYrh5jWvip4dUU1NpoPMyZqQhcWWg9p";
+const SHARE_ATA_B = "9GsofDN8Sq6AKY52itPgA9fStCLVZEhFBWdZdWkZ7Wj4";
 /** Each holder's share ATA and its balance on devnet. */
 const SHARE_ACCOUNTS: Record<string, { pubkey: string; amount: string }> = {
   [HOLDER_A]: { pubkey: SHARE_ATA_A, amount: "1000000" },
-  [HOLDER_B]: { pubkey: "9GsofDN8Sq6AKY52itPgA9fStCLVZEhFBWdZdWkZ7Wj4", amount: "9500000" },
+  [HOLDER_B]: { pubkey: SHARE_ATA_B, amount: "9500000" },
 };
 /** A share account HOLDER_A holds off the ATA, so a large exit consolidates. */
 const AUX_SHARE_ACCOUNT = "Vote111111111111111111111111111111111111111";
@@ -45,6 +53,9 @@ const VAULT_FARM_BYTES = [58600, 58632] as const;
 /** A second vault: VAULT's bytes allocating to RESERVE_2, a byte copy of RESERVE. */
 const VAULT_2 = "Config1111111111111111111111111111111111111";
 const RESERVE_2 = "Stake11111111111111111111111111111111111111";
+const generatedAddress = (seed: number) =>
+  getAddressDecoder().decode(new Uint8Array(32).fill(seed));
+const MISSING_VAULT = generatedAddress(250);
 
 const recorded = {
   [VAULT]: {
@@ -154,6 +165,7 @@ function chain(options: {
   withoutLookupTable?: boolean;
   secondVault?: boolean;
   missing?: string[];
+  unlistedAbsent?: boolean;
   shareAccounts?: ShareAccount[];
   fail?: (request: Sent) => boolean;
 }) {
@@ -212,6 +224,7 @@ function chain(options: {
 
   const rpcAccount = (key: unknown, encoding: unknown) => {
     const account = accounts.get(String(key));
+    if (account === undefined && options.unlistedAbsent) return null;
     if (account === undefined) throw new Error(`unexpected account ${String(key)}`);
     if (account === null) return null;
     if (encoding !== "base64") {
@@ -537,6 +550,122 @@ describe("KaminoVaultDirectClient position read request counts", () => {
       getTokenAccountsByOwner: 2,
     });
     expect(budget(sent).rounds).toBe(3);
+  });
+});
+
+describe("multi-owner position reads", () => {
+  const inVault = (vault: string, owners: readonly string[]) =>
+    owners.map((owner) => ({ vault, owner }));
+  const readForOwners = (holdings: ReadonlyArray<{ vault: string; owner: string }>) =>
+    readKaminoPositionsForOwners(runtime(), { holdings, slot: SLOT }, () => undefined);
+  const sharesOf = (results: Array<PromiseSettledResult<KaminoPosition>>) =>
+    results.map((result) =>
+      result.status === "fulfilled"
+        ? { shares: result.value.shares, withdrawableShares: result.value.withdrawableShares }
+        : result.status
+    );
+  const holderA = { shares: "2.234567891", withdrawableShares: "1" };
+  const holderB = { shares: "9.5", withdrawableShares: "9.5" };
+  const nothing = { shares: "0", withdrawableShares: "0" };
+
+  it("counts the standard share account plus staked shares, and zero for anything else", async () => {
+    const empty = generatedAddress(201);
+    const mislabeled = generatedAddress(202);
+    const [mislabeledAta] = await findAssociatedTokenPda({
+      owner: mislabeled,
+      mint: address(SHARE_MINT),
+      tokenProgram: TOKEN_PROGRAM_ADDRESS,
+    });
+    chain({
+      unlistedAbsent: true,
+      shareAccounts: [{ pubkey: mislabeledAta, owner: HOLDER_B, amount: "7000000" }],
+    });
+
+    const results = await readForOwners(inVault(VAULT, [HOLDER_A, HOLDER_B, empty, mislabeled]));
+
+    expect(sharesOf(results)).toEqual([holderA, holderB, nothing, nothing]);
+  });
+
+  it("keeps the share counts without a value when the reserve batch fails", async () => {
+    chain({ fail: (request) => accountsOf(request)?.includes(RESERVE) === true });
+
+    const results = await readForOwners(inVault(VAULT, [HOLDER_A, HOLDER_B]));
+
+    expect(sharesOf(results)).toEqual([holderA, holderB]);
+    expect(
+      results.map((result) => result.status === "fulfilled" && "tokenValue" in result.value)
+    ).toEqual([false, false]);
+  });
+
+  it("rejects only the holdings of an unreadable vault or a malformed address", async () => {
+    chain({ missing: [MISSING_VAULT] });
+
+    const results = await readForOwners([
+      { vault: VAULT, owner: HOLDER_A },
+      { vault: MISSING_VAULT, owner: HOLDER_A },
+      { vault: VAULT, owner: "not-an-address" },
+      { vault: "not-a-vault", owner: HOLDER_B },
+      { vault: VAULT, owner: HOLDER_B },
+    ]);
+
+    expect(sharesOf(results)).toEqual([holderA, "rejected", "rejected", "rejected", holderB]);
+    expect(results[1]).toMatchObject({ reason: { code: "VAULT_UNREADABLE" } });
+  });
+
+  it("reads two owners through the client in four requests over three rounds", async () => {
+    const sent = chain({});
+
+    const read = await client(runtime().rpcUrl).readVaultPositionsForOwners(ctx, {
+      holdings: [HOLDER_A, HOLDER_B].map((owner) => ({ owner, providerReference: VAULT })),
+    });
+
+    expect(budget(sent)).toEqual({
+      requests: { getSlot: 1, getMultipleAccounts: 3 },
+      rounds: 3,
+      reads: [
+        "r1 getSlot",
+        `r2 getMultipleAccounts ${VAULT} base64`,
+        `r3 getMultipleAccounts ${[SHARE_ATA_A, FARM_USER_STATE_A, SHARE_ATA_B, FARM_USER_STATE_B].sort()} base64`,
+        `r3 getMultipleAccounts ${RESERVE} base64`,
+      ],
+      refused: [],
+    });
+    expect(read).toEqual({
+      snapshots: [
+        {
+          providerReference: VAULT,
+          owner: HOLDER_A,
+          cluster: "devnet",
+          shares: "2.234567891",
+          withdrawableShares: "1",
+          tokenValue: "2.234567",
+          tokenMint: TOKEN_MINT,
+          shareMint: SHARE_MINT,
+        },
+        expect.objectContaining({ owner: HOLDER_B, ...holderB }),
+      ],
+      failures: [],
+    });
+  });
+
+  it("throws VAULT_UNREADABLE when no holding could be read", async () => {
+    chain({ missing: [MISSING_VAULT] });
+
+    const read = client(runtime().rpcUrl).readVaultPositionsForOwners(ctx, {
+      holdings: [{ owner: HOLDER_B, providerReference: MISSING_VAULT }],
+    });
+
+    await expect(read).rejects.toBeInstanceOf(SdpKaminoError);
+    await expect(read).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
+  });
+
+  it("answers an empty holdings list without a request", async () => {
+    const sent = chain({});
+
+    await expect(
+      client(runtime().rpcUrl).readVaultPositionsForOwners(ctx, { holdings: [] })
+    ).resolves.toEqual({ snapshots: [], failures: [] });
+    expect(sent).toEqual([]);
   });
 });
 

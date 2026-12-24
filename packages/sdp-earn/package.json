@@ -19,6 +19,11 @@
       "import": "./src/errors.ts",
       "default": "./src/errors.ts"
     },
+    "./owner-batch-read": {
+      "types": "./src/owner-batch-read.ts",
+      "import": "./src/owner-batch-read.ts",
+      "default": "./src/owner-batch-read.ts"
+    },
     "./providers/hastra/client": {
       "types": "./src/providers/hastra/client.ts",
       "import": "./src/providers/hastra/client.ts",

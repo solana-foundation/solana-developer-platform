@@ -40,6 +40,11 @@ Use the `id` of a [position](/docs/earn/api-overview#position) as `positionId` t
 | `sourceType=address` or `sourceType=wallet` | All visible positions of that type |
 | None | All positions your key can see in the project |
 
+A list that covers several wallets reads them together. It counts the shares
+in each wallet's associated token account for the share mint, plus staked
+shares, and can leave out shares a wallet moved into another token account of
+that mint.
+
 If `walletId` names a wallet you can't access or one that doesn't exist,
 SDP returns `404`. To include recent movements, pass up to 100
 comma-separated `earn.movement` IDs in

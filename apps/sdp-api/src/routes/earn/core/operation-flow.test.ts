@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { SigningError } from "@sdp/custody/signing";
+import type {
+  EarnRuntimeContext,
+  EarnVaultOwnerBatchProvider,
+  EarnVaultOwnerPositionsInput,
+} from "@sdp/earn/types";
 import * as kaminoReceipts from "@sdp/kamino/deposit-receipt";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { currentMinimumRpcSlot, observeRpcRead, prepareRpcRead } from "@sdp/rpc/read-context";
@@ -132,6 +137,7 @@ import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vaul
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { SponsorshipDisabledError } from "@/services/sponsorship-budget.service";
+import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -2586,6 +2592,68 @@ describe("Earn customer balances", () => {
       });
     }
   );
+
+  it("reads every customer's route in one batched provider read, in the refresh and the summary", async () => {
+    await prepare();
+    const second = TEST_SOLANA_ADDRESSES.wallet1;
+    await getDb(env).execute(
+      `INSERT INTO earn_customer_routes
+         (build_id, organization_id, project_id, environment, owner_address, strategy_id,
+          provider, vault_address, token_mint, share_mint, last_valid_block_height)
+       SELECT build_id || '_second', organization_id, project_id, environment, ?, strategy_id,
+          provider, vault_address, token_mint, share_mint, last_valid_block_height
+       FROM earn_customer_routes`,
+      [second]
+    );
+    const readForOwners = vi.fn(
+      async (_ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) => {
+        const read = prepareRpcRead({ method: "getMultipleAccounts", params: [[], {}] });
+        observeRpcRead(read, { result: { context: { slot } } });
+        return {
+          snapshots: input.holdings.map(({ owner: holder, providerReference }) => ({
+            owner: holder,
+            providerReference,
+            tokenMint: TOKEN,
+            shareMint: SHARE,
+            cluster: "devnet" as const,
+            shares: balance,
+            withdrawableShares: balance,
+            tokenValue: balance,
+          })),
+          failures: [],
+        };
+      }
+    );
+    const client: Partial<EarnVaultOwnerBatchProvider> = {
+      buildVaultDeposit: vi.fn(),
+      readVaultPositions: mocks.readPositions,
+      readVaultPositionsForOwners: readForOwners,
+      sponsoredPrograms: () => [],
+    };
+    vi.mocked(executionRegistry.resolveVaultDirectClient, { partial: true }).mockReturnValue(
+      client
+    );
+    const holdings = expect.arrayContaining([
+      { owner, providerReference: VAULT },
+      { owner: second, providerReference: VAULT },
+    ]);
+
+    await refresh();
+    expect(readForOwners).toHaveBeenCalledExactlyOnceWith(expect.anything(), { holdings });
+    expect(await routes()).toEqual(
+      expect.arrayContaining([
+        { owner_address: owner, strategy_id: strategyId, status: "active" },
+        { owner_address: second, strategy_id: strategyId, status: "active" },
+      ])
+    );
+
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { walletCount: 2, totalsByToken: [{ tokenValue: "2200" }] } },
+    });
+    expect(readForOwners).toHaveBeenCalledTimes(2);
+    expect(readForOwners).toHaveBeenLastCalledWith(expect.anything(), { holdings });
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+  });
 
   it("lets /submit take over the same balance without double counting or another broadcast", async () => {
     const operation = await prepare();
