@@ -33,7 +33,7 @@ function submitted(changes: Partial<Operation> = {}): Operation {
 const depositing: EarnSectionOutcome = {
   tone: "pending",
   title: "Depositing",
-  note: "250.00 USDC into Prime USDC",
+  note: "$250.00 USDC into Prime USDC",
 };
 
 const OWNER_SIGNATURE = {
@@ -94,7 +94,7 @@ describe("earnSubmissionToast", () => {
     expect(earnSubmissionToast(submitted(), depositing, LIVE, FORMAT)).toEqual({
       stage: "moving",
       title: "Depositing",
-      note: "250.00 USDC into Prime USDC",
+      note: "$250.00 USDC into Prime USDC",
       action: undefined,
     });
   });
@@ -280,7 +280,7 @@ describe("earnSubmissionToast", () => {
     expect(shown).toMatchObject({
       kind: "success",
       title: "Deposited",
-      note: "250.00 USDC into Prime USDC",
+      note: "$250.00 USDC into Prime USDC",
       stage: "final",
     });
     expect(shown.action?.label).toBe(t("DashboardEarn.core.viewTransaction"));

@@ -290,7 +290,8 @@ describe("Earn deposit section", () => {
       walletId: "wallet",
       swapMints: PYUSD,
     });
-    expect(amountHint()).toBe("1,234.50 USDC available");
+    expect(amountHint()).toBe("$1,234.50 available");
+    expect(screen.getByText("$")).toBeDefined();
   });
 
   it("fills Max with the chosen token's balance, its rows added up", async () => {
@@ -300,11 +301,11 @@ describe("Earn deposit section", () => {
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("1234.5");
     await choose(user, "Pay with", "PYUSD");
-    expect(amountHint()).toBe("Enter 250.00 PYUSD or less.");
+    expect(amountHint()).toBe("Enter $250.00 or less.");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("250");
-    expect(amountHint()).toBe("250.00 PYUSD available");
+    expect(amountHint()).toBe("$250.00 available");
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
@@ -313,11 +314,11 @@ describe("Earn deposit section", () => {
     renderDeposit();
     const amount = screen.getByLabelText("Amount");
     await user.type(amount, "1234.51");
-    expect(amountHint()).toBe("Enter 1,234.50 USDC or less.");
+    expect(amountHint()).toBe("Enter $1,234.50 or less.");
     expect(amount.getAttribute("aria-invalid")).toBe("true");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.keyboard("{Backspace}");
-    expect(amountHint()).toBe("1,234.50 USDC available");
+    expect(amountHint()).toBe("$1,234.50 available");
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
@@ -600,7 +601,6 @@ describe("Earn deposit section", () => {
       expect(await screen.findByText("Paid by SDP")).toBeDefined();
       expect(screen.queryByText("Provider fee")).toBeNull();
       expect(screen.queryByText("No fee")).toBeNull();
-      expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
       expect(screen.getByText("0.000005 SOL")).toBeDefined();
       expect(screen.queryByText("Included in deposit")).toBeNull();
       await user.type(screen.getByLabelText("Amount"), "0");
@@ -621,7 +621,7 @@ describe("Earn deposit section", () => {
     expect(screen.queryByLabelText("Pay with")).toBeNull();
     expect(screen.queryByText(/Jupiter swaps/)).toBeNull();
     expect(tolerance().textContent).toBe("0.5%");
-    expect(amountHint()).toBe("40.00 USDC available");
+    expect(amountHint()).toBe("$40.00 available");
   });
 
   it("drops an amount typed in a stablecoin the wallet stops holding, before Review sends it", async () => {
@@ -799,8 +799,8 @@ describe("Earn deposit section", () => {
     async function expectQuote() {
       expect(await screen.findByText("USDT → USDC on Jupiter")).toBeDefined();
       expect(screen.getByText("1 USDT ≈ 0.999097 USDC")).toBeDefined();
-      expect(screen.getByText("For 99.8897 USDC")).toBeDefined();
-      expect(screen.queryByText(/99\.9097 USDC/)).toBeNull();
+      expect(screen.getByText("For $99.8897 USDC")).toBeDefined();
+      expect(screen.queryByText(/99\.9097/)).toBeNull();
       expect(screen.getByRole("button", { name: "Confirm deposit" })).toBeDefined();
     }
     await expectQuote();
@@ -1085,7 +1085,6 @@ describe("Earn deposit review", () => {
     await user.click(review());
     expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
     expect(screen.queryByText("Provider fee")).toBeNull();
-    expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
     expect(screen.queryByText("Included in deposit")).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(screen.getByText("9.50 shares")).toBeDefined();
@@ -1103,7 +1102,7 @@ describe("Earn deposit review", () => {
       </EnglishTestI18n>
     );
     // The Swap row names only tokens, so the amount entering the vault shows here.
-    expect(screen.getByText("For 9.98 USDC")).toBeDefined();
+    expect(screen.getByText("For $9.98 USDC")).toBeDefined();
   });
 
   it("reads a swap as one row, with no swap fee row, and names the provider above Confirm deposit", async () => {
@@ -1126,7 +1125,7 @@ describe("Earn deposit review", () => {
     // The quoted output, which can exceed what enters the vault, isn't shown.
     expect(screen.queryByText(/9\.99 USDC/)).toBeNull();
     expect(screen.getByText("9.50 shares")).toBeDefined();
-    expect(screen.getByText("For 9.98 USDC")).toBeDefined();
+    expect(screen.getByText("For $9.98 USDC")).toBeDefined();
     expect(screen.getByText("9.40 shares")).toBeDefined();
     const provider = screen.getByText("Kamino runs this strategy.");
     const submit = screen.getByRole("button", { name: "Confirm deposit" });
@@ -1263,7 +1262,7 @@ describe("Earn deposit review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
     // The quoted terms read beside the fields, which stay as entered.
     expect(await screen.findByText("9.50 shares")).toBeDefined();
-    expect(screen.queryByText("For 10.00 USDC")).toBeNull();
+    expect(screen.queryByText("For $10.00 USDC")).toBeNull();
     expect(screen.getByRole("button", { name: /One share can be worth/ })).toBeDefined();
     expect(screen.getByText("9.40 shares")).toBeDefined();
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");

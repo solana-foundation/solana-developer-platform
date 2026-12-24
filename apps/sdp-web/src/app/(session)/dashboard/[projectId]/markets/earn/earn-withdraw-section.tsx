@@ -25,6 +25,7 @@ import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   earnProviderLabel,
   formatBasisPoints,
+  formatEarnAmount,
   formatShareAmount,
   formatTokenQuantity,
   tokenSymbol,
@@ -576,15 +577,34 @@ function EarnWithdrawFromField({
  * by the copy, as the title is), or shares when the value didn't read.
  */
 function limitUnit(limit: EarnWithdrawLimit, t: Translate): string {
-  if (limit.unit === "intermediate") return t("DashboardEarn.parRedemption.intermediateUnit");
-  return limit.mint === undefined ? t("DashboardEarn.core.shareUnit") : tokenSymbol(limit.mint);
+  switch (limit.unit) {
+    case "token":
+      return tokenSymbol(limit.mint);
+    case "shares":
+      return t("DashboardEarn.core.shareUnit");
+    case "intermediate":
+      return t("DashboardEarn.parRedemption.intermediateUnit");
+    default: {
+      const exhaustive: never = limit;
+      throw new Error(`Unhandled withdrawal unit: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 /** An amount in the limit's unit, as the hint words it. */
 function formatLimitAmount(value: string, limit: EarnWithdrawLimit, locale: string, t: Translate) {
-  return limit.unit === "shares"
-    ? formatShareAmount(value, locale, t)
-    : formatTokenQuantity(value, locale, limitUnit(limit, t));
+  switch (limit.unit) {
+    case "token":
+      return formatEarnAmount(value, limit, locale);
+    case "shares":
+      return formatShareAmount(value, locale, t);
+    case "intermediate":
+      return formatTokenQuantity(value, locale, limitUnit(limit, t));
+    default: {
+      const exhaustive: never = limit;
+      throw new Error(`Unhandled withdrawal unit: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 /** The line under the amount: why it cannot go through, else what is free and on its way out. */
@@ -624,6 +644,7 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
       id={form.amountId}
       invalid={form.amountError !== undefined || form.overFree}
       label={t("DashboardEarn.core.amount")}
+      mint={form.limit.mint}
       onChange={form.changeAmount}
       onMax={offer === undefined ? undefined : () => form.takeMax(offer)}
       unit={limitUnit(form.limit, t)}

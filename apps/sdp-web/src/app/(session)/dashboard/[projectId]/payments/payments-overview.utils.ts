@@ -6,7 +6,12 @@ import {
   type PaymentTransferSummary as TransferRecord,
 } from "@sdp/types/payments";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
-import { SOL_DECIMALS, SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import {
+  isWellKnownUsdStableMint,
+  SOL_DECIMALS,
+  SOL_MINT,
+  WELL_KNOWN_TOKEN_BY_MINT,
+} from "@sdp/types/well-known-tokens";
 import type { BadgeVariant } from "@sdp/ui/badge";
 import { isAddress } from "@solana/kit";
 import { toTitleCase } from "@/app/(session)/dashboard/[projectId]/activity-format-utils";
@@ -29,16 +34,8 @@ function formatUiAmountFromRaw(amount: bigint, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
-/**
- * Whether `mint` is a well-known USD stablecoin. Matched by mint, never by symbol: anyone can
- * mint a token called "USDC".
- */
-function isUsdStableMint(mint: string): boolean {
-  return WELL_KNOWN_TOKEN_BY_MINT.get(mint.trim())?.isUsdStable === true;
-}
-
 function resolveFallbackUsdValue(balance: Pick<CustodyWalletTokenBalance, "mint" | "uiAmount">) {
-  if (!isUsdStableMint(balance.mint)) {
+  if (!isWellKnownUsdStableMint(balance.mint.trim())) {
     return null;
   }
 
@@ -70,7 +67,7 @@ export function resolveUsdUnitPrice(
     return usdPrice;
   }
 
-  return isUsdStableMint(normalizedMint) ? 1 : null;
+  return isWellKnownUsdStableMint(normalizedMint) ? 1 : null;
 }
 
 /**

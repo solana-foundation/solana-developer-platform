@@ -103,7 +103,7 @@ describe("Earn submission toast", () => {
       "Depositing",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "250.00 USDC into Prime USDC",
+        description: "$250.00 USDC into Prime USDC",
         duration: Number.POSITIVE_INFINITY,
         action: undefined,
       })
@@ -130,7 +130,7 @@ describe("Earn submission toast", () => {
       "Deposited",
       expect.objectContaining({
         id: TOAST_ID,
-        description: "250.00 USDC into Prime USDC",
+        description: "$250.00 USDC into Prime USDC",
         duration: undefined,
         action: expect.objectContaining({ label: "View transaction" }),
       })

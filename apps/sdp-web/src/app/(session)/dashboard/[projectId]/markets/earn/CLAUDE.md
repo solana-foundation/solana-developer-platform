@@ -26,23 +26,24 @@ program creation and allocation configuration.
 
 ## Customers tab
 
-Customers refreshes one project-scoped position summary from the tab row's
-read stamp, and `earn-customers-data.ts` derives the readings and both lists
-from it. A row
-holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
-Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
-USD stablecoin holdings added up and other currencies left out, Held saying so
-behind its (i). A strategy in another currency gets no slice and states its
-amount. Only an unread dollar position withholds Held, and then Breakdown
-draws no ring, since a share of what was read is a share of a short total:
-every strategy states its amount. Rows sort largest first, unread last: by the
-dollar part, then by what they hold in other currencies, and a wallet lists its
-strategies by its own holding in each the same way. By wallet groups
+Customers refreshes one project-scoped position summary from the tab row's read
+stamp, and `earn-customers-data.ts` derives the readings and both lists from it.
+A row's holding is its USD stablecoins as one dollar amount, then each other
+token's own ("$24,180.00, 12.00 USDY"). A row in one strategy draws its token's
+mark, so its amount follows `earnRowAmount`, and holding nothing is zero of that
+token. An empty wallet reads $0.00. Wallet holdings and Breakdown count the
+dollars alone, by one rule (`dollarTotal`), Held saying behind its (i) that
+other currencies are left out. A strategy in another currency gets no slice and
+states its amount. Only an unread dollar position withholds Held, and then
+Breakdown draws no ring, since a share of what was read is a share of a short
+total: every strategy states its amount. Rows sort largest first, unread last:
+by the dollar part, then by what they hold in other currencies, and a wallet
+lists its strategies by its own holding in each the same way. By wallet groups
 `totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
-wallet that holds the strategy at all. Unread positions still count, and a
-total that includes one reads Could not read, never a short sum. An open
-strategy lists its five largest wallets: Show all filters By wallet to it, and
-Open the strategy links to its record.
+wallet that holds the strategy at all. Unread positions still count, and a total
+that includes one reads Could not read, never a short sum. An open strategy
+lists its five largest wallets: Show all filters By wallet to it, and Open the
+strategy links to its record.
 
 Deposits, withdrawals and fees (`customer-totals.tsx`) is the one block with a
 read of its own (`useEarnCustomerTotals`, database only), keyed by its days, so
@@ -62,7 +63,14 @@ for this decision. Without a result, show the error through retries.
 ## Strategies tab
 
 `holdings-workspace-content.tsx` draws the readings, Needs action, Active
-positions, Available strategies and No longer offered. The project's own shelf
+positions, Available strategies and No longer offered. Value holdings by the
+positions' mints: a strategy's deposit options only choose its mark, so a
+holding in another token names it under the dollars (see Amounts). Wait for the
+shelf and feed before listing any balance. Keep preview strategies visible while
+the project's holdings load. Show the balance skeleton in Your position until
+the first read settles.
+
+The project's own shelf
 (`holdingsShelfScope`) decides what counts: an open position in a strategy it no
 longer lists is withdraw only, listed under No longer offered and left out of In
 strategies, est. APY, est. earnings and the overview's held rows
@@ -103,24 +111,20 @@ Activity is `?tab=movements`: the slug, files and message keys keep `movements`,
 and a row is still a movement. `earn-movements.tsx` lists every movement newest
 first, 25 a page. It shows the movement, amount, status, wallet and when it was
 created, in UTC as its header says, so everyone reads the same time off the list.
-Amount leads with dollars (`earnMovementAmount`). A USD stablecoin counts at
-face value, by its mint, with its token amount beneath, an estimate's and a
-request's included. The row's mark draws the token of that same amount
-(`movementTokenAmount`), so a USDC line goes to a screen reader alone where the
-mark shows USDC; until a payout swap pays, the mark shows the token it leaves,
-so its estimate writes out the one it pays. A withdrawal under way shows what its
-provider is set to pay, marked Estimate (`pendingExitQuote`: the amount observed
-on its request, else the route's quote), or Set when paid over what was requested
-where the provider quotes none. Once payment is no longer possible or the
-outcome is uncertain (`requestPastWaiting`), Amount shows the original request
-marked Requested.
-A token with no USD price keeps its own units and says so: SDP records no price
-from the time of a movement, so never value one at today's. Recent activity,
-Needs action and the strategy record keep token amounts
-(`formatMovementTickerAmount`).
+Amount is a table amount (`earnMovementAmount`, see Amounts), and Recent activity
+on the Markets overview states the same one. The row's mark draws the token of
+that amount (`movementTokenAmount`), except that until a payout swap pays it
+shows the token leaving, so the estimate names the one it pays. A withdrawal
+under way shows what its provider is set to pay, marked Estimate
+(`pendingExitQuote`: the amount observed on its request, else the route's
+quote), or Set when paid over what was requested where the provider quotes none.
+Once payment is no longer possible or the outcome is uncertain
+(`requestPastWaiting`), Amount shows the original request marked Requested. SDP
+records no price from the time of a movement, so never value one at today's.
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
-input. A completed movement without a verified amount shows a dash.
+input. A completed movement without a verified amount shows a dash, which a
+screen reader hears as Amount unavailable.
 
 Every surface says where a movement stands in the same word: Activity,
 Strategies, the strategy record, Customers, the review and the toasts
@@ -252,11 +256,9 @@ on the move, and the failure panel replaces the hero only when a first positions
 or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
 from Earn; with DvP off it names no trade. Earnings come from the API's custody
 position summary on the first positions page, and wait on a settlement as
-Strategies' do (see Positions and balances). Both use `useNetEarningsStat`.
-It shows `≈$0.00` for a nonzero change under a cent in either direction and
-keeps the signed amount in the hint. Zero reads `$0.00`. A holding off the
-shelf is in none of its figures but keeps the hero off
-zero. Derivations live in `markets-overview.data.ts`, the tiles rule in
+Strategies' do (see Positions and balances). Both use `useNetEarningsStat`. A
+holding off the shelf is in none of its figures but keeps the hero off zero.
+Derivations live in `markets-overview.data.ts`, the tiles rule in
 `markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
 both shared with the route skeleton.
 
@@ -304,10 +306,10 @@ sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Est. earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
-Position amounts, Est. earnings and the wallet breakdown are displayed amounts
-(see Amount precision): a signed change under a hundredth reads `<0.01`, never
-zero, and Est. earnings keeps the exact figure in its hint. While balances refresh, withhold
-previous earnings from the summary hint, the position and its wallets.
+Derive the unit for the record and each wallet separately (`strategyHoldingUnit`):
+only known USD stablecoins can share a total. Show Deposited and Est. earnings
+only when all held mints count. While balances refresh, withhold previous
+earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the withdrawals the strategy's provider holds, or
 held, for the project's custody wallets (`strategyRecordRequests`), each in the
@@ -462,7 +464,7 @@ observer like an open review (`useEarnOperation`), so it adds no read, and keeps
 one sonner toast current by id (`earnSubmissionToast`). `earn-section-outcome.ts`
 words it: the movement's word, with its direction where the word has none
 (Deposit expired), over the review's line, else what moves and its strategy
-("100 USDC into Steakhouse USDC"). It loads only
+("$100.00 USDC into Steakhouse USDC"). It loads only
 while SDP's own pipeline moves the work (`isEarnSubmissionMoving`) and the
 observer still watches it (`EARN_OPERATION_WATCH_WINDOW_MS`). Waiting on a
 custody approval (the provider's instructions, its deadline in the viewer's
@@ -591,14 +593,14 @@ Strategies heads the block with its count ("2 actions required") and names each
 row's kind (Withdrawal expired, Deposit failed, Deposit expired)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
 plain rows. Past five rows the footer reads Show all activity, never a count:
-Activity has no Needs action filter. Amounts carry their ticker
-(`formatMovementTickerAmount`). Each line says what to do and names its wallet
-(`earnMovementWallet`), since two wallets can hold the same amount in one
-strategy, so the block waits for the wallet list. A refusal reads as its wallet
-beside the API's own words ("Treasury · Vault deposits are paused"), since
-depositing again may not help.
-Waits round to the minute or hour (90 minutes reads 2h). The Strategies
-tab label counts the items (`useHeaderTabCount`) while the holdings workspace
+Activity has no Needs action filter. A row has no token mark, so its amount
+names the token (`formatMovementTickerAmount`). Each line says what to do and
+names its wallet (`earnMovementWallet`), since two wallets can hold the same
+amount in one strategy, so the block waits for the wallet list. A refusal reads
+as its wallet beside the API's own words ("Treasury · Vault deposits are
+paused"), since depositing again may not help. Waits round to the minute or hour
+(90 minutes reads 2h). The Strategies tab label counts the items
+(`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity; Customers and Integration never read
 the feed and show none. The feed holds the newest page of history and any older
 page a reader loaded, so an older failure appears only once Activity loads its
@@ -747,10 +749,9 @@ line's disclosure opens by click or keyboard. A fact the strategy does not
 report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
-(`formatShareAmount`); every other mint formats as itself, never as shares.
-A withdrawal's token input sizes the redemption. Review
-shows shares and estimated proceeds. Keep network fees, rent and queue
-discounts separate.
+(`formatShareAmount`), and no other mint does. A withdrawal's token input sizes
+the redemption. Review shows shares and estimated proceeds. Keep network fees,
+rent and queue discounts separate.
 
 The stored quote retains `terms.providerFee` and `terms.minimumRemainingShares`.
 Review omits both. Only an explicit zero fee means No fee. A positive estimate
@@ -758,25 +759,49 @@ already factors into shares or proceeds. A partial exit may leave fewer shares
 than the selected route currently accepts. Never resize the withdrawal.
 
 Keep loading, empty and error states at the ready layout footprint. Long names
-wrap or clamp inside child spans; amounts remain whole. In a `DetailRow`, use
-`fit="figure"` for amounts and `fit="wrap"` for names. Design-system `cn` joins
-classes without Tailwind merging, so conflicting parent classes are unsafe.
+wrap or clamp inside child spans; amounts remain whole. In a table cell,
+`wrap-anywhere` breaks dollars mid-number, since they have no space to wrap at.
+In a `DetailRow`, use `fit="figure"` for amounts and `fit="wrap"` for names.
+Design-system `cn` joins classes without Tailwind merging, so conflicting parent
+classes are unsafe.
 
-### Amount precision
+### Amounts
 
-Token and share amounts follow the two dashboard-wide rules in
-`src/lib/token-amount-format.ts`, as every other page does:
+Every Earn surface states money in dollars. A USD stablecoin counts at face
+value, by its mint (`isWellKnownUsdStableMint`, `@sdp/types/well-known-tokens`),
+never by its ticker. Any other token keeps its own units, since SDP records no
+price for it. Shares stay shares, a network fee stays in SOL and an exchange
+rate stays token to token. The viewer's locale sets the dollar sign, as it does
+for Payments: `$24,180.00` in English, `24.180,00 US$` in Spanish.
+`earn-format.ts` writes every amount, so no surface formats its own:
 
-- Display: two places, cut not rounded, `<0.01` for dust. Balances, holdings,
-  the strategy record, Activity, Needs action, hints, toasts and Customers.
-- Review: up to six significant digits, at least two places, cut. The review
+- `formatEarnAmount`: `$24,180.00`, `12.00 USDY`. For a figure whose token is
+  named beside it, or a total across several.
+- `formatTickerAmount`: `$24,180.00 USDC`. For a line where nothing else names
+  the token: a review, a toast, Needs action, a customer's history.
+- `earnRowAmount`, drawn by `EarnRowAmount`: a row beside a token mark, in a
+  table or the overview's hero. The dollars stand alone where the mark draws
+  their token, which only a screen reader hears. Where the mark draws another,
+  the token's name goes under them. A token kept in its own units says No USD
+  price there.
+- `formatEarnings`: signed, `≈$0.00` for a change under a cent, with its sign
+  and every digit in the hint.
+
+Total amounts with `sumByUnit` (`earn-unit.ts`): the USD stablecoins as one
+dollar total, then each other token on its own. An unread part withholds its own
+unit's total and no other. A field that counts in a USD stablecoin shows that
+sign before the digits (`EarnAmountField`'s `mint`).
+
+Digits follow the dashboard-wide rules in `src/lib/token-amount-format.ts`,
+chosen by `AmountPrecision`. All of them cut, so a displayed figure always
+begins its review figure:
+
+- `display`: two places, `<$0.01` for dust. The default.
+- `review`: up to six significant digits, at least two places. The review
   dialog, the deposit and withdraw summaries and route cards, where a quote and
-  its minimum must not read alike (`0.999999` and `0.994999`). Pass `"review"`
-  (`AmountPrecision`), as `formatReviewAmount` does.
-
-Both cut, so a displayed figure always begins its review figure. Network fees
-keep every digit (`formatFeeTokenQuantity`), and an exchange rate passes its own
-precision. Aggregate USD valuations and USD fields use cents.
+  its minimum must not read alike (`$0.999999` and `$0.994999`).
+- `exact`: every digit, for a network fee, an exchange rate and the hint behind
+  est. earnings.
 
 ## Checks
 

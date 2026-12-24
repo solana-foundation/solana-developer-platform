@@ -7,6 +7,6 @@
 /** The 13px label on its 16px line, an (i) after it when the figure is withheld. */
 export const EARN_SUMMARY_LABEL = "flex h-4 items-center gap-1.5 text-meta text-secondary";
 
-/** The 40px figure on its 44px line, 6px under the label. */
+/** The 40px figure on its 44px line, 6px under the label. One in several currencies may wrap. */
 export const EARN_SUMMARY_FIGURE =
-  "mt-1.5 flex h-11 items-center text-amount font-medium text-primary tabular-nums";
+  "mt-1.5 flex min-h-11 items-center text-amount font-medium text-primary tabular-nums";

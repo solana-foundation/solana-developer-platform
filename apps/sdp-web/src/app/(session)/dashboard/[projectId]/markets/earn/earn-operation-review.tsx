@@ -30,10 +30,10 @@ import {
   formatBasisPoints,
   formatFeeTokenQuantity,
   formatIntentAmount,
-  formatProviderAmount,
   formatReviewAmount,
-  formatReviewTokenQuantity,
   formatShareAmount,
+  formatTickerAmount,
+  formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
 import { useProviderSetsFee } from "./earn-funding-wallets";
@@ -462,7 +462,7 @@ function endedAmount(
   if (movementSettlement(operation) !== "delivered")
     return formatIntentAmount(operation.intent, locale, t, "review");
   const delivered = deliveredAmount(operation);
-  return delivered && formatReviewTokenQuantity(delivered, locale, "review");
+  return delivered && formatTickerAmount(delivered, locale, "review");
 }
 
 /** One amount for every way it can end. Its word, and the line under it, say the rest. */
@@ -476,7 +476,7 @@ function EarnSettlement({ operation }: { operation: Operation }) {
       : formatShareAmount(shares, locale, t, "review");
   if (amount === undefined) return null;
   return (
-    <DetailList variant="summary">
+    <DetailList className="tabular-nums" variant="summary">
       <DetailRow
         fit="figure"
         label={t(
@@ -509,7 +509,7 @@ function EarnOperationTerms({
   const cancels = movementRecoveryRoute(operation) !== undefined;
   const input = operation.terms.inputAmount;
   return (
-    <DetailList variant="summary">
+    <DetailList className="tabular-nums" variant="summary">
       {cancels ? null : (
         <DetailRow
           fit="figure"
@@ -643,10 +643,10 @@ function EarnEstimateFigure({
   if (deposit === undefined) return amount;
   return (
     <>
-      <span className="block tabular-nums">{amount}</span>
-      <span className="block text-meta text-secondary tabular-nums">
+      <span className="block">{amount}</span>
+      <span className="block text-meta text-secondary">
         {t("DashboardEarn.core.sharesForDeposit", {
-          amount: formatReviewTokenQuantity(deposit, locale, "review"),
+          amount: formatTickerAmount(deposit, locale, "review"),
         })}
       </span>
     </>
@@ -677,7 +677,7 @@ export function EarnSwapRow({ operation }: { operation: Operation }) {
         <DetailRow label={t("DashboardEarn.core.quotedRate")} fit="figure">
           {t("DashboardEarn.core.swapRate", {
             source: tokenSymbol(input.mint),
-            rate: formatProviderAmount(rate, locale, tokenSymbol(swap.quotedOutput.mint), 9),
+            rate: formatTokenQuantity(rate, locale, tokenSymbol(swap.quotedOutput.mint), "exact"),
           })}
         </DetailRow>
       ) : null}
@@ -938,7 +938,7 @@ function EarnNetworkFee({
   if (networkFee !== undefined && payer !== undefined) {
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
-        <span className="block whitespace-nowrap tabular-nums">
+        <span className="block whitespace-nowrap">
           {formatFeeTokenQuantity(networkFee, locale)}
         </span>
         <span className="block wrap-anywhere whitespace-normal text-meta text-secondary">

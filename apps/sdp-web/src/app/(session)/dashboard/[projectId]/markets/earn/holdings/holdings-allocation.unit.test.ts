@@ -673,21 +673,46 @@ describe("a withdrawal pending with its provider", () => {
     const positions = [leaving("100"), openPosition({ tokenValue: "20" })];
     expect(summarize({ wallets: [wallet([])], positions }).deployedValue).toBe("120");
     expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      kind: "known",
       count: 2,
       value: "120",
+      unit: { mint: USDC_MINT },
+    });
+  });
+
+  it("combines different USD stablecoins without naming the sum after either token", () => {
+    const positions = [leaving("100"), openPosition({ tokenMint: USDG_MINT, tokenValue: "2" })];
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      kind: "known",
+      count: 2,
+      value: "102",
+      unit: "USD",
+    });
+  });
+
+  it("withholds a strategy total across incompatible units", () => {
+    const other = openPosition({ tokenMint: SOL_MINT, tokenValue: "2" });
+    expect(strategyPositionValue(strategy, [leaving("100"), other], new Set())).toEqual({
+      kind: "unread",
+      count: 2,
+    });
+    // A payout still to come is the reason to give first.
+    expect(strategyPositionValue(strategy, [leaving(), other], new Set())).toEqual({
+      kind: "awaitsPayout",
+      count: 2,
     });
   });
 
   it("never reads 0 while its provider sets the amount when it pays", () => {
     expect(strategyPositionValue(strategy, [leaving()], new Set())).toEqual({
+      kind: "awaitsPayout",
       count: 1,
-      awaitsPayout: true,
     });
     // Nor does a total state only what is still held beside it.
     const positions = [leaving(), openPosition({ tokenValue: "20" })];
     expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      kind: "awaitsPayout",
       count: 2,
-      awaitsPayout: true,
     });
     expect(summarize({ wallets: [wallet([])], positions })).toMatchObject({
       deployedValue: undefined,
@@ -697,7 +722,10 @@ describe("a withdrawal pending with its provider", () => {
 
   it("names a balance no one could read ahead of a payout it also waits for", () => {
     const positions = [leaving(), openPosition({ tokenValue: undefined })];
-    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({ count: 2 });
+    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+      kind: "unread",
+      count: 2,
+    });
     expect(summarize({ wallets: [wallet([])], positions }).deployedAbsence).toBe("unreadable");
   });
 

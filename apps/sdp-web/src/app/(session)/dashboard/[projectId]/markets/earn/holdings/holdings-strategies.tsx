@@ -27,10 +27,13 @@ import {
   earnProviderLabel,
   earnStrategyLiquidityLabel,
   formatCompactUsd,
-  formatProviderAmount,
   formatProviderApy,
-  formatTokenValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import {
+  EarnRowAmount,
+  RowBalanceRefreshing,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { earnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnStrategyAsset,
@@ -218,8 +221,52 @@ function StrategyRate({ strategy }: { strategy: HoldingsStrategy }) {
   );
 }
 
-interface StrategyRowActions {
+/** What the project holds in a strategy, or why its row states no value. */
+function StrategyHolding({
+  markMint,
+  position,
+}: {
+  markMint: string | undefined;
+  position: HoldingsStrategyRow["position"];
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  switch (position?.kind) {
+    case "known":
+      return (
+        <EarnRowAmount
+          amount={earnRowAmount(position.value, position.unit, { locale, markMint, t })}
+        />
+      );
+    case "none":
+      return <EarnRowAmount amount={{ figure: "—" }} />;
+    case "awaitsPayout":
+      return (
+        <span className="block whitespace-normal text-tertiary">
+          {t("DashboardMarkets.treasury.positionPendingUnpriced")}
+        </span>
+      );
+    case "unread":
+    case "unrecorded":
+    case undefined:
+      return (
+        <>
+          <EarnRowAmount amount={{ figure: "—" }} />
+          <span className="block truncate text-tertiary">
+            {t("DashboardMarkets.treasury.positionValueUnavailable")}
+          </span>
+        </>
+      );
+    default: {
+      const exhaustive: never = position;
+      throw new Error(`Unhandled strategy holding: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+interface StrategyRowProps {
   environment: SdpEnvironment;
+  holdingsLoading: boolean;
   providerAccess: EarnProviderAccess | null;
 }
 
@@ -229,27 +276,14 @@ interface StrategyRowActions {
  */
 function HoldingsStrategyRowView({
   environment,
+  holdingsLoading,
   providerAccess,
   row,
-}: StrategyRowActions & { row: HoldingsStrategyRow }) {
+}: StrategyRowProps & { row: HoldingsStrategyRow }) {
   const t = useTranslations();
   const locale = useLocale();
   const { position, strategy } = row;
   const asset = earnStrategyAsset(strategy);
-  const stated = position !== undefined && !position.unrecorded && position.count > 0;
-  const awaitsPayout = position?.awaitsPayout === true;
-  const unavailable =
-    position === undefined ||
-    position.unrecorded === true ||
-    (position.count > 0 && position.value === undefined && !awaitsPayout);
-  let held = "—";
-  if (awaitsPayout) {
-    held = t("DashboardMarkets.treasury.positionPendingUnpriced");
-  } else if (stated) {
-    held = asset
-      ? formatTokenValue(position.value, asset.mint, locale)
-      : formatProviderAmount(position.value, locale);
-  }
   const numeric = "text-primary tabular-nums";
   return (
     <EarnStrategyRecordRow
@@ -263,16 +297,11 @@ function HoldingsStrategyRowView({
       strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
-        <span
-          className={cn("block whitespace-normal wrap-anywhere", awaitsPayout && "text-tertiary")}
-        >
-          {held}
-        </span>
-        {unavailable ? (
-          <span className="block truncate text-tertiary">
-            {t("DashboardMarkets.treasury.positionValueUnavailable")}
-          </span>
-        ) : null}
+        {holdingsLoading ? (
+          <RowBalanceRefreshing className="ml-auto h-3.5 w-16" />
+        ) : (
+          <StrategyHolding markMint={asset?.mint} position={position} />
+        )}
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.apy, numeric)}>
         <StrategyRate strategy={strategy} />
@@ -427,7 +456,7 @@ function CatalogueShelfError({ shelf }: { shelf: CatalogueShelf }) {
   );
 }
 
-interface HoldingsStrategiesListProps extends StrategyRowActions {
+interface HoldingsStrategiesListProps extends StrategyRowProps {
   devnetFailed: boolean;
   mainnetFailed: boolean;
   positions: readonly EarnVaultPosition[] | undefined;
@@ -443,6 +472,7 @@ interface HoldingsStrategiesListProps extends StrategyRowActions {
 function HoldingsStrategiesList({
   devnetFailed,
   environment,
+  holdingsLoading,
   mainnetFailed,
   positions,
   providerAccess,
@@ -545,6 +575,7 @@ function HoldingsStrategiesList({
               {visible.map((row) => (
                 <HoldingsStrategyRowView
                   environment={environment}
+                  holdingsLoading={holdingsLoading}
                   key={row.strategy.id}
                   providerAccess={providerAccess}
                   row={row}
@@ -578,7 +609,7 @@ function StrategiesLoadingStatus({ mainnetLoading }: { mainnetLoading: boolean }
   );
 }
 
-export interface HoldingsStrategiesProps extends StrategyRowActions {
+export interface HoldingsStrategiesProps extends StrategyRowProps {
   devnetFailed: boolean;
   devnetLoading: boolean;
   failed: boolean;
@@ -599,6 +630,7 @@ export function HoldingsStrategies({
   devnetLoading,
   environment,
   failed,
+  holdingsLoading,
   isLoading,
   mainnetFailed,
   mainnetLoading,
@@ -641,6 +673,7 @@ export function HoldingsStrategies({
       <HoldingsStrategiesList
         devnetFailed={devnetFailed}
         environment={environment}
+        holdingsLoading={holdingsLoading}
         mainnetFailed={mainnetFailed}
         positions={positions}
         providerAccess={providerAccess}

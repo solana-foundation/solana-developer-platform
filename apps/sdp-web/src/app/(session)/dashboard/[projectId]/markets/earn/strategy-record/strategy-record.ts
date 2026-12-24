@@ -26,6 +26,11 @@ import {
   earnStrategyReferenceKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
+  type EarnUnit,
+  type EarnUnitTotal,
+  sumByUnit,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
+import {
   type EarnVaultTotal,
   totalEarnVaultHoldings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
@@ -34,6 +39,7 @@ import {
   hasPendingExit,
   holdingsEarnedPending,
   isOpenVaultPosition,
+  strategyHoldingUnit,
   strategyPositionValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
@@ -75,10 +81,21 @@ function figure<Value>(value: Value): RecordFigure<Value> {
   return { kind: "value", value };
 }
 
-/** An amount in one mint: a decimal string, signed where the figure can be negative. */
-export interface RecordAmount {
-  readonly mint: string;
-  readonly value: string;
+/**
+ * A figure as the view writes it, or why there is none.
+ *
+ * @param from - The figure.
+ * @param write - Writes its value, or returns undefined where it can't, as for an amount with no
+ *   unit to count it in: that figure is unread.
+ * @returns The written figure, or the reason it is missing.
+ */
+export function mapFigure<Value, Written>(
+  from: RecordFigure<Value>,
+  write: (value: Value) => Written | undefined
+): RecordFigure<Written> {
+  if (from.kind !== "value") return from;
+  const written = write(from.value);
+  return written === undefined ? UNREAD : figure(written);
 }
 
 /** Where the strategy a record's URL names stands among the shelves the project reads. */
@@ -128,19 +145,20 @@ export interface StrategyRecordPositionInput extends HoldingsAllocationPosition 
 /** One wallet's part of the position, as By wallet lists it. */
 export interface StrategyRecordWallet {
   readonly walletId: string;
+  readonly unit: EarnUnit | undefined;
   readonly value: RecordFigure<string>;
   /** Earned in it to date, signed; undefined drops the clause. */
   readonly earned: string | undefined;
   /** When its first open position began; undefined while a discovered holding's date is unknown. */
   readonly since: string | undefined;
-  /** Deposits on their way into it, one amount per mint. */
-  readonly incoming: readonly RecordAmount[];
+  /** Deposits on their way into it, one total per unit. */
+  readonly incoming: readonly EarnUnitTotal[];
 }
 
 /** What the project holds in the strategy, as the Position block reads it. */
 export interface StrategyRecordPosition {
-  /** The deposit token every figure is in; undefined while no open position names it. */
-  readonly tokenMint: string | undefined;
+  /** One deposit token, or dollars when the position combines stablecoins. */
+  readonly unit: EarnUnit | undefined;
   readonly value: RecordFigure<string>;
   /** Signed: a loss is negative. */
   readonly earned: RecordFigure<string>;
@@ -166,8 +184,8 @@ export type StrategyRecordState =
       readonly count: number;
       /** How the newest one reads in every list. */
       readonly word: EarnMovementWord;
-      /** What they take out, asked or quoted, when every one has an amount in one mint. */
-      readonly amount: RecordAmount | undefined;
+      /** What they take out, asked or quoted, when every one has an amount in one unit. */
+      readonly amount: EarnUnitTotal | undefined;
     }
   | { readonly kind: "active" }
   | { readonly kind: "open" }
@@ -370,26 +388,9 @@ export function strategyRecordRequests(
   );
 }
 
-/** One total per mint, in the order the mints first appear; undefined on a malformed amount. */
-function amountsByMint(amounts: readonly RecordAmount[]): RecordAmount[] | undefined {
-  const byMint = new Map<string, string[]>();
-  for (const { mint, value } of amounts) {
-    const values = byMint.get(mint);
-    if (values) values.push(value);
-    else byMint.set(mint, [value]);
-  }
-  const totals: RecordAmount[] = [];
-  for (const [mint, values] of byMint) {
-    const value = sumDecimalStrings(values);
-    if (value === undefined) return undefined;
-    totals.push({ mint, value });
-  }
-  return totals;
-}
-
 /**
  * The deposits on their way into the strategy from this project's custody wallets, by wallet:
- * queued, signing, confirming or settling with the provider, one amount per mint.
+ * queued, signing, confirming or settling with the provider, one total per unit.
  *
  * @param operations - The shared feed.
  * @param strategy - The record's strategy.
@@ -398,8 +399,8 @@ function amountsByMint(amounts: readonly RecordAmount[]): RecordAmount[] | undef
 export function strategyRecordIncoming(
   operations: readonly Operation[] | undefined,
   strategy: Pick<HoldingsStrategy, "id">
-): { byWallet: ReadonlyMap<string, readonly RecordAmount[]>; total: readonly RecordAmount[] } {
-  const asked = new Map<string, RecordAmount[]>();
+): { byWallet: ReadonlyMap<string, readonly EarnUnitTotal[]>; total: readonly EarnUnitTotal[] } {
+  const asked = new Map<string, { mint: string; value: string }[]>();
   for (const operation of operations ?? []) {
     const { intent } = operation;
     if (
@@ -414,12 +415,10 @@ export function strategyRecordIncoming(
     if (amounts) amounts.push(intent.amount);
     else asked.set(intent.source.walletId, [intent.amount]);
   }
-  const byWallet = new Map<string, readonly RecordAmount[]>();
-  for (const [walletId, amounts] of asked) {
-    const totals = amountsByMint(amounts);
-    if (totals) byWallet.set(walletId, totals);
-  }
-  return { byWallet, total: amountsByMint([...byWallet.values()].flat()) ?? [] };
+  return {
+    byWallet: new Map(Array.from(asked, ([walletId, amounts]) => [walletId, sumByUnit(amounts)])),
+    total: sumByUnit([...asked.values()].flat()),
+  };
 }
 
 /** The earliest of the dates given, undefined when any is unknown or none is given. */
@@ -464,7 +463,7 @@ function totalFigure(total: EarnVaultTotal): RecordFigure<string> {
  */
 function recordWallets(
   positions: readonly StrategyRecordPositionInput[],
-  incoming: ReadonlyMap<string, readonly RecordAmount[]>,
+  incoming: ReadonlyMap<string, readonly EarnUnitTotal[]>,
   refreshing: boolean
 ): StrategyRecordWallet[] {
   const byWallet = new Map<string, StrategyRecordPositionInput[]>();
@@ -473,20 +472,29 @@ function recordWallets(
     if (group) group.push(position);
     else byWallet.set(position.custodyWalletId, [position]);
   }
-  const wallets = [...byWallet].map(([walletId, held]) => ({
-    walletId,
-    held,
-    total: totalEarnVaultHoldings(held),
-  }));
+  const wallets = [...byWallet].map(([walletId, held]) => {
+    const unit = strategyHoldingUnit(held);
+    const total = totalEarnVaultHoldings(held);
+    return {
+      walletId,
+      held,
+      unit,
+      total: unit === undefined && total.kind === "known" ? UNREAD : total,
+    };
+  });
   const largestFirst = sortByOptionalDecimal(
     wallets,
     ({ total }) => (total.kind === "known" ? total.value : undefined),
     "descending"
   );
-  return largestFirst.map(({ walletId, held, total }) => ({
+  return largestFirst.map(({ walletId, held, unit, total }) => ({
     walletId,
+    unit,
     value: refreshing ? PENDING : totalFigure(total),
-    earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
+    earned:
+      refreshing || unit === undefined
+        ? undefined
+        : signedSum(held.map((position) => position.earned)),
     since: earliestDate(held.map((position) => position.periodStartedAt ?? position.createdAt)),
     incoming: incoming.get(walletId) ?? [],
   }));
@@ -497,16 +505,24 @@ type StrategySummaryRead = Pick<
   "costBasisCoverage" | "totalsByStrategy" | "totalsByToken"
 >;
 
-/** The strategy's token total in its deposit token, from the summary given. */
-function strategyTokenTotal(
+/** Count each mint once. A missing summary must never leave a partial total. */
+function strategyLedgerTotal(
   summary: StrategySummaryRead | undefined,
   strategy: Pick<HoldingsStrategy, "provider" | "providerReference">,
-  tokenMint: string | undefined
+  open: readonly StrategyRecordPositionInput[]
 ) {
-  if (tokenMint === undefined) return undefined;
-  return summary?.totalsByStrategy
-    .find((total) => inStrategy(strategy, total))
-    ?.totalsByToken.find((total) => total.tokenMint === tokenMint);
+  const totals = summary?.totalsByStrategy.find((total) =>
+    inStrategy(strategy, total)
+  )?.totalsByToken;
+  if (!totals || hasPendingExit(open)) return undefined;
+  const mints = new Set(open.map(({ tokenMint }) => tokenMint));
+  const byMint = new Map(totals.map((total) => [total.tokenMint, total]));
+  const held = [...mints].map((mint) => byMint.get(mint));
+  if (!held.every((total) => total !== undefined)) return undefined;
+  return {
+    costBasis: signedSum(held.map(({ costBasis }) => costBasis)),
+    earned: signedSum(held.map(({ earned }) => earned)),
+  };
 }
 
 /**
@@ -520,13 +536,11 @@ function strategyTokenTotal(
  */
 function withheldCostBasis(
   reads: Pick<StrategyRecordReads, "summary" | "lastCertifiedSummary">,
-  open: readonly StrategyRecordPositionInput[],
-  tokenMint: string | undefined
+  open: readonly StrategyRecordPositionInput[]
 ): string | undefined {
   if (reads.summary !== undefined) return undefined;
   if (reads.lastCertifiedSummary?.costBasisCoverage !== "complete") return undefined;
-  const held = open.filter((position) => position.tokenMint === tokenMint);
-  return signedSum(held.map((position) => position.costBasis));
+  return signedSum(open.map((position) => position.costBasis));
 }
 
 /**
@@ -549,14 +563,10 @@ function ledgerFigures(
   >,
   strategy: Pick<HoldingsStrategy, "provider" | "providerReference">,
   open: readonly StrategyRecordPositionInput[],
-  tokenMint: string | undefined
+  unit: EarnUnit | undefined
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
   if (reads.positionsError) return { earned: UNREAD, deposited: UNREAD };
   if (reads.refreshing) return { earned: PENDING, deposited: PENDING };
-  const total = hasPendingExit(open)
-    ? undefined
-    : strategyTokenTotal(reads.summary, strategy, tokenMint);
-  const costBasis = total?.costBasis ?? withheldCostBasis(reads, open, tokenMint);
   const key = earnStrategyReferenceKey(strategy.provider, strategy.providerReference);
   const waiting = holdingsEarnedPending({
     summary: reads.summary,
@@ -569,6 +579,10 @@ function ledgerFigures(
   let fallback: RecordFigure<string> = UNREAD;
   if (waiting || reads.feedPending) fallback = PENDING;
   else if (reads.settlingStrategyKeys.has(key)) fallback = SETTLING;
+  // With nothing recorded yet, or tokens that share no unit, only the wait can be stated.
+  if (unit === undefined) return { earned: fallback, deposited: fallback };
+  const total = strategyLedgerTotal(reads.summary, strategy, open);
+  const costBasis = total?.costBasis ?? withheldCostBasis(reads, open);
   return {
     earned: total?.earned != null ? figure(total.earned) : fallback,
     deposited: costBasis != null ? figure(costBasis) : fallback,
@@ -598,26 +612,24 @@ export function strategyRecordHoldings(
     (position) => inStrategy(strategy, position) && isOpenVaultPosition(position)
   );
   const position = strategyPositionValue(strategy, open, reads.unrecordedShareMints);
-  const witnessed = position.unrecorded === true && reads.unrecordedShareMints !== undefined;
-  if (position.count === 0 && !witnessed) {
-    if (reads.unrecordedShareMints === undefined) {
-      return reads.witnessPending ? { kind: "loading" } : { kind: "failed" };
-    }
-    return { kind: "none" };
+  if (position.kind === "none") return { kind: "none" };
+  if (position.count === 0 && reads.unrecordedShareMints === undefined) {
+    return reads.witnessPending ? { kind: "loading" } : { kind: "failed" };
   }
 
-  const tokenMint = open[0]?.tokenMint;
+  // A missing value can still have a known unit for the ledger.
+  const unit = strategyHoldingUnit(open);
+  const unrecorded = position.kind === "unrecorded";
   // Value and shares wait together: while balances settle, or while the witness still reads.
-  const pending = reads.refreshing || (position.unrecorded && reads.witnessPending);
+  const pending = reads.refreshing || (unrecorded && reads.witnessPending);
   let value: RecordFigure<string> = UNREAD;
   if (pending) value = PENDING;
-  else if (position.awaitsPayout) value = SETTLING;
-  else if (!position.unrecorded && position.value !== undefined) value = figure(position.value);
+  else if (!unrecorded) value = totalFigure(position);
 
   const shareCounts = open.map((held) => held.shares);
   let shares: RecordFigure<string> = UNREAD;
   if (pending) shares = PENDING;
-  else if (!position.unrecorded && shareCounts.every((count) => count !== undefined)) {
+  else if (!unrecorded && shareCounts.every((count) => count !== undefined)) {
     const sum = sumDecimalStrings(shareCounts);
     if (sum !== undefined) shares = figure(sum);
   }
@@ -626,11 +638,11 @@ export function strategyRecordHoldings(
   return {
     kind: "held",
     position: {
-      tokenMint,
+      unit,
       value,
       shares,
-      ...ledgerFigures(reads, strategy, open, tokenMint),
-      wallets: position.unrecorded ? [] : recordWallets(open, byWallet, reads.refreshing),
+      ...ledgerFigures(reads, strategy, open, unit),
+      wallets: unrecorded ? [] : recordWallets(open, byWallet, reads.refreshing),
     },
   };
 }
@@ -656,12 +668,12 @@ export function strategyRecordState(
     const amounts = withdrawals.map(
       (withdrawal) => pendingExitAmount(withdrawal) ?? movementTokenAmount(withdrawal)
     );
-    const totals = amounts.every((amount) => amount != null) ? amountsByMint(amounts) : undefined;
+    const totals = amounts.every((amount) => amount != null) ? sumByUnit(amounts) : [];
     return {
       kind: "withdrawing",
       count: withdrawals.length,
       word: earnMovementStatus(newest).word,
-      amount: totals?.length === 1 ? totals[0] : undefined,
+      amount: totals.length === 1 ? totals[0] : undefined,
     };
   }
   if (holdings.kind === "held") return { kind: "active" };

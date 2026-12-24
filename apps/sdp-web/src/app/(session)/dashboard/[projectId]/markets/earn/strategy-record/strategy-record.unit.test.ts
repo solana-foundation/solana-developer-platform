@@ -12,6 +12,7 @@ import {
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   findRecordStrategy,
+  mapFigure,
   type StrategyRecordPositionInput,
   type StrategyRecordReads,
   strategyRecordDeployment,
@@ -25,6 +26,7 @@ import {
 } from "./strategy-record";
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDY = requiredWellKnownMint("USDY", "mainnet-beta");
 const KEY = JSON.stringify(["kamino", "vault-steakhouse"]);
 
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
@@ -159,6 +161,22 @@ describe("findRecordStrategy", () => {
   });
 });
 
+describe("mapFigure", () => {
+  it("writes a value, and keeps the reason a figure is missing", () => {
+    expect(mapFigure({ kind: "value", value: "5" }, (value) => `$${value}`)).toEqual({
+      kind: "value",
+      value: "$5",
+    });
+    for (const kind of ["pending", "unread", "settling", "unpublished"] as const) {
+      expect(mapFigure({ kind }, () => "written")).toEqual({ kind });
+    }
+  });
+
+  it("reads a value it can't write as unread", () => {
+    expect(mapFigure({ kind: "value", value: "5" }, () => undefined)).toEqual({ kind: "unread" });
+  });
+});
+
 describe("strategyRecordHoldings", () => {
   it("states the position, its signed ledger figures and its shares", () => {
     const holdings = strategyRecordHoldings(
@@ -180,11 +198,35 @@ describe("strategyRecordHoldings", () => {
     expect(holdings).toMatchObject({
       kind: "held",
       position: {
-        tokenMint: USDC,
+        unit: { mint: USDC },
         value: { kind: "value", value: "1845.99" },
         shares: { kind: "value", value: "1839.91" },
         earned: { kind: "value", value: "5.99" },
         deposited: { kind: "value", value: "1840" },
+      },
+    });
+  });
+
+  it("withholds partial ledger totals and never sums incompatible wallet amounts", () => {
+    const mixed = (tokenMint: string) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({ positions: [position(), position({ id: "second", tokenMint })] })
+      );
+    expect(mixed(requiredWellKnownMint("USDG", "mainnet-beta"))).toMatchObject({
+      position: {
+        unit: "USD",
+        earned: { kind: "unread" },
+        deposited: { kind: "unread" },
+        wallets: [{ unit: "USD", value: { kind: "value", value: "2407.84" } }],
+      },
+    });
+    expect(mixed(USDY)).toMatchObject({
+      position: {
+        value: { kind: "unread" },
+        earned: { kind: "unread" },
+        deposited: { kind: "unread" },
+        wallets: [{ value: { kind: "unread" }, earned: undefined }],
       },
     });
   });
@@ -300,6 +342,46 @@ describe("strategyRecordHoldings", () => {
     expect(lasting).toMatchObject({
       position: { earned: { kind: "unread" }, deposited: { kind: "unread" } },
     });
+  });
+
+  it.each([
+    [
+      "nothing records the shares held",
+      { positions: [], unrecordedShareMints: new Set(["share-steakhouse"]) },
+    ],
+    [
+      "the tokens held share no unit",
+      { positions: [position(), position({ id: "second", tokenMint: USDY })] },
+    ],
+  ])("says what earned and net principal wait for while %s", (_state, held) => {
+    const ledger = (overrides: Partial<StrategyRecordReads> = {}) =>
+      strategyRecordHoldings(strategy(), reads({ ...held, ...overrides }));
+    const both = (kind: string) => ({ position: { earned: { kind }, deposited: { kind } } });
+    const certified = summary([{ costBasis: "1840", earned: "5.99" }]);
+    expect(ledger({ summary: undefined, lastCertifiedSummary: certified })).toMatchObject(
+      both("pending")
+    );
+    expect(ledger({ operations: undefined, feedPending: true })).toMatchObject(both("pending"));
+    expect(ledger({ settlingStrategyKeys: new Set([KEY]) })).toMatchObject(both("settling"));
+    expect(ledger()).toMatchObject(both("unread"));
+  });
+
+  it("waits for a payout still to come before it says the tokens held share no unit", () => {
+    const held = (tokenValue?: string) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({
+          positions: [
+            position({ pendingExit: { tokenValue } }),
+            position({ id: "second", tokenMint: USDY }),
+          ],
+        })
+      );
+    const both = (kind: string) => ({
+      position: { value: { kind }, wallets: [{ value: { kind } }] },
+    });
+    expect(held()).toMatchObject(both("settling"));
+    expect(held("100")).toMatchObject(both("unread"));
   });
 
   it("reads net principal from the open positions while a targeted read withholds the summary", () => {
@@ -435,6 +517,22 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
+  it("waits as one while balances settle, even where the tokens held share no unit", () => {
+    const positions = [position(), position({ id: "second", tokenMint: USDY })];
+    const pending = { kind: "pending" };
+    expect(
+      strategyRecordHoldings(strategy(), reads({ positions, refreshing: true }))
+    ).toMatchObject({
+      position: {
+        value: pending,
+        shares: pending,
+        earned: pending,
+        deposited: pending,
+        wallets: [{ value: pending }],
+      },
+    });
+  });
+
   it("keeps each wallet's place while balances refresh", () => {
     const positions = [
       position({ id: "small", custodyWalletId: "wallet-small", tokenValue: "50" }),
@@ -495,6 +593,7 @@ describe("strategyRecordHoldings", () => {
     expect(holdings.kind === "held" && holdings.position.wallets).toEqual([
       {
         walletId: "wallet-1",
+        unit: { mint: USDC },
         value: { kind: "value", value: "1213.92" },
         earned: "4.42",
         since: undefined,
@@ -502,17 +601,18 @@ describe("strategyRecordHoldings", () => {
       },
       {
         walletId: "wallet-small",
+        unit: { mint: USDC },
         value: { kind: "value", value: "50" },
         earned: undefined,
         since: "2026-09-02T10:00:00Z",
-        incoming: [{ mint: USDC, value: "250" }],
+        incoming: [{ unit: "USD", value: "250" }],
       },
     ]);
   });
 });
 
 describe("strategyRecordIncoming", () => {
-  it("sums custody deposits still moving into the strategy, per wallet and mint", () => {
+  it("sums custody deposits still moving into the strategy, per wallet and unit", () => {
     const deposit = (id: string, walletId: string, value: string, status: Operation["status"]) =>
       testEarnOperation({
         id,
@@ -544,8 +644,8 @@ describe("strategyRecordIncoming", () => {
       ],
       strategy()
     );
-    expect(incoming.byWallet.get("wallet-1")).toEqual([{ mint: USDC, value: "250.5" }]);
-    expect(incoming.total).toEqual([{ mint: USDC, value: "270.5" }]);
+    expect(incoming.byWallet.get("wallet-1")).toEqual([{ unit: "USD", value: "250.5" }]);
+    expect(incoming.total).toEqual([{ unit: "USD", value: "270.5" }]);
   });
 });
 
@@ -568,7 +668,7 @@ describe("strategyRecordState", () => {
       kind: "withdrawing",
       count: 2,
       word: "withdrawalPending",
-      amount: { mint: USDC, value: "1000" },
+      amount: { unit: "USD", value: "1000" },
     });
   });
 
@@ -583,13 +683,15 @@ describe("strategyRecordState", () => {
           new Set(["position-1"])
         )
       );
-    expect(beside(testPendingWithdrawal())).toMatchObject({ amount: { mint: USDC, value: "600" } });
+    expect(beside(testPendingWithdrawal())).toMatchObject({
+      amount: { unit: "USD", value: "600" },
+    });
     // wYLDS pays par in USDC, and only its own request names it.
     const redeemed = { kind: "intermediate", mint: "wylds", value: "100" } as const;
     const redemption = testPendingWithdrawal({
       intent: { kind: "earn.withdraw", positionId: "position-1", amount: redeemed },
     });
-    expect(beside(redemption)).toMatchObject({ amount: { mint: USDC, value: "600" } });
+    expect(beside(redemption)).toMatchObject({ amount: { unit: "USD", value: "600" } });
     expect(beside(testPendingWithdrawal({}, "provider_order"))).toEqual({
       kind: "withdrawing",
       count: 2,

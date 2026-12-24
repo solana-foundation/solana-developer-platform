@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { marketsOverviewTiles } from "./markets-overview-layout";
+import { tableColumnTotals } from "@/test/table-columns";
+import { MARKETS_MOVEMENT_COLUMNS, marketsOverviewTiles } from "./markets-overview-layout";
+
+describe("MARKETS_MOVEMENT_COLUMNS", () => {
+  it("fill Recent activity exactly on a phone and from @2xl", () => {
+    expect(tableColumnTotals(MARKETS_MOVEMENT_COLUMNS)).toEqual({ phone: 100, wide: 100 });
+  });
+});
 
 describe("marketsOverviewTiles", () => {
   it("draws four tiles with DvP and omits the trade action without it", () => {

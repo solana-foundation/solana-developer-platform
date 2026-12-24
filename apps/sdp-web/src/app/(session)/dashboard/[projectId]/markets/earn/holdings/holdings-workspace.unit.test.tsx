@@ -48,6 +48,7 @@ import {
   testUnpaidWithdrawal,
   testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { type EarnHoldingsView, EarnHoldingsWorkspace } from "./holdings-workspace";
 import { useHoldingsSummary } from "./use-holdings-summary";
 
@@ -125,6 +126,7 @@ const mocks = vi.hoisted(() => ({
         usdPrice?: number;
       }>
     | undefined,
+  livePositionTokenMint: "",
   livePositionTokenValue: "125.25" as string | undefined,
   // The read's portfolio summary, behind est. earnings.
   positionSummary: undefined as EarnCorePositionSummary | undefined,
@@ -444,7 +446,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
             providerReference: "Kvault11111111111111111111111111111111111",
             label: "Steakhouse USDC",
             custodyWalletId: "cwlt_live",
-            tokenMint: USDC_MINT,
+            tokenMint: mocks.livePositionTokenMint,
             shareMint: SHARE_MINT,
             createdAt: "2026-08-18T00:00:00.000Z",
             closedAt: null,
@@ -896,7 +898,7 @@ function liveRow(): HTMLTableRowElement {
 
 /** The live position's balance. */
 function liveBalance(): string | null | undefined {
-  return liveRow().querySelector("[data-earn-vault-balance-value]")?.textContent;
+  return liveRow().querySelector("[data-earn-vault-balance-value]")?.firstElementChild?.textContent;
 }
 
 /** The live position's Status cell: the word and the line under it. */
@@ -935,6 +937,7 @@ beforeEach(() => {
     // a token tile.
     { token: "kUSDC", mint: SHARE_MINT, amount: "119500000", uiAmount: "119.5", decimals: 6 },
   ];
+  mocks.livePositionTokenMint = USDC_MINT;
   mocks.livePositionTokenValue = "125.25";
   mocks.positionSummary = undefined;
   mocks.positionLastCertifiedSummary = undefined;
@@ -987,11 +990,11 @@ describe("EarnHoldingsWorkspace", () => {
     await observe(coreOperation("submitted"));
     expect(mocks.refreshPositions).not.toHaveBeenCalled();
     expect(mocks.refreshWalletBalances).not.toHaveBeenCalled();
-    expect(within(livePositionRow()).getByText("125.25 USDC")).toBeTruthy();
+    expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
     await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledWith(["core-movement"]);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledWith(101, ["cwlt_live"]);
-    expect(screen.queryByText("225.25 USDC")).toBeNull();
+    expect(screen.queryByText("$225.25")).toBeNull();
     await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
   });
@@ -1260,7 +1263,7 @@ describe("EarnHoldingsWorkspace", () => {
     }
     // A pending withdrawal reads the same, with no Cancel.
     await publishFeed([liveExit()]);
-    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending$100.00");
     expect(screen.queryByRole("link", { name: "Cancel withdrawal" })).toBeNull();
     // A review opened from Activity can be read and closed, never acted on.
     view.rerender(workspaceElement("movements"));
@@ -1283,8 +1286,8 @@ describe("EarnHoldingsWorkspace", () => {
   });
 
   it.each([
-    ["fulfillable", "Withdrawal pending100.00 USDC"],
-    ["expired_cancelable", "Withdrawal expired100.00 USDC"],
+    ["fulfillable", "Withdrawal pending$100.00"],
+    ["expired_cancelable", "Withdrawal expired$100.00"],
     ["cancelling", "Cancelling"],
     ["closed_or_unknown", "Checking outcome"],
   ] as const)("says where a %s withdrawal request stands", async (status, reads) => {
@@ -1322,7 +1325,7 @@ describe("EarnHoldingsWorkspace", () => {
 
     // An exit started after it is the newer movement, so the row reads that one.
     await publishFeed([topUp, liveExit({ createdAt: "2026-11-19T00:00:00Z" })]);
-    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending$100.00");
   });
 
   it("keeps a position its par intermediate still funds and offers only its par redemption", async () => {
@@ -1340,11 +1343,9 @@ describe("EarnHoldingsWorkspace", () => {
       .find((row) => row?.querySelector("[data-earn-vault-par-intermediate]"));
     if (!residualRow) throw new Error("Expected the residual position row");
     expect(residualRow.querySelector("[data-earn-vault-par-intermediate]")?.textContent).toBe(
-      "Includes 2,000.00 wYLDS"
+      "Includes $2,000.00 in wYLDS"
     );
-    expect(residualRow.querySelector("[data-earn-vault-balance-value]")?.textContent).toBe(
-      "2,000.00 USDC"
-    );
+    expect(within(residualRow).getByText("$2,000.00")).toBeTruthy();
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
     // Its vault is off the shelf: listed under No longer offered, out of In strategies.
     const retired = section("No longer offered");
@@ -1365,9 +1366,35 @@ describe("EarnHoldingsWorkspace", () => {
     // A phone has one line there, which a pending withdrawal takes from the intermediate.
     await publishFeed([leaving("exited", testPendingWithdrawal({ id: "exited-exit" }))]);
     expect(residualRow.querySelector("[data-earn-vault-par-slot]")?.textContent).toBe(
-      "Withdrawal pendingIncludes 2,000.00 wYLDS"
+      "Withdrawal pendingIncludes $2,000.00 in wYLDS"
     );
   });
+
+  // A position's mark draws the token it holds; its strategy's draws USDC, which it lists.
+  it.each([
+    ["USDC", "0.001", "<$0.01", "USDC", { position: true, strategy: true }],
+    ["USDG", "1234.569", "$1,234.56", "USDG", { position: true, strategy: false }],
+    ["USDY", "1234.569", "1,234.56 USDY", "No USD price", { position: false, strategy: false }],
+  ] as const)(
+    "values a held %s by its own mint in both tables, naming it where the mark can't",
+    (symbol, value, figure, note, spokenOnly) => {
+      mocks.livePositionTokenMint = requiredWellKnownMint(symbol, "mainnet-beta");
+      mocks.livePositionTokenValue = value;
+      renderWorkspace();
+
+      const strategy = devnetStrategyRow("Steakhouse USDC");
+      if (!strategy) throw new Error("Expected the strategy row");
+      for (const [row, isSpokenOnly] of [
+        [liveRow(), spokenOnly.position],
+        [strategy, spokenOnly.strategy],
+      ] as const) {
+        const cell = within(row).getAllByRole("cell")[1];
+        if (!cell) throw new Error("Expected a holding");
+        expect(within(cell).getByText(figure)).toBeTruthy();
+        expect(within(cell).getByText(note).classList.contains("sr-only")).toBe(isSpokenOnly);
+      }
+    }
+  );
 
   it("renders strategy columns with the provider under each strategy and liquidity in words", () => {
     renderWorkspace();
@@ -1389,7 +1416,10 @@ describe("EarnHoldingsWorkspace", () => {
         .map((header) => header.textContent)
     ).toEqual(["Strategy", "Your position", "APY", "TVL", "Liquidity", "Actions"]);
     expect(within(instantRow).getByText("$12.3M")).toBeTruthy();
-    expect(within(instantRow).getAllByRole("cell")[1]?.textContent).toBe("125.25 USDC");
+    const held = within(instantRow).getAllByRole("cell")[1];
+    if (!held) throw new Error("Expected Your position");
+    expect(within(held).getByText("$125.25")).toBeTruthy();
+    expect(within(held).getByText("USDC").classList.contains("sr-only")).toBe(true);
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
@@ -1704,7 +1734,7 @@ describe("EarnHoldingsWorkspace", () => {
       .find((row) => row?.textContent?.includes("6.2%"));
     if (!usdcRow) throw new Error("Expected the USDC strategy row");
     expect(usdcRow.textContent).toContain("Live value unavailable");
-    expect(usdcRow.textContent).not.toContain("125.25 USDC");
+    expect(usdcRow.textContent).not.toContain("$125.25");
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1894,7 +1924,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.positionsError = true;
     renderWorkspace();
 
-    expect(within(livePositionRow()).getByText("125.25 USDC")).toBeTruthy();
+    expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
     expect(within(livePositionRow()).getByText("Last verified balance")).toBeTruthy();
     expect(livePositionRow().querySelector('[data-earn-vault-balance="stale"]')).toBeTruthy();
 
@@ -1982,7 +2012,7 @@ describe("EarnHoldingsWorkspace", () => {
     // the one readable value appears only as that position's own balance,
     // never as a wallet or summary total.
     expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
-    const readableValues = screen.getAllByText("5.25 USDC");
+    const readableValues = screen.getAllByText("$5.25");
     expect(readableValues.length).toBeGreaterThan(0);
     expect(readableValues.every((el) => el.closest("[data-earn-vault-balance]") !== null)).toBe(
       true
@@ -2059,7 +2089,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(row).getByText("Steakhouse USDC")).toBeTruthy();
     // Beside the name, or under the amount in a narrow container.
     expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
-    expect(within(row).getByText("400.00 USDC")).toBeTruthy();
+    expect(within(row).getByText("$400.00 USDC")).toBeTruthy();
     expect(
       within(row).getByText("Operating treasury · The wallet was short of SOL for the fee.")
     ).toBeTruthy();
@@ -2215,8 +2245,8 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(section("Active positions")).queryByText("Steakhouse USDC")).toBeNull();
 
     await publishFeed([liveExit()]);
-    expect(liveBalance()).toBe("100.00 USDC");
-    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(liveBalance()).toBe("$100.00 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending$100.00");
     expect(summaryFigure()).toBe("$100.00");
     // Nothing is left to withdraw, so the row cancels and nothing else.
     expect(
@@ -2234,8 +2264,8 @@ describe("EarnHoldingsWorkspace", () => {
   it("counts a part withdrawal in the balance until it is paid, and says how much", async () => {
     renderWorkspace();
     await publishFeed([liveExit()]);
-    expect(liveBalance()).toBe("225.25 USDC");
-    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(liveBalance()).toBe("$225.25 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending$100.00");
     expect(summaryFigure()).toBe("$225.25");
   });
 
@@ -2264,7 +2294,7 @@ describe("EarnHoldingsWorkspace", () => {
       leaving("live", testPendingWithdrawal({ id: "live-exit" }, "provider_order")),
     ]);
     // The status beside it says there is more to come, which a total has no room to.
-    expect(liveBalance()).toBe("125.25 USDC");
+    expect(liveBalance()).toBe("$125.25 USDC");
     expect(liveStatus()).toBe("Withdrawal pendingAmount pending");
     expect(summaryFigure()).toBe("—");
     // What is still invested earns its rate either way.
@@ -2341,7 +2371,8 @@ describe("EarnHoldingsWorkspace", () => {
       await answered;
     });
     await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
-    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(within(section("Available strategies")).getByText("$225.25")).toBeTruthy();
+    expect(liveStatus()).toBe("Withdrawal pending$100.00");
   });
 
   it("withholds totals when active operations go stale after a successful read", async () => {
@@ -2364,7 +2395,8 @@ describe("EarnHoldingsWorkspace", () => {
     // Only the feed knows about the 100 USDC with the provider, so no figure may leave it out.
     await waitFor(() => expect(summaryFigure()).toBe("—"));
     expect(screen.getByRole("button", { name: "A position value could not be read" })).toBeTruthy();
-    expect(screen.queryByText("$125.25")).toBeNull();
+    expect(within(section("Available strategies")).queryByText("$125.25")).toBeNull();
+    expect(liveBalance()).toBe("$125.25 USDC");
     // The row says its balance is an earlier one, and money out stays open.
     expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
     expect(within(liveRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")).toBe(
@@ -2376,7 +2408,7 @@ describe("EarnHoldingsWorkspace", () => {
       within(tabRow).getByRole("button", { name: /Refresh positions, balances and activity/ })
     );
     await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
-    expect(liveStatus()).toBe("Withdrawal pending100.00 USDC");
+    expect(liveStatus()).toBe("Withdrawal pending$100.00");
   });
 
   it("claims no empty list while the feed has never answered, and Retry reads it again", async () => {
@@ -2392,7 +2424,7 @@ describe("EarnHoldingsWorkspace", () => {
 
     answer();
     await user.click(screen.getByRole("button", { name: "Retry reads" }));
-    await waitFor(() => expect(liveStatus()).toBe("Withdrawal pending100.00 USDC"));
+    await waitFor(() => expect(liveStatus()).toBe("Withdrawal pending$100.00"));
   });
 
   it("opens a pending movement's review as its one dialog, named by its holding", async () => {
@@ -2581,9 +2613,14 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
       .closest("section");
     if (!section) throw new Error("Expected the strategy catalogue");
     const catalogue = within(section);
-    expect(catalogue.getByText("Kamino JLP Vault")).toBeTruthy();
     expect(devnetStrategyRow("Steakhouse USDC")).toBeUndefined();
     expect(catalogue.getByText("Loading Devnet strategies.")).toBeTruthy();
+    const row = catalogue.getByText("Kamino JLP Vault").closest("tr");
+    if (!row) throw new Error("Expected the mainnet preview row");
+    const held = within(row).getAllByRole("cell")[1];
+    expect(within(held).getByText("Updating balance…")).toBeTruthy();
+    expect(within(held).queryByRole("status")).toBeNull();
+    expect(catalogue.queryByText("Live value unavailable")).toBeNull();
   });
 
   it("holds Active positions until the project's shelf reads, so a retired one never shows there", () => {
@@ -2614,6 +2651,8 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     expect(devnetStrategyRow("Steakhouse USDC")).toBeUndefined();
     expect(catalogue.getByText("Devnet strategies could not be loaded.")).toBeTruthy();
     expect(catalogue.queryByText("Strategies could not be loaded")).toBeNull();
+    expect(catalogue.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
+    expect(catalogue.queryByText("Updating balance…")).toBeNull();
   });
 
   it("keeps devnet strategies depositable when the mainnet catalogue fails (PRO-1961)", () => {
