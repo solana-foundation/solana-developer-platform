@@ -105,11 +105,21 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   suggestedPayoutMint: z.string().nullable().optional(),
 });
 
-/** Runtime validation keeps an invalid or older response from hiding holdings. */
-export const earnPositionsResponseSchema: z.ZodType<EarnPositionsResponse> = z.object({
+/**
+ * The keyset page the positions list returns, positions validated as money
+ * data: the holdings table, the withdraw form's limits and the payout
+ * suggestion all read them. Every reader of the list parses the whole page
+ * through this — none may take `positions` on faith.
+ */
+export const earnPositionsPageSchema = z.object({
   positions: z.array(earnCorePositionSchema),
   hasMore: z.boolean(),
   nextCursor: z.string().nullable(),
+});
+
+/** Runtime validation keeps an invalid or older response from hiding holdings. */
+export const earnPositionsResponseSchema: z.ZodType<EarnPositionsResponse> = z.object({
+  ...earnPositionsPageSchema.shape,
   balanceReadContext: earnBalanceReadContextSchema.optional(),
   summary: earnCoreSummarySchema.optional(),
   coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),

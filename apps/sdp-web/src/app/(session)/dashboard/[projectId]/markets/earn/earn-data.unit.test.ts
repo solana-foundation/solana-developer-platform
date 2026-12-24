@@ -2,6 +2,7 @@ import type { EarnWalletPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { setWindowPathname } from "@/test/window-location";
 import {
   appendVaultPositionsRead,
@@ -353,6 +354,22 @@ describe("fetchEarnVaultPositions", () => {
     const positions = await fetchEarnVaultPositions();
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includePayoutSuggestions=true");
     expect(positions.map((position) => position.suggestedPayoutMint)).toEqual(["USDT_MINT", null]);
+  });
+
+  it("refuses a page whose rows are not valid positions, instead of showing them", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        data: {
+          positions: [vaultPosition("vault_1"), { id: "impostor", provider: "kamino" }],
+          hasMore: false,
+          nextCursor: null,
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    // One malformed row fails the whole read: a partial portfolio can hide money.
+    await expect(fetchEarnVaultPositions()).rejects.toThrowError(z.ZodError);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("fails closed when hasMore carries no advancing cursor", async () => {

@@ -70,6 +70,10 @@ function stubPositionReads() {
           answer: (status = 200, holdings = [position]) => {
             const page = {
               positions: holdings.map((holding) => ({
+                // The wire always carries the ledger figures, null when the
+                // ledger can't state them; a fixture holding may name its own.
+                costBasis: null,
+                earned: null,
                 ...holding,
                 source: { walletId: holding.custodyWalletId },
                 costBasisKnown: true,

@@ -17,7 +17,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import useSWR from "swr";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
+import { earnCoreSummarySchema, earnPositionsPageSchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { useProjectId } from "@/lib/use-dashboard-project";
 import {
@@ -193,13 +193,6 @@ export function useEarnStrategies(options?: {
   return { strategies: data, error, isLoading, refresh };
 }
 
-/** The keyset page both live-position collections return. */
-interface PositionPage<Position> {
-  positions: Position[];
-  hasMore: boolean;
-  nextCursor: string | null;
-}
-
 /**
  * The cursor-paging loop every keyset-paged earn read shares. There is one
  * copy on purpose: the guard ladder here is what stops a bad server from
@@ -249,16 +242,17 @@ export async function fetchAllCursorPages<T>(input: {
 
 /**
  * Reads every page of one live-position collection over the shared cursor
- * pager.
+ * pager. Every row is parsed through `earnPositionsPageSchema`, so an invalid
+ * or older response fails the read instead of hiding holdings.
  */
-async function fetchAllPositionPages<Position>(
+async function fetchAllPositionPages(
   path: (query: URLSearchParams) => string,
   subject: string,
   afterMovementIds: readonly string[] = [],
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
-): Promise<Position[]> {
-  return fetchAllCursorPages<Position>({
+): Promise<EarnCorePosition[]> {
+  return fetchAllCursorPages<EarnCorePosition>({
     subject,
     pageSize: EARN_PAGE_SIZE,
     async fetchPage(before) {
@@ -267,15 +261,18 @@ async function fetchAllPositionPages<Position>(
       if (afterMovementIds.length > 0) query.set("afterMovementIds", afterMovementIds.join(","));
       if (!before && observeSummary) query.set("includeSummary", "true");
 
-      const body = await requestJsonOk<{
-        data: PositionPage<Position> & { balanceReadContext?: unknown; summary?: unknown };
-      }>(path(query));
+      const body = await requestJsonOk<{ data: unknown }>(path(query));
+      // The same endpoint `earnDashboardClient.positions` parses whole: rows
+      // reach the holdings table, the withdraw form's limits and the payout
+      // suggestion, so an unvalidated row could hide or invent money here.
+      const page = earnPositionsPageSchema.parse(body.data);
+      const unvalidated = body.data as { summary?: unknown; balanceReadContext?: unknown };
       if (!before && observeSummary) {
-        const summary = earnCoreSummarySchema.safeParse(body.data.summary);
+        const summary = earnCoreSummarySchema.safeParse(unvalidated.summary);
         if (summary.success) observeSummary(summary.data);
       }
       if (afterMovementIds.length > 0) {
-        const context = earnBalanceReadContextSchema.safeParse(body.data.balanceReadContext);
+        const context = earnBalanceReadContextSchema.safeParse(unvalidated.balanceReadContext);
         const acknowledgedMovements = new Set(context.success ? context.data.afterMovementIds : []);
         if (!context.success || afterMovementIds.some((id) => !acknowledgedMovements.has(id))) {
           throw new Error("Vault position read did not establish confirmation freshness");
@@ -283,9 +280,9 @@ async function fetchAllPositionPages<Position>(
         observeMinimumSlot?.(context.data.minimumSlot);
       }
       return {
-        items: body.data.positions,
-        hasMore: body.data.hasMore,
-        nextCursor: body.data.nextCursor,
+        items: page.positions,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
       };
     },
   });
@@ -301,7 +298,7 @@ export async function fetchEarnVaultPositions(
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnCustodyPosition[]> {
-  const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
+  const positions = await fetchAllPositionPages(
     // Each custody position carries its payout suggestion, so the withdraw form reads none of
     // its own; a targeted refresh reads position detail, which always carries it.
     (query) =>
