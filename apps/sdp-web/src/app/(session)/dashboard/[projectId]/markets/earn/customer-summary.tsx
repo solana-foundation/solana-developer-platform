@@ -1,6 +1,7 @@
 "use client";
 
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import {
   formatEarnAmount,
@@ -11,7 +12,7 @@ import {
 } from "./earn-format";
 import type { EarnSummaryStat } from "./earn-page-blocks";
 import { earnStrategyRateValue, earnStrategyReferenceKey } from "./earn-strategy";
-import { type EarnUnitTotal, isWellKnownUsdStableMint, sumByUnit } from "./earn-unit";
+import { type EarnUnitTotal, sumByUnit } from "./earn-unit";
 import { estimatedHoldingsApy } from "./holdings/holdings-allocation";
 
 /** Est. earnings in each unit, with the exact figures for the hint once any is known. */

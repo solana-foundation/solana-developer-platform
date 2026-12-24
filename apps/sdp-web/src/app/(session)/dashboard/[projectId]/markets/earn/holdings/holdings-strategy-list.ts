@@ -13,7 +13,11 @@ import {
   earnStrategyRateValue,
   earnStrategyReferenceKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
-import { type HoldingsStrategyPosition, strategyPositionValue } from "./holdings-allocation";
+import {
+  type HoldingsStrategyPosition,
+  type StrategyPositionValue,
+  strategyPositionValue,
+} from "./holdings-allocation";
 
 /**
  * The Strategies tab's list of available strategies, as pure data: each row worked out once per
@@ -65,8 +69,8 @@ export interface HoldingsStrategyRow {
   strategy: HoldingsStrategy;
   /** Another cluster's shelf (Sandbox's mainnet preview), listed below the project's own. */
   preview: boolean;
-  /** What the project holds in it (`strategyPositionValue`); undefined while positions are unread. */
-  position: ReturnType<typeof strategyPositionValue> | undefined;
+  /** What the project holds in it; undefined while positions are unread. */
+  position: StrategyPositionValue | undefined;
   /** Whether the project holds it; undefined while that cannot be told. */
   held: boolean | undefined;
   providerLabel: string;
@@ -100,12 +104,9 @@ export function strategyTvlUsd(
  * Held when a position is recorded, or when a wallet holds its shares with none behind them.
  * Without the witness of unrecorded shares, a strategy with no recorded position is unknown.
  */
-function strategyHeld(
-  position: ReturnType<typeof strategyPositionValue>,
-  witnessed: boolean
-): boolean | undefined {
+function strategyHeld(position: StrategyPositionValue, witnessed: boolean): boolean | undefined {
   if (position.count > 0) return true;
-  if (!position.unrecorded) return false;
+  if (position.kind === "none") return false;
   return witnessed ? true : undefined;
 }
 

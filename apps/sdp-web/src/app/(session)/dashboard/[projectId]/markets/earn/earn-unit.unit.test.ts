@@ -1,23 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
-import { isWellKnownUsdStableMint, sumByUnit } from "./earn-unit";
+import { sumByUnit } from "./earn-unit";
 
-const mint = (symbol: "USDC" | "USDT" | "USDG" | "PYUSD" | "USDY" | "EURC" | "SOL") =>
+const mint = (symbol: "USDC" | "USDT" | "USDG" | "EURC" | "SOL") =>
   requiredWellKnownMint(symbol, "mainnet-beta");
-
-describe("isWellKnownUsdStableMint", () => {
-  it.each(["USDC", "USDT", "USDG", "PYUSD"] as const)("counts %s as dollars", (symbol) => {
-    expect(isWellKnownUsdStableMint(mint(symbol))).toBe(true);
-  });
-
-  it.each(["USDY", "EURC", "SOL"] as const)("keeps %s in its own units", (symbol) => {
-    expect(isWellKnownUsdStableMint(mint(symbol))).toBe(false);
-  });
-
-  it("goes by the mint, since anyone can name a token USDC", () => {
-    expect(isWellKnownUsdStableMint("USDC")).toBe(false);
-  });
-});
 
 describe("sumByUnit", () => {
   it("adds every USD stablecoin into one dollar total, which leads the other tokens", () => {

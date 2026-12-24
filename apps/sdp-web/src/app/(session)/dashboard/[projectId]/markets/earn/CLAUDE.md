@@ -749,9 +749,10 @@ classes are unsafe.
 ### Amounts
 
 Every Earn surface states money in dollars. A USD stablecoin counts at face
-value, by its mint (`isWellKnownUsdStableMint`), never by its ticker. Any other
-token keeps its own units, since SDP records no price for it. Shares stay
-shares, a network fee stays in SOL and an exchange rate stays token to token.
+value, by its mint (`isWellKnownUsdStableMint`, `@sdp/types/well-known-tokens`),
+never by its ticker. Any other token keeps its own units, since SDP records no
+price for it. Shares stay shares, a network fee stays in SOL and an exchange
+rate stays token to token.
 `earn-format.ts` writes every amount, so no surface formats its own:
 
 - `formatEarnAmount`: `$24,180.00`, `12.00 USDY`. For a figure whose token is

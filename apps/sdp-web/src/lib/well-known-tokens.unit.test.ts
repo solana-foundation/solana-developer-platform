@@ -1,4 +1,5 @@
 import {
+  isWellKnownUsdStableMint,
   SOL_MINT,
   type SolanaCluster,
   WELL_KNOWN_TOKEN_BY_MINT,
@@ -8,6 +9,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
 
 // The catalogue lives in @sdp/types, which carries no test runner of its own.
 // It is exercised here because the dashboard is its heaviest consumer and this
@@ -74,6 +76,23 @@ describe("WELL_KNOWN_TOKEN_BY_MINT", () => {
         expect(entry.clusters.includes(cluster), `${address} on ${cluster}`).toBe(declared);
       }
     }
+  });
+});
+
+describe("isWellKnownUsdStableMint", () => {
+  it.each(["USDC", "OUSD", "USDT", "USDG", "PYUSD", "USDS"] as const)(
+    "counts %s as dollars",
+    (symbol) => {
+      expect(isWellKnownUsdStableMint(requiredWellKnownMint(symbol, "mainnet-beta"))).toBe(true);
+    }
+  );
+
+  it.each(["USDY", "EURC", "SOL"] as const)("keeps %s in its own units", (symbol) => {
+    expect(isWellKnownUsdStableMint(requiredWellKnownMint(symbol, "mainnet-beta"))).toBe(false);
+  });
+
+  it("goes by the mint, since anyone can name a token USDC", () => {
+    expect(isWellKnownUsdStableMint("USDC")).toBe(false);
   });
 });
 

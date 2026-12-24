@@ -1,5 +1,5 @@
 import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 
 /** What an amount counts in: one token, or dollars across several USD stablecoins. */
 export type EarnUnit = { readonly mint: string } | "USD";
@@ -8,18 +8,6 @@ export type EarnUnit = { readonly mint: string } | "USD";
 export interface EarnUnitTotal {
   readonly unit: EarnUnit;
   readonly value: string | undefined;
-}
-
-/**
- * Whether the static catalogue names this mint a USD stablecoin. Earn counts one as dollars at
- * face value, and only on this word: neither a position nor a movement carries a price, and anyone
- * can mint a token called USDC.
- *
- * @param mint - The token's mint.
- * @returns Whether its amounts count in dollars.
- */
-export function isWellKnownUsdStableMint(mint: string): boolean {
-  return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.isUsdStable === true;
 }
 
 /**

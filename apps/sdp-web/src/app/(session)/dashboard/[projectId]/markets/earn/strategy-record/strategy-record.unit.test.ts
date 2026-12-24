@@ -459,6 +459,25 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
+  it("waits as one while balances settle, even where the tokens held share no unit", () => {
+    const positions = [
+      position(),
+      position({ id: "second", tokenMint: requiredWellKnownMint("USDY", "mainnet-beta") }),
+    ];
+    const pending = { kind: "pending" };
+    expect(
+      strategyRecordHoldings(strategy(), reads({ positions, refreshing: true }))
+    ).toMatchObject({
+      position: {
+        value: pending,
+        shares: pending,
+        earned: pending,
+        deposited: pending,
+        wallets: [{ value: pending }],
+      },
+    });
+  });
+
   it("keeps each wallet's place while balances refresh", () => {
     const positions = [
       position({ id: "small", custodyWalletId: "wallet-small", tokenValue: "50" }),

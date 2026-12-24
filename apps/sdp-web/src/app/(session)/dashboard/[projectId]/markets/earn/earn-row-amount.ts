@@ -1,8 +1,9 @@
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { isIntlDecimalLiteral } from "@/lib/token-amount-format";
 import { earnUnbrokenDetailLine, formatEarnAmount, tokenSymbol } from "./earn-format";
-import { type EarnUnit, isWellKnownUsdStableMint } from "./earn-unit";
+import type { EarnUnit } from "./earn-unit";
 
 /** An amount in a table row: the figure, and the line under it where there is more to say. */
 export interface EarnAmountDisplay {

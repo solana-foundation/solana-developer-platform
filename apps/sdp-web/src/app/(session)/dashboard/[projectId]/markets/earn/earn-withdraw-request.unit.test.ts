@@ -60,12 +60,12 @@ describe("earnWithdrawLimit", () => {
     {
       name: "with no token value it counts in shares, only the free ones",
       position: { tokenMint: TOKEN, shares: "3", withdrawableShares: "1" },
-      expected: { unit: "shares", mint: undefined, free: "1", freeIsAll: false, freeShares: "1" },
+      expected: { unit: "shares", free: "1", freeIsAll: false, freeShares: "1" },
     },
     {
       name: "with no token value and every share free, Max is the whole position",
       position: { tokenMint: TOKEN, shares: "3", withdrawableShares: "3" },
-      expected: { unit: "shares", mint: undefined, free: "3", freeIsAll: true, freeShares: "3" },
+      expected: { unit: "shares", free: "3", freeIsAll: true, freeShares: "3" },
     },
     {
       name: "with every share free it takes the whole token value",
@@ -122,17 +122,16 @@ describe("earnWithdrawLimit", () => {
 });
 
 describe("earnWithdrawMax", () => {
-  const limit = (changes: Partial<EarnWithdrawLimit>): EarnWithdrawLimit => ({
+  const limit: EarnWithdrawLimit = {
     unit: "token",
     mint: TOKEN,
     free: "10.00",
     freeIsAll: true,
     freeShares: "3",
-    ...changes,
-  });
+  };
 
   it("asks for the whole position while every share is free", () => {
-    expect(earnWithdrawMax(limit({}))).toStrictEqual({
+    expect(earnWithdrawMax(limit)).toStrictEqual({
       amount: "10.00",
       max: { kind: "all", shares: "3" },
     });
@@ -140,26 +139,35 @@ describe("earnWithdrawMax", () => {
 
   it("asks for exactly the free shares while some are locked", () => {
     expect(
-      earnWithdrawMax(limit({ free: "3.33", freeIsAll: false, freeShares: "1" }))
+      earnWithdrawMax({ ...limit, free: "3.33", freeIsAll: false, freeShares: "1" })
     ).toStrictEqual({ amount: "3.33", max: { kind: "shares", shares: "1" } });
   });
 
   it("offers no Max for a token amount whose free shares didn't read", () => {
     expect(
-      earnWithdrawMax(limit({ free: "3.33", freeIsAll: false, freeShares: undefined }))
+      earnWithdrawMax({ ...limit, free: "3.33", freeIsAll: false, freeShares: undefined })
     ).toBeUndefined();
   });
 
   it("sends a Redeem's amount as shown", () => {
     expect(
-      earnWithdrawMax(
-        limit({ unit: "intermediate", mint: INTERMEDIATE, free: "4", freeIsAll: false })
-      )
+      earnWithdrawMax({
+        unit: "intermediate",
+        mint: INTERMEDIATE,
+        free: "4",
+        freeIsAll: false,
+        freeShares: undefined,
+      })
     ).toStrictEqual({ amount: "4", max: undefined });
   });
 
   it("sends free shares as shown, and the whole position once every share is free", () => {
-    const shares = limit({ unit: "shares", mint: undefined, free: "1", freeShares: "1" });
+    const shares: EarnWithdrawLimit = {
+      unit: "shares",
+      free: "1",
+      freeIsAll: true,
+      freeShares: "1",
+    };
     expect(earnWithdrawMax({ ...shares, freeIsAll: false })).toStrictEqual({
       amount: "1",
       max: { kind: "shares", shares: "1" },
@@ -171,10 +179,10 @@ describe("earnWithdrawMax", () => {
   });
 
   it("offers no Max while what is free is unread, zero or not a decimal", () => {
-    expect(earnWithdrawMax(limit({ free: undefined }))).toBeUndefined();
-    expect(earnWithdrawMax(limit({ free: "0" }))).toBeUndefined();
-    expect(earnWithdrawMax(limit({ free: "0.00" }))).toBeUndefined();
-    expect(earnWithdrawMax(limit({ free: "ten" }))).toBeUndefined();
+    expect(earnWithdrawMax({ ...limit, free: undefined })).toBeUndefined();
+    expect(earnWithdrawMax({ ...limit, free: "0" })).toBeUndefined();
+    expect(earnWithdrawMax({ ...limit, free: "0.00" })).toBeUndefined();
+    expect(earnWithdrawMax({ ...limit, free: "ten" })).toBeUndefined();
   });
 });
 

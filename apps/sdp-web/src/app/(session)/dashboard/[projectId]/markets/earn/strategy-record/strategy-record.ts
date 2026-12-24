@@ -548,8 +548,9 @@ function ledgerFigures(
   open: readonly StrategyRecordPositionInput[],
   unit: EarnUnit | undefined
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
-  if (reads.positionsError || unit === undefined) return { earned: UNREAD, deposited: UNREAD };
+  if (reads.positionsError) return { earned: UNREAD, deposited: UNREAD };
   if (reads.refreshing) return { earned: PENDING, deposited: PENDING };
+  if (unit === undefined) return { earned: UNREAD, deposited: UNREAD };
   const total = strategyLedgerTotal(reads.summary, strategy, open);
   const costBasis = total?.costBasis ?? withheldCostBasis(reads, open);
   const key = earnStrategyReferenceKey(strategy.provider, strategy.providerReference);
@@ -593,27 +594,24 @@ export function strategyRecordHoldings(
     (position) => inStrategy(strategy, position) && isOpenVaultPosition(position)
   );
   const position = strategyPositionValue(strategy, open, reads.unrecordedShareMints);
-  const witnessed = position.unrecorded === true && reads.unrecordedShareMints !== undefined;
-  if (position.count === 0 && !witnessed) {
-    if (reads.unrecordedShareMints === undefined) {
-      return reads.witnessPending ? { kind: "loading" } : { kind: "failed" };
-    }
-    return { kind: "none" };
+  if (position.kind === "none") return { kind: "none" };
+  if (position.count === 0 && reads.unrecordedShareMints === undefined) {
+    return reads.witnessPending ? { kind: "loading" } : { kind: "failed" };
   }
 
   // A missing value can still have a known unit for the ledger.
-  const unit = position.unit ?? strategyHoldingUnit(open);
+  const unit = strategyHoldingUnit(open);
+  const unrecorded = position.kind === "unrecorded";
   // Value and shares wait together: while balances settle, or while the witness still reads.
-  const pending = reads.refreshing || (position.unrecorded && reads.witnessPending);
+  const pending = reads.refreshing || (unrecorded && reads.witnessPending);
   let value: RecordFigure<string> = UNREAD;
   if (pending) value = PENDING;
-  else if (position.awaitsPayout) value = SETTLING;
-  else if (!position.unrecorded && position.value !== undefined) value = figure(position.value);
+  else if (!unrecorded) value = totalFigure(position);
 
   const shareCounts = open.map((held) => held.shares);
   let shares: RecordFigure<string> = UNREAD;
   if (pending) shares = PENDING;
-  else if (!position.unrecorded && shareCounts.every((count) => count !== undefined)) {
+  else if (!unrecorded && shareCounts.every((count) => count !== undefined)) {
     const sum = sumDecimalStrings(shareCounts);
     if (sum !== undefined) shares = figure(sum);
   }
@@ -626,7 +624,7 @@ export function strategyRecordHoldings(
       value,
       shares,
       ...ledgerFigures(reads, strategy, open, unit),
-      wallets: position.unrecorded ? [] : recordWallets(open, byWallet, reads.refreshing),
+      wallets: unrecorded ? [] : recordWallets(open, byWallet, reads.refreshing),
     },
   };
 }

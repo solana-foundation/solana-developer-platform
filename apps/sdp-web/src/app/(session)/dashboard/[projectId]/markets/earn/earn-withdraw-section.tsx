@@ -585,16 +585,19 @@ function EarnWithdrawFromField({
  * by the copy, as the title is), or shares when the value didn't read.
  */
 function limitUnit(limit: EarnWithdrawLimit, t: Translate): string {
-  if (limit.unit === "intermediate") return t("DashboardEarn.parRedemption.intermediateUnit");
-  return limit.mint === undefined ? t("DashboardEarn.core.shareUnit") : tokenSymbol(limit.mint);
+  if (limit.unit === "token") return tokenSymbol(limit.mint);
+  return t(
+    limit.unit === "shares"
+      ? "DashboardEarn.core.shareUnit"
+      : "DashboardEarn.parRedemption.intermediateUnit"
+  );
 }
 
 /** An amount in the limit's unit, as the hint words it. */
 function formatLimitAmount(value: string, limit: EarnWithdrawLimit, locale: string, t: Translate) {
+  if (limit.unit === "token") return formatEarnAmount(value, limit, locale);
   if (limit.unit === "shares") return formatShareAmount(value, locale, t);
-  return limit.unit === "token" && limit.mint !== undefined
-    ? formatEarnAmount(value, { mint: limit.mint }, locale)
-    : formatTokenQuantity(value, locale, limitUnit(limit, t));
+  return formatTokenQuantity(value, locale, limitUnit(limit, t));
 }
 
 /** The line under the amount: why it cannot go through, else what is free and on its way out. */

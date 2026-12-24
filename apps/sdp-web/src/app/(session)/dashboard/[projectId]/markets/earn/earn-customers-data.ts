@@ -1,8 +1,9 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { knownWireDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
 import { formatEarnAmounts, formatUsd } from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
-import { isWellKnownUsdStableMint, sumByUnit } from "./earn-unit";
+import { sumByUnit } from "./earn-unit";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 
 /** Part of what a row holds, in its deposit token. */

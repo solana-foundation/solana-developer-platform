@@ -241,15 +241,13 @@ function HoldingsStrategyRowView({
   const locale = useLocale();
   const { position, strategy } = row;
   const asset = earnStrategyAsset(strategy);
-  const awaitsPayout = position?.awaitsPayout === true;
+  const known = position?.kind === "known" ? position : undefined;
   const unavailable =
-    position === undefined ||
-    position.unrecorded === true ||
-    (position.count > 0 && position.value === undefined && !awaitsPayout);
+    position === undefined || position.kind === "unread" || position.kind === "unrecorded";
   let held: ReactNode;
   if (holdingsLoading) {
     held = <BalanceRefreshing className="ml-auto h-3.5 w-16" />;
-  } else if (awaitsPayout) {
+  } else if (position?.kind === "awaitsPayout") {
     held = (
       <span className="block whitespace-normal text-tertiary">
         {t("DashboardMarkets.treasury.positionPendingUnpriced")}
@@ -258,7 +256,7 @@ function HoldingsStrategyRowView({
   } else {
     held = (
       <EarnRowAmount
-        amount={earnRowAmount(position?.value, position?.unit, {
+        amount={earnRowAmount(known?.value, known?.unit, {
           locale,
           markMint: asset?.mint,
           t,

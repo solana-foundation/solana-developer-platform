@@ -29,6 +29,7 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
 import { resolveDocsUrl } from "@/lib/docs-url";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useCopy } from "@/lib/use-copy";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useEarnStrategies } from "./earn-data";
@@ -450,6 +451,8 @@ function ExamplePreview({
   const earnings = estimatePreviewEarnings(rate, apy);
   const balance =
     earnings === undefined ? SAMPLE_DEPOSIT : addDecimalAmounts(SAMPLE_DEPOSIT, earnings);
+  const sampleAmount = (value: string) =>
+    asset ? formatEarnAmount(value, asset, locale) : formatListTokenAmount(value, locale);
   const annualRate =
     apy === "—"
       ? t("DashboardMarkets.embeddedYield.valueUnavailable")
@@ -495,7 +498,7 @@ function ExamplePreview({
               )}
             </p>
             <p className="text-heading text-primary tabular-nums">
-              {afterDeposit ? formatEarnAmount(balance, asset ?? "USD", locale) : annualRate}
+              {afterDeposit ? sampleAmount(balance) : annualRate}
             </p>
             {afterDeposit ? (
               <p className="text-meta text-secondary tabular-nums">
@@ -503,7 +506,7 @@ function ExamplePreview({
                   ? t("DashboardMarkets.embeddedYield.embedEarningsUnavailable")
                   : t("DashboardMarkets.embeddedYield.embedEstimatedEarnings", {
                       apy,
-                      earnings: formatEarnAmount(earnings, asset ?? "USD", locale),
+                      earnings: sampleAmount(earnings),
                     })}
               </p>
             ) : (

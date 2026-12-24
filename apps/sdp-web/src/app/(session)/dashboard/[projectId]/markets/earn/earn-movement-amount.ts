@@ -1,3 +1,4 @@
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import {
   type EarnMovement,
   formatMovementTickerAmount,
@@ -13,7 +14,6 @@ import {
   earnAmountNote,
   earnRowAmount,
 } from "./earn-row-amount";
-import { isWellKnownUsdStableMint } from "./earn-unit";
 
 /** A withdrawal still on its way out: what it is set to pay, or what was asked where none says. */
 function pendingPayoutAmount(
@@ -64,7 +64,7 @@ export function earnMovementAmount(
       sign: movementAmountSign(operation),
     });
   }
-  // The movement names what no token can: shares, every holding, or an intermediate like wYLDS.
+  // Any token that is not a USD stablecoin, or no token amount at all: shares, or every holding.
   return {
     figure: formatMovementTickerAmount(operation, locale, t),
     note: earnAmountNote(amount && t("DashboardEarn.activity.noUsdPrice"), certainty),

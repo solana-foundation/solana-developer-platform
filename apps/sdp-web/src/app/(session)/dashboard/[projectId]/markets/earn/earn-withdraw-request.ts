@@ -47,10 +47,7 @@ export const earnWithdrawUnitSchema = z.enum(["token", "shares", "intermediate"]
 export type EarnWithdrawUnit = z.infer<typeof earnWithdrawUnitSchema>;
 
 /** What a withdrawal's amount is counted in (`EarnWithdrawUnit`), and how much is free now. */
-export interface EarnWithdrawLimit {
-  readonly unit: EarnWithdrawUnit;
-  /** The mint the amount is in; undefined for shares. */
-  readonly mint: string | undefined;
+export type EarnWithdrawLimit = {
   /** Free to withdraw now, in the unit; undefined when the read didn't say. */
   readonly free: string | undefined;
   /**
@@ -60,7 +57,12 @@ export interface EarnWithdrawLimit {
   readonly freeIsAll: boolean;
   /** The shares free now (`withdrawableShares`), which Max asks for while some are locked. */
   readonly freeShares: string | undefined;
-}
+} & (
+  | { readonly unit: "token"; readonly mint: string }
+  | { readonly unit: "shares"; readonly mint?: undefined }
+  /** No mint once the position holds nothing to redeem. */
+  | { readonly unit: "intermediate"; readonly mint: string | undefined }
+);
 
 /**
  * What Max asks SDP for, beside the amount it shows: the whole position while every share is
@@ -127,7 +129,6 @@ export function earnWithdrawLimit(
   if (tokenValue === undefined) {
     return {
       unit: "shares",
-      mint: undefined,
       free: withdrawableShares,
       freeIsAll: allFree,
       freeShares: withdrawableShares,
@@ -170,13 +171,10 @@ export function earnWithdrawLimitIn(
   tokenMint: string
 ): EarnWithdrawLimit {
   if (unit === limit.unit) return limit;
-  return {
-    unit,
-    mint: unit === "token" ? tokenMint : undefined,
-    free: undefined,
-    freeIsAll: false,
-    freeShares: undefined,
-  };
+  const unread = { free: undefined, freeIsAll: false, freeShares: undefined };
+  return unit === "token"
+    ? { ...unread, unit, mint: tokenMint }
+    : { ...unread, unit, mint: undefined };
 }
 
 /**

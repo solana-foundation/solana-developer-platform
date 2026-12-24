@@ -6,7 +6,11 @@ import {
 } from "@sdp/types/earn-composition";
 import type { OperationIntent, OperationStatus } from "@sdp/types/operations";
 import type { EarnProviderId } from "@sdp/types/provider-access";
-import { SOLANA_CLUSTER_LABELS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import {
+  isWellKnownUsdStableMint,
+  SOLANA_CLUSTER_LABELS,
+  WELL_KNOWN_TOKEN_BY_MINT,
+} from "@sdp/types/well-known-tokens";
 import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
@@ -22,7 +26,7 @@ import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
-import { type EarnUnit, type EarnUnitTotal, isWellKnownUsdStableMint } from "./earn-unit";
+import type { EarnUnit, EarnUnitTotal } from "./earn-unit";
 import { strategyDetailsCopy } from "./strategy-details-copy";
 
 /**
@@ -98,7 +102,8 @@ export function formatEarnAmount(
 }
 
 /**
- * An amount that names its token, for a line with no token mark: dollars, then the ticker.
+ * An amount that names its token, for a line with no token mark: a USD stablecoin in dollars with
+ * its ticker, any other token in its own units.
  *
  * @param amount - The token's mint and its decimal amount.
  * @param locale - The viewer's locale.
@@ -108,6 +113,7 @@ export function formatEarnAmount(
  * @example
  * ```ts
  * formatTickerAmount({ mint: USDC_MINT, value: "24180" }, "en-US"); // "$24,180.00 USDC"
+ * formatTickerAmount({ mint: USDY_MINT, value: "12" }, "en-US"); // "12.00 USDY"
  * ```
  */
 export function formatTickerAmount(
@@ -119,9 +125,14 @@ export function formatTickerAmount(
   return isWellKnownUsdStableMint(amount.mint) ? `${figure} ${tokenSymbol(amount.mint)}` : figure;
 }
 
+/** Parts as one line that never breaks inside a part, only at the separator's own space. */
+function joinWhole(parts: readonly string[], separator: string): string {
+  return parts.map((part) => part.replaceAll(" ", "\u00a0")).join(separator);
+}
+
 /** Amounts as one phrase, which a narrow line breaks only between them. */
 export function joinAmounts(amounts: readonly string[]): string {
-  return amounts.map((amount) => amount.replaceAll(" ", "\u00a0")).join(", ");
+  return joinWhole(amounts, ", ");
 }
 
 /**
@@ -262,7 +273,7 @@ export function earnDetailLine(parts: readonly string[]): string {
 
 /** `earnDetailLine` with each part kept whole: a narrow line breaks only after a dot. */
 export function earnUnbrokenDetailLine(parts: readonly string[]): string {
-  return parts.map((part) => part.replaceAll(" ", "\u00a0")).join("\u00a0· ");
+  return joinWhole(parts, "\u00a0· ");
 }
 
 export function tokenSymbol(mint: string): string {
@@ -332,11 +343,13 @@ export function formatShareAmount(
 
 /**
  * A withdrawal's amount asked in a token, as its section counts it: the par intermediate as wYLDS,
- * which the token list doesn't name, any other mint in dollars with its symbol.
+ * which the token list doesn't name, a USD stablecoin in dollars with its ticker, any other token
+ * in its own units.
  *
  * @param amount - The intent's token or intermediate amount.
  * @param locale - The viewer's locale.
  * @param t - The translator.
+ * @param precision - The digits it shows.
  * @returns The amount with its unit.
  */
 export function formatAskedWithdrawal(
@@ -444,22 +457,6 @@ export function formatDurationSeconds(seconds: number, locale: string): string |
     unit: units.unit,
     unitDisplay: "long",
   }).format(seconds / units.divisor);
-}
-
-/** Format Unix epoch seconds only when JavaScript can represent the resulting date. */
-export function formatEpochSeconds(
-  value: string | null | undefined,
-  locale: string
-): string | undefined {
-  if (value === undefined || value === null || !/^\d+$/.test(value)) return undefined;
-  const seconds = Number(value);
-  if (!Number.isSafeInteger(seconds)) return undefined;
-  const date = new Date(seconds * 1_000);
-  if (!Number.isFinite(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
 }
 
 /**

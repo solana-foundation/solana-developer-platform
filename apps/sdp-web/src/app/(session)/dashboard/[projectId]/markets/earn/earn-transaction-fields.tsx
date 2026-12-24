@@ -1,5 +1,6 @@
 "use client";
 
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { Input } from "@sdp/ui/input";
@@ -15,7 +16,6 @@ import {
   type EarnSlippageRange,
   earnSlippageBps,
 } from "./earn-slippage";
-import { isWellKnownUsdStableMint } from "./earn-unit";
 
 /**
  * The fields an Earn action section is built from. Each takes plain props and knows nothing of

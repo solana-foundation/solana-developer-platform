@@ -4,6 +4,7 @@ import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import {
@@ -11,7 +12,6 @@ import {
   earnCustodyStrategiesInFlight,
   isPendingExit,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
-import { isWellKnownUsdStableMint } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
 import { useEarnOperationStatusChanges } from "@/lib/earn-operation-status-changes";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";

@@ -25,19 +25,15 @@ import { isDecimalString } from "@sdp/solana/amount";
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
-function formatter(
-  locale: string | undefined,
-  maximumFractionDigits: number,
-  minimumFractionDigits: number,
-  roundingMode: Intl.NumberFormatOptions["roundingMode"]
-): Intl.NumberFormat {
-  const key = `${locale}|${maximumFractionDigits}|${minimumFractionDigits}|${roundingMode}`;
+/** Every rule cuts and shows at least two places; only the most it shows differs. */
+function formatter(locale: string | undefined, maximumFractionDigits: number): Intl.NumberFormat {
+  const key = `${locale}|${maximumFractionDigits}`;
   let found = formatters.get(key);
   if (!found) {
     found = new Intl.NumberFormat(locale, {
       maximumFractionDigits,
-      minimumFractionDigits,
-      roundingMode,
+      minimumFractionDigits: 2,
+      roundingMode: "trunc",
     });
     formatters.set(key, found);
   }
@@ -50,24 +46,6 @@ function formatter(
  */
 export function isIntlDecimalLiteral(value: string): value is Intl.StringNumericLiteral {
   return isDecimalString(value);
-}
-
-/**
- * An unsigned decimal string with the locale's grouping, cut to `maximumFractionDigits`.
- *
- * @returns The formatted amount, or undefined when `value` is not an unsigned decimal.
- */
-export function formatUnsignedDecimal(
-  value: string,
-  locale: string | undefined,
-  maximumFractionDigits: number,
-  minimumFractionDigits: number,
-  roundingMode: Intl.NumberFormatOptions["roundingMode"] = "trunc"
-): string | undefined {
-  if (!isIntlDecimalLiteral(value)) return undefined;
-  return formatter(locale, maximumFractionDigits, minimumFractionDigits, roundingMode).format(
-    value
-  );
 }
 
 /**
@@ -99,7 +77,7 @@ export function formatListTokenAmount(
   }
   const [whole = "", fraction = ""] = unsigned.split(".");
   const below = !/[1-9]/.test(whole) && fraction.startsWith("00") && /[1-9]/.test(fraction);
-  const amount = formatter(locale, 2, 2, "trunc").format(below ? "0.01" : unsigned);
+  const amount = formatter(locale, 2).format(below ? "0.01" : unsigned);
   const shown = `${sign}${below ? "<" : ""}${amount}`;
   return unit ? `${shown} ${unit}` : shown;
 }
@@ -140,7 +118,7 @@ export function formatReviewTokenAmount(
     wholeDigits > 0
       ? Math.max(2, REVIEW_SIGNIFICANT_DIGITS - wholeDigits)
       : leadingZeros + REVIEW_SIGNIFICANT_DIGITS;
-  const amount = formatter(locale, Math.min(places, 100), 2, "trunc").format(unsigned);
+  const amount = formatter(locale, Math.min(places, 100)).format(unsigned);
   const shown = `${sign}${amount}`;
   return unit ? `${shown} ${unit}` : shown;
 }
@@ -171,6 +149,6 @@ export function formatExactAmount(
   const unsigned = sign ? trimmed.slice(1) : trimmed;
   if (!isIntlDecimalLiteral(unsigned)) return formatListTokenAmount(value, locale, unit);
   const places = Math.min(Math.max(2, unsigned.split(".")[1]?.length ?? 0), 100);
-  const shown = `${sign}${formatter(locale, places, 2, "trunc").format(unsigned)}`;
+  const shown = `${sign}${formatter(locale, places).format(unsigned)}`;
   return unit ? `${shown} ${unit}` : shown;
 }
