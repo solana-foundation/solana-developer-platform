@@ -129,7 +129,7 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
 }
 
 export const preparationRefusals =
-  " `insufficient_sol` identifies `details.payer`. Show `error.message` for [`provider_refused`](/docs/earn/api-overview#preparation-errors).";
+  " For other refusals, look up `error.details.reason` in [preparation errors](/docs/earn/api-overview#preparation-errors), or show `error.message`.";
 
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
 export function earnErrorResponses(
@@ -137,7 +137,10 @@ export function earnErrorResponses(
   path: keyof typeof fieldExamples,
   quota?: EarnQuota
 ) {
-  const responses = errorResponses(errorResponseSchema, codes);
+  const responses = errorResponses(errorResponseSchema, codes, {
+    413: "The request body exceeds 1 MiB.",
+    422: "For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.",
+  });
   if (codes.includes(400)) {
     const { reason, message } = fieldExamples[path];
     responses[400] = {

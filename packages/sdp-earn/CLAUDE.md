@@ -554,7 +554,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   Mutable provider identity, destination and amount reports remain retryable and
   emit warnings. Only finalized chain contradictions create durable holds.
   Missing RPC metadata or owner attribution remains unknown; complete metadata
-  with no owner credit is a conflict. Health counts holds outside poll/delivery lag.
+  with no owner credit is a conflict. Health counts holds outside poll/delivery
+  lag and unreported orders outside delivery lag.
 
 - SDK-free `buildSwapLegWithFloor` (`@sdp/earn/swap-floor`) owns the shared
   threshold proof and at most one zero-tolerance retry for Ondo/Hastra. Adapters

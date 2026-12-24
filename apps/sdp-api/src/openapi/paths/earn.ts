@@ -1,7 +1,9 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
+import { customerTotalsSchema } from "@sdp/types/earn-core";
 import { z } from "zod";
 import { errorResponseSchema, successResponseSchema } from "@/openapi/schemas/base";
 import { updateCustomerReferenceSchema } from "@/routes/earn/customer-reference/schemas";
+import { customerTotalsQuerySchema } from "@/routes/earn/customer-totals/schemas";
 import { registerEarnCorePaths } from "./earn-core";
 import { registerEarnDepositEligibilityPath } from "./earn-deposit-eligibility";
 import { EARN_GROUPS } from "./earn-groups";
@@ -32,7 +34,28 @@ export function registerEarnPaths(registry: OpenAPIRegistry) {
         description: "Saved customer reference.",
         content: jsonContent(successResponseSchema(z.object({ reference: z.string() }))),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 413, 422, 500, 503], {
+        404: "This project has no Earn customer with that wallet address.",
+      }),
+    },
+  });
+  registry.registerPath({
+    method: "get",
+    path: "/v1/earn/customer-totals",
+    operationId: "getEarnCustomerTotals",
+    tags: ["Earn"],
+    [DOCS_GROUP]: EARN_GROUPS.customers,
+    summary: "Get customer totals for a period",
+    description:
+      "Dashboard only. Requires earn.read for this project. Totals the customer deposits, withdrawals and network fees SDP records over whole UTC days. Omit both dates for all time.",
+    security: [{ clerkBearerAuth: [] }],
+    request: { query: customerTotalsQuerySchema },
+    responses: {
+      200: {
+        description: "Totals for the period, with counts of what they leave out.",
+        content: jsonContent(successResponseSchema(customerTotalsSchema)),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 500, 503]),
     },
   });
 }

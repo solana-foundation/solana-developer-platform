@@ -125,6 +125,9 @@ export function hasEarnDepositTvl(strategy: {
  *   strategies of shelf providers that are not on the shelf, as
  *   `catalogue_only` (for holdings in a removed vault). It reads this list
  *   too; it never makes anything depositable.
+ * - Only listed strategies alert on an APY or TVL anomaly
+ *   (`apps/sdp-api/src/services/earn/catalogue-anomaly.ts`). Taking one off
+ *   the list silences its alert, even while customers still hold it.
  */
 export type EarnShelf = {
   readonly [Cluster in SolanaCluster]: {

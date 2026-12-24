@@ -8,8 +8,14 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { type FetchedTransaction, getTransaction, tokenBalanceEvidence } from "@sdp/rpc/solana";
 import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
-import type { EarnProviderSettlement } from "@sdp/types/earn-provider-orders";
+import {
+  EARN_DELIVERY_INVESTIGATION_SECONDS,
+  type EarnProviderSettlement,
+  type EarnProviderSettlementObservation,
+  providerReportStatusFromData,
+} from "@sdp/types/earn-provider-orders";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -123,13 +129,12 @@ export async function reconcileEarnProviderOrders(env: Env): Promise<void> {
   const ledger = createPostgresEarnMovementsRepository(getDb(env));
   const failures: Error[] = [];
   // Claim only the item about to be processed. A stalled provider cannot consume
-  // another item's lease; crashes retry after one minute with no signing or sending.
+  // another item's lease; crashes retry at the next check with no signing or sending.
   for (let count = 0; count < 128; count++) {
     const [movement] = await ledger.claimProviderOrderMovements({
       environment,
       providers: [...clients.keys()],
       limit: 1,
-      retryBefore: new Date(Date.now() - 60_000).toISOString(),
     });
     if (movement === undefined) break;
     try {
@@ -211,6 +216,7 @@ async function reconcileProviderOrder(
       },
       "Earn provider order is not ready for settlement"
     );
+  await recordProviderReport(ledger, movement, candidate.observation);
   if (candidate.phase === "recovery_required")
     getLogger().warn(
       {
@@ -264,6 +270,48 @@ async function reconcileProviderOrder(
       ? { sharesOut: evidence.amount }
       : { tokenAmountSettled: evidence.amount }),
   });
+}
+
+/**
+ * The status follows the provider's latest answer. A 404 more than a day after the source
+ * transaction finalized makes an order `unreported`, even if an earlier lookup found it, and
+ * any other answer makes it `expected`. A 403 is SDP's own access failing, which has to stay
+ * overdue. The status decides nothing about settlement.
+ */
+async function recordProviderReport(
+  ledger: EarnMovementsRepository,
+  movement: EarnMovementRow,
+  observation: EarnProviderSettlementObservation | undefined
+): Promise<void> {
+  const missing = observation?.reason === "not_visible" && observation.httpStatus === 404;
+  const status = missing && isDeliveryOverdue(movement) ? "unreported" : "expected";
+  if (status === providerReportStatusFromData(movement.provider_data)) return;
+  const { environment } = currentClusterScope();
+  const recorded = await ledger.transitionProviderReport({
+    movementId: movement.id,
+    organizationId: movement.organization_id,
+    projectId: movement.project_id,
+    environment,
+    report: { status, changedAt: new Date().toISOString() },
+  });
+  if (recorded !== null && status === "unreported")
+    getLogger().warn(
+      {
+        movementId: movement.id,
+        provider: movement.provider,
+        environment,
+        event: "earn_provider_order_unreported",
+      },
+      "Earn provider has not reported an order a day after its source transaction"
+    );
+}
+
+/** An unreadable finality time is never overdue here; the health snapshot reports it. */
+function isDeliveryOverdue(movement: EarnMovementRow): boolean {
+  if (movement.chain_finalized_at === null) return false;
+  const dueAt =
+    parseStoredTimestamp(movement.chain_finalized_at) + EARN_DELIVERY_INVESTIGATION_SECONDS * 1_000;
+  return dueAt <= Date.now();
 }
 
 function settlementClient(env: Env, provider: string): EarnProviderSettlementProvider | null {

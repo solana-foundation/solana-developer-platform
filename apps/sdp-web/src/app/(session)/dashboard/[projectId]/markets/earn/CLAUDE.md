@@ -27,7 +27,8 @@ program creation and allocation configuration.
 ## Customers tab
 
 Customers refreshes one project-scoped position summary from the tab row's
-read stamp, and `earn-customers-data.ts` derives every view from it. A row
+read stamp, and `earn-customers-data.ts` derives the readings and both lists
+from it. A row
 holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
 Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
 USD stablecoin holdings added up and other currencies left out, Held saying so
@@ -43,6 +44,21 @@ total that includes one reads Could not read, never a short sum. An open
 strategy lists its five largest wallets: Show all filters By wallet to it, and
 Open the strategy links to its record.
 
+Deposits, withdrawals and fees (`customer-totals.tsx`) is the one block with a
+read of its own (`useEarnCustomerTotals`, database only), keyed by its days, so
+new dates never re-read positions; the read stamp refreshes both. Its period is
+`?from=` and `?to=` (`customer-totals-period.ts`): a preset by name (`from=90d`,
+`from=all`, neither param for the last 30 days) or UTC days. The dates change
+nothing outside the block, and the wallet status filter changes nothing in it.
+It turns off `keepPreviousData`, so one period's figures never stand in for
+another's, and its rows and note keep their height while a period loads or
+fails. A quoted fee is labelled and never added to a recorded one, and the note
+counts what the sums leave out. It shows no earnings for a period: SDP keeps no
+balance history. Before a project has a customer it shows only once a network
+fee was charged (`CustomerTotalsWithoutCustomers`), because a first deposit that
+fails on chain still pays one. A failed refresh keeps the last all-time result
+for this decision. Without a result, show the error through retries.
+
 ## Strategies tab
 
 `holdings-workspace-content.tsx` draws the readings, Needs action, Active
@@ -55,16 +71,16 @@ leaves it, and Active positions keeps its loading rows so an off-shelf holding
 never shows there first. The supported stablecoin total uses the same funding mints
 as the deposit picker for the project's own shelf. A strategy takes its
 deposit mint and can accept funding swaps on mainnet if deposits settle
-atomically. The total appears after discovery. A position's status is its
-newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
-as a word and its reason, or how much a pending withdrawal has pending. The
-reason comes from `earnInFlightReasonKey`, which Activity reads too, so while SDP
-checks how a request closed both say Checking outcome. While a
-withdrawal is under way its exit reads Withdraw more, and one that can be
-cancelled reads Cancel alone, since the record it opens has the other verbs (see
-Pending withdrawals). SDP names a deposit's position only once it lands, so a
-queued or unsigned top-up finds its row by wallet and strategy
-(`earnTopUpPosition`). Every
+atomically. The total appears after discovery.
+
+A position shows the word of its newest active movement in the shared feed
+(`earnInFlightMovementByPosition`), else Active. Only an amount its provider has
+yet to pay (`pendingExit`) goes under the word. During a withdrawal the action
+reads Withdraw more. If the user can cancel, the row shows only Cancel. The
+strategy record offers the other actions (see Pending withdrawals).
+
+SDP names a deposit's position only once it lands, so a queued or unsigned
+top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
 Available strategies and Active positions row links to its strategy's record
 (`EarnStrategyRecordRow`: the strategy cell's link covers the row, and controls
 in other cells sit above it with `EARN_ROW_CONTROL`); No longer offered rows
@@ -95,10 +111,9 @@ mark shows USDC; until a payout swap pays, the mark shows the token it leaves,
 so its estimate writes out the one it pays. A withdrawal under way shows what its
 provider is set to pay, marked Estimate (`pendingExitQuote`: the amount observed
 on its request, else the route's quote), or Set when paid over what was requested
-where the provider quotes none. Once it can no longer be paid, or SDP is still
-checking how its request closed, it never shows that estimate
-(`requestPastWaiting`): Amount states what was requested, marked Requested. A row
-SDP is still checking gives Checking outcome as its reason, as the record does.
+where the provider quotes none. Once payment is no longer possible or the
+outcome is uncertain (`requestPastWaiting`), Amount shows the original request
+marked Requested.
 A token with no USD price keeps its own units and says so: SDP records no price
 from the time of a movement, so never value one at today's. Recent activity,
 Needs action and the strategy record keep token amounts
@@ -106,17 +121,27 @@ Needs action and the strategy record keep token amounts
 Only verified deliveries carry a sign. A swap shows the amount deposited
 without implying a wallet debit in that token. An open deposit shows its
 input. A completed movement without a verified amount shows a dash.
-On a phone only Movement and Amount show, so Amount carries the word and the
-whole reason.
-The word comes from the status, route and cancellation SDP projects
-(`earnMovementStatus`), never from which fields are present: work SDP moves
-reads Depositing or Withdrawing, work a provider holds Deposit pending or
-Withdrawal pending. A row still under way opens its review in the workspace's
-one dialog (`EarnMovementReviewDialog`), which shows a withdrawal's cancellation
-while one is under way, so an approval it waits on can be given; an ended one
-opens its transaction's page (`earnRowTarget`), or its strategy's record where
-SDP recorded no movement and a shelf lists it, else stays plain. No row renders
-review UI.
+
+Every surface says where a movement stands in the same word: Activity,
+Strategies, the strategy record, Customers, the review and the toasts
+(`earnMovementStatus`, from the operation's status, route, cancellation and
+provider request state). A list shows the word alone, under Amount on a phone:
+never add a second line, a title or a popover to it. The review adds at most one
+line under the word (`earnStatusNote`): when a withdrawal is payable, what an
+expired one needs, what a cancellation returns, or why it ended. The rows below
+never repeat it. A movement that failed on chain (`failedOnChain`) stores the
+program's own error, an instruction's index and a code, so every surface says
+Rejected on chain and never that message. It still paid the network fee, so copy
+about the money says no funds moved, never that nothing did.
+
+A failed movement, a customer's included, opens `EarnMovementReviewDialog`, the
+one place that says why. So do a cancelled one that carries an error (SDP can
+refuse it after its owner signed) and custody work under way. While a withdrawal
+is being cancelled the dialog shows the cancellation, so the user can approve
+it. Any other recorded movement opens its transaction page, and one SDP recorded
+nothing for opens its strategy (`earnRowTarget`). The dialog's code loads once
+Activity is idle (`preloadEarnReviewWhenIdle`), so it opens with no loading
+dialog first.
 
 Filter (Direction is `kind`, Status the word, Strategy, Wallet) narrows the one
 list (`earn-movement-list.ts`). Never add a search over the rows loaded: it
@@ -292,9 +317,10 @@ the clock):
 Withdrawal expired (`expired_cancelable`, with `sharesRecoverableAfter`),
 Withdrawal pending (from `paymentCanStartAt`), Checking outcome
 (`closed_or_unknown`, or an end its withdrawal has not reached, neither of which
-promises payment or return), Cancelling, then Cancelled. The header cancels a
-lone one; where several can be, each row has its own Cancel. Rows open nothing
-else, since Activity lists the same movements.
+promises payment or return), Cancelling, then Cancelled. Under it go the wallet
+and the one date that matters in that state (`REQUEST_LINES`). The header
+cancels a lone one; where several can be, each row has its own Cancel. Rows open
+nothing else, since Activity lists the same movements.
 
 In Details, Deployed's allocation and Liquidity's redemption schedule
 open in place, Last transaction links to the explorer on the strategy's
@@ -381,9 +407,8 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   advertise `payout-terms` so the API keeps those fields for this tab. Each
   position carries its own suggestion, and switching From clears a chosen
   payout, so one position's payout never rides on another's withdrawal.
-  A failed payout withdrawal's outcome keeps the error's message and, only for
-  an on-chain failure (`TRANSACTION_FAILED`), adds retrying in the deposit
-  token: the vault may have paid under its quote and failed the balance check. A completed payout
+  A payout withdrawal that failed on chain also offers the deposit token
+  instead: the vault may have paid under its quote and failed the balance check. A completed payout
   withdrawal reports `result.settledPayout` as delivered (`deliveredAmount`),
   unknown while it is.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
@@ -414,7 +439,7 @@ strategy's token first. Only preparation simulates the user's actual deposit.
 - Queue acceptance and Solana submission never establish a payout. The
   Activity tab rules above apply to every history surface.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
-  endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
+  endpoints, including single-position reads, and the dashboard-only customer routes. Shared operation proxies live under `api/dashboard/operations`.
   Preserve project, environment, auth and idempotency headers through the seam.
 - `earn-data.ts` supplies shared discovery and position reads. Activity and
   outstanding exits use current operations.
@@ -434,8 +459,10 @@ outlives the section and the page. `EarnSubmissionToasts`, in the dashboard
 shell, mounts one `EarnSubmissionToastWatch` per submission, loaded on first
 use; with none it loads no code and reads nothing. A watch retains the shared
 observer like an open review (`useEarnOperation`), so it adds no read, and keeps
-one sonner toast current by id (`earnSubmissionToast`), worded by
-`earn-section-outcome.ts` from the movement's word, as Activity's. It loads only
+one sonner toast current by id (`earnSubmissionToast`). `earn-section-outcome.ts`
+words it: the movement's word, with its direction where the word has none
+(Deposit expired), over the review's line, else what moves and its strategy
+("100 USDC into Steakhouse USDC"). It loads only
 while SDP's own pipeline moves the work (`isEarnSubmissionMoving`) and the
 observer still watches it (`EARN_OPERATION_WATCH_WINDOW_MS`). Waiting on a
 custody approval (the provider's instructions, its deadline in the viewer's
@@ -444,14 +471,14 @@ settlement, or once the watch goes cold, it says the same in a toast that stays
 until it is updated or closed: sonner never times out or closes a loading toast.
 The review and toast share approval instructions and the HTTPS handoff. A
 browser timer closes the approval at its deadline, even after reads stop.
-A `wait` before dispatch is confirmed, or with an error, shows its reason
-instead of the deposit or payout note, and an error on unfinished work warns
-with its message over that reason, even once reads stop. Otherwise, once the
+An error on unfinished work (`errorUnderWay`) warns with its message over what
+the work waits on, even once reads stop. Otherwise, once the
 observer stops reading the work (three reads omitted it) or its reads fail, a
 toast that names no person's step says what the record does (`refreshFailed`)
-instead of loading. Landed, failed or ended is its last toast, on the toaster's
+instead of loading. Landed, failed, ended or, for a withdrawal, recorded with
+the provider that pays it later is its last toast, on the toaster's
 timer. A cancellation links to its wallet's balance on Strategies with View
-position (`?position=`). Other successes link to the transaction. Leaving the project dismisses it
+position (`?position=`). Other landed or recorded work links to the transaction. Leaving the project dismisses it
 and closing it ends the watch. A shell that unmounts with none mounted again by
 the next task (the tab left every project) closes every followed toast, since no
 watch is left to finish one, while StrictMode's remount keeps them. While its
@@ -510,12 +537,15 @@ redemption reports no settled amount; the wYLDS it left in the wallet comes from
 the live position read.
 Timestamp-only updates must not trigger another balance read.
 
-Render `nextAction` explicitly: `submit`, `sign_transaction`,
-`sign_in_provider`, `wait` or `refresh`. A withdrawal arrives on the API's
+Handle every `nextAction`: `submit`, `sign_transaction`,
+`sign_in_provider`, `wait` or `refresh`. The word already says SDP is moving the
+work, so a `wait` gives its reason only beside an error. A withdrawal arrives on the API's
 route; `earn-withdrawal-routes.tsx` shows it as the review's Route row, copy
 keyed by route id (`core.routes`, `core.routeNotes`), never the API's English
 label. A queue's card and Route row add its `discountBps` and
-`fillWindowSeconds` (`core.routeDiscount`, `core.routeFillWindow`). The review
+`fillWindowSeconds` (`core.routeDiscount`, `core.routeFillWindow`). Once
+submitted, the row drops its timing, which the line under the word gives as a
+date, and an instant route drops the row. The review
 drops `terms.description` where it repeats the route's name, and a cancellation
 says what comes back instead (`earnCancelNote`). For a custody wallet
 (`submit`), "Other ways to withdraw" lists the other open routes.
@@ -562,10 +592,13 @@ row's kind (Withdrawal expired, Deposit failed, Deposit expired)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
 plain rows. Past five rows the footer reads Show all activity, never a count:
 Activity has no Needs action filter. Amounts carry their ticker
-(`formatMovementTickerAmount`), and lines name their wallet
-(`earnMovementWallet`), so the block waits for the wallet list. Waits round to
-the minute or hour (90 minutes reads 2h). The Strategies tab label counts the
-items (`useHeaderTabCount`) while the holdings workspace
+(`formatMovementTickerAmount`). Each line says what to do and names its wallet
+(`earnMovementWallet`), since two wallets can hold the same amount in one
+strategy, so the block waits for the wallet list. A refusal reads as its wallet
+beside the API's own words ("Treasury · Vault deposits are paused"), since
+depositing again may not help.
+Waits round to the minute or hour (90 minutes reads 2h). The Strategies
+tab label counts the items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity; Customers and Integration never read
 the feed and show none. The feed holds the newest page of history and any older
 page a reader loaded, so an older failure appears only once Activity loads its
@@ -585,9 +618,12 @@ change the retained request. Do not prepare another transaction because an RPC
 read is missing or a signature expired. After an accepted submit, refresh stays
 unavailable. Show Cancel only with `canCancel: true` and management authority.
 In the review it discards a preparation or, for async custody, requests
-best-effort cancellation before dispatch or during pending approval. On an
+best-effort cancellation before dispatch or during pending approval. Past the
+preparation it names what it stops, Cancel deposit or Cancel withdrawal, since
+Cancel alone beside Close reads as closing the dialog. On an
 operation that is itself a cancellation it reads Keep withdrawal, which is what
-stopping one does. When `cancelRequestedAt` is set, remove the approval prompt
+stopping one does. When `cancelRequestedAt` is set, remove the approval prompt,
+read Cancelling until the work is sent
 and keep polling the same operation until it ends: it can still settle. Once a
 provider holds the withdrawal, the review links to its Cancel section (see
 Pending withdrawals).
@@ -720,9 +756,6 @@ The stored quote retains `terms.providerFee` and `terms.minimumRemainingShares`.
 Review omits both. Only an explicit zero fee means No fee. A positive estimate
 already factors into shares or proceeds. A partial exit may leave fewer shares
 than the selected route currently accepts. Never resize the withdrawal.
-
-Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
-pulse; provider settlement can take days and stays still.
 
 Keep loading, empty and error states at the ready layout footprint. Long names
 wrap or clamp inside child spans; amounts remain whole. In a `DetailRow`, use

@@ -158,8 +158,18 @@ export async function providerFetchJson<TResponse, TBody = never>(
   url: string,
   init: ProviderRequestInit<TBody>
 ): Promise<TResponse> {
-  const { response, parsed } = await providerFetch(provider, url, init);
+  return readProviderJson(provider, await providerFetch(provider, url, init), init.errorDetails);
+}
 
+/**
+ * Reads an answer `providerFetch` returned, as `providerFetchJson` does, for a
+ * client that first checks the answer's own status.
+ */
+export function readProviderJson<TResponse>(
+  provider: EarnProviderId,
+  { response, parsed }: Pick<ProviderResponse, "response" | "parsed">,
+  errorDetails?: ProviderRequestInit<never>["errorDetails"]
+): TResponse {
   if (!response.ok) {
     // The normalizer is a nicety on an already-failing path: a provider client
     // that mis-reads an unfamiliar body must not turn a clean 409 into an
@@ -168,7 +178,7 @@ export async function providerFetchJson<TResponse, TBody = never>(
     // passing an unscrubbed body fragment through.
     let extra: Record<string, unknown> | undefined;
     try {
-      extra = scrubTelemetry(init.errorDetails?.(parsed, response.status));
+      extra = scrubTelemetry(errorDetails?.(parsed, response.status));
     } catch {
       extra = undefined;
     }

@@ -13,8 +13,11 @@ import {
   EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES,
 } from "@sdp/types/earn";
 import {
+  EARN_PROVIDER_REPORT_TRANSITIONS,
+  type EarnProviderReport,
   type EarnProviderSettlement,
   type EarnProviderSettlementHold,
+  earnProviderReportSchema,
   earnProviderSettlementHoldSchema,
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
@@ -37,6 +40,9 @@ import { conflict, internalError } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
+  EARN_OPEN_PROVIDER_ORDER_SQL,
+  EARN_PROVIDER_ORDER_DUE_AT_SQL,
+  EARN_PROVIDER_REPORT_STATUS_SQL,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
@@ -310,6 +316,8 @@ export interface EarnMovementsRepository {
     tokenMint: string;
     shareMint: string;
     source: { walletId: string } | { ownerAddress: string };
+    /** As in {@link getReadablePositionById}. */
+    includeClosed?: boolean;
   }): Promise<EarnReadablePositionRow | null>;
   /** Vault holdings with live movement evidence, newest first, as a keyset page. */
   listVaultPositions(params: {
@@ -577,24 +585,32 @@ export interface EarnMovementsRepository {
    */
   advanceVaultMovement(input: AdvanceVaultMovementInput): Promise<EarnMovementRow | null>;
   /**
-   * Record irreversible Solana finality for a provider-order leg without
-   * claiming that the provider has economically settled it. Guarded to a
-   * confirmed vault row; null means a concurrent transition won first.
+   * Claim open provider orders due another check, most overdue first: a minute
+   * after the last one, or an hour while the order is `unreported`. An unreadable
+   * last check holds that row and lets the others proceed.
    */
   claimProviderOrderMovements(input: {
     environment: SdpEnvironment;
     providers: readonly string[];
     limit: number;
-    retryBefore: string;
   }): Promise<EarnMovementRow[]>;
   /** Park a confirmed provider obligation without asserting success or nonexecution. */
-  holdProviderOrderMovement(input: {
-    movementId: string;
-    organizationId: string;
-    projectId: string | null;
-    environment: SdpEnvironment;
-    hold: EarnProviderSettlementHold;
-  }): Promise<EarnMovementRow | null>;
+  holdProviderOrderMovement(
+    input: ProviderOrderKey & { hold: EarnProviderSettlementHold }
+  ): Promise<EarnMovementRow | null>;
+  /**
+   * Move an open order's report status from a source its table allows. The order
+   * stays open and settles as before. Null when it settled, was held or already
+   * has the status.
+   */
+  transitionProviderReport(
+    input: ProviderOrderKey & { report: EarnProviderReport }
+  ): Promise<EarnMovementRow | null>;
+  /**
+   * Record irreversible Solana finality for a provider-order leg without
+   * claiming that the provider has economically settled it. Guarded to a
+   * confirmed vault row; null means a concurrent transition won first.
+   */
   recordVaultMovementChainFinalization(input: {
     movementId: string;
     organizationId: string;
@@ -770,10 +786,19 @@ export interface PositionLedgerTotals {
   openWithdrawalRequestCount: number;
   /**
    * Movements and requests that changed at or after `changedSince`, a release
-   * included. Only financial transitions bump `updated_at`; scheduling and
+   * included. Financial transitions bump `updated_at`, as do a provider order's
+   * hold and report status, which change what its operation says; scheduling and
    * polling writes leave it alone.
    */
   recentChangeCount: number;
+}
+
+/** One tenant's provider order, as the settlement writers address it. */
+interface ProviderOrderKey {
+  movementId: string;
+  organizationId: string;
+  projectId: string | null;
+  environment: SdpEnvironment;
 }
 
 interface AdvanceVaultMovementInput {
@@ -1247,6 +1272,34 @@ const POSITION_LIST_READ_SQL = earnTitleListReadSql("earn_positions");
 const POSITION_LIST_COLUMNS_SQL = `${POSITION_LIST_READ_SQL.columns},
   COALESCE(earn_positions.strategy_reference, earn_positions.vault_address) AS strategy_reference`;
 
+/** One open provider order. Binds movement, organization, project and environment. */
+const OPEN_PROVIDER_ORDER_BY_KEY_SQL = `id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
+          AND environment=? AND ${EARN_OPEN_PROVIDER_ORDER_SQL}
+          AND provider_data -> 'providerSettlement' IS NULL`;
+
+/**
+ * What one movement settled, in deposit-token units. An amount SDP never observed adds 0 and counts
+ * as unvalued. Lifetime ledgers and period totals share it, so they value a movement the same way.
+ */
+export const SETTLED_MOVEMENT_SQL = `CASE WHEN direction = 'deposit' AND status = 'finalized'
+         THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
+                          AND deposit_receipt_observed_at IS NULL
+                   THEN 0::numeric ELSE COALESCE(amount_settled, '0')::numeric END
+         ELSE 0::numeric END AS finalized_deposits,
+    CASE WHEN direction = 'deposit' AND status = 'finalized'
+               AND (amount_settled IS NULL OR (
+                 provider = 'kamino' AND execution_model = 'vault_direct'
+                 AND deposit_receipt_observed_at IS NULL))
+         THEN 1 ELSE 0 END AS unvalued_deposit_count,
+    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+         THEN COALESCE(token_amount_settled, '0')::numeric
+         ELSE 0::numeric END AS finalized_withdrawals,
+    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+         THEN 1 ELSE 0 END AS finalized_withdrawal_count,
+    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
+               AND token_amount_settled IS NULL
+         THEN 1 ELSE 0 END AS unvalued_withdrawal_count`;
+
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
     async getMovementById(params) {
@@ -1333,7 +1386,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
            FROM earn_positions
           WHERE organization_id = ? AND environment = ?
             AND provider = ? AND vault_address = ? AND token_mint = ? AND share_mint = ?
-            AND ${sourceClause} AND ${VISIBLE_VAULT_POSITION_SQL}`
+            AND ${sourceClause}
+            AND (${VISIBLE_VAULT_POSITION_SQL}
+              OR (? AND kind = 'vault_direct' AND activated_at IS NOT NULL AND closed_at IS NOT NULL))`
         )
         .bind(
           params.organizationId,
@@ -1342,7 +1397,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.providerReference,
           params.tokenMint,
           params.shareMint,
-          ...sourceValues
+          ...sourceValues,
+          params.includeClosed === true
         )
         .first<EarnReadablePositionRow>();
     },
@@ -1728,24 +1784,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
              SELECT id FROM requested UNION SELECT sibling_id FROM siblings
            ), facts AS (
              SELECT position_id,
-                    CASE WHEN direction = 'deposit' AND status = 'finalized'
-                         THEN CASE WHEN provider = 'kamino' AND execution_model = 'vault_direct'
-                                          AND deposit_receipt_observed_at IS NULL
-                                   THEN 0::numeric ELSE COALESCE(amount_settled, '0')::numeric END
-                         ELSE 0::numeric END AS finalized_deposits,
-                    CASE WHEN direction = 'deposit' AND status = 'finalized'
-                               AND (amount_settled IS NULL OR (
-                                 provider = 'kamino' AND execution_model = 'vault_direct'
-                                 AND deposit_receipt_observed_at IS NULL))
-                         THEN 1 ELSE 0 END AS unvalued_deposit_count,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                         THEN COALESCE(token_amount_settled, '0')::numeric
-                         ELSE 0::numeric END AS finalized_withdrawals,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                         THEN 1 ELSE 0 END AS finalized_withdrawal_count,
-                    CASE WHEN direction = 'withdrawal' AND status = 'finalized'
-                               AND token_amount_settled IS NULL
-                         THEN 1 ELSE 0 END AS unvalued_withdrawal_count,
+                    ${SETTLED_MOVEMENT_SQL},
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
                     0 AS open_withdrawal_request_count,
@@ -2541,16 +2580,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         throw new Error("Invalid provider-order batch limit");
       const rows = await db
         .prepare(`WITH candidates AS (
-        SELECT id FROM earn_movements WHERE execution_model='vault_direct'
-          AND status='confirmed' AND chain_finalized_at IS NOT NULL AND environment=?
-          AND provider=ANY(?::text[])
-          AND provider_data -> 'providerSettlementHold' IS NULL
-          AND (reconciliation_attempted_at IS NULL OR reconciliation_attempted_at < ?)
-        ORDER BY COALESCE(reconciliation_attempted_at,created_at),id
+        SELECT id FROM earn_movements WHERE ${EARN_OPEN_PROVIDER_ORDER_SQL}
+          AND environment=? AND provider=ANY(?::text[])
+          AND (reconciliation_attempted_at IS NULL OR ${EARN_PROVIDER_ORDER_DUE_AT_SQL} <= now())
+        ORDER BY ${EARN_PROVIDER_ORDER_DUE_AT_SQL}, id
         LIMIT ? FOR UPDATE SKIP LOCKED
       ) UPDATE earn_movements m SET reconciliation_attempted_at=sdp_iso_now()
         FROM candidates c WHERE m.id=c.id RETURNING m.*`)
-        .bind(input.environment, [...input.providers], input.retryBefore, input.limit)
+        .bind(input.environment, [...input.providers], input.limit)
         .all<Record<string, unknown>>();
       return rows.results.map(mapMovementRow);
     },
@@ -2561,11 +2598,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(`UPDATE earn_movements
         SET provider_data=jsonb_set(provider_data, '{providerSettlementHold}', ?::jsonb),
             updated_at=sdp_iso_now()
-        WHERE id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
-          AND environment=? AND execution_model='vault_direct'
-          AND status='confirmed' AND chain_finalized_at IS NOT NULL
-          AND provider_data -> 'providerSettlementHold' IS NULL
-          AND provider_data -> 'providerSettlement' IS NULL
+        WHERE ${OPEN_PROVIDER_ORDER_BY_KEY_SQL}
         RETURNING *`)
         .bind(
           JSON.stringify(hold),
@@ -2573,6 +2606,27 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           input.organizationId,
           input.projectId,
           input.environment
+        )
+        .first<Record<string, unknown>>();
+      return row ? mapMovementRow(row) : null;
+    },
+
+    async transitionProviderReport(input) {
+      const report = earnProviderReportSchema.parse(input.report);
+      const row = await db
+        .prepare(`UPDATE earn_movements
+        SET provider_data=jsonb_set(provider_data, '{providerReport}', ?::jsonb),
+            updated_at=sdp_iso_now()
+        WHERE ${OPEN_PROVIDER_ORDER_BY_KEY_SQL}
+          AND ${EARN_PROVIDER_REPORT_STATUS_SQL}=ANY(?::text[])
+        RETURNING *`)
+        .bind(
+          JSON.stringify(report),
+          input.movementId,
+          input.organizationId,
+          input.projectId,
+          input.environment,
+          [...EARN_PROVIDER_REPORT_TRANSITIONS[report.status]]
         )
         .first<Record<string, unknown>>();
       return row ? mapMovementRow(row) : null;

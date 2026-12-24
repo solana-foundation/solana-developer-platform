@@ -68,7 +68,7 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
           capabilities: z.object({
             deposit: z.boolean().openapi({
               description:
-                "Accepts deposits in principle. Preparation checks wallet eligibility, strategy status and available capacity.",
+                "Whether you can deposit. Preparation still checks wallet eligibility, strategy status and capacity.",
             }),
             withdraw: z.boolean(),
             depositEligibilityOnboarding: z
@@ -144,7 +144,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
     .optional()
     .openapi({
       description:
-        "Estimated ownership of this holding. Only verified SDP deposits start a period. Additional observed units are external. Withdrawals split proportionally. Values include intermediate tokens. SDP rounds its share to the deposit token's precision and assigns the remainder to the external balance. `lifetimeEarned` includes prior periods and stays null after an outflow with unknown proceeds. SDP omits attribution during settlement, for a stale balance or when ownership or valuation is unknown.",
+        "SDP's estimate of how much of this holding came from its deposits, including intermediate tokens. Only verified SDP deposits start a period, other units count as external and withdrawals split proportionally. `lifetimeEarned` adds earlier periods and is `null` after an outflow with unknown proceeds. Omitted during settlement, for a stale balance or when ownership or value is unknown.",
     }),
   costBasisKnown: z.boolean().openapi({
     description:
@@ -152,12 +152,12 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. Null for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. If a balance write fails, SDP returns the live balance without `attribution`, sets `costBasis` and `earned` to null and keeps a zero-balance position open for retry. A deposit after a full exit starts a new period.",
+      "Finalized SDP deposits minus their share of payouts since the last full exit, in the deposit token. Can be negative. `null` for incomplete history, pending receipts, unsettled movements, open withdrawals, unreconciled balances or uncertain deposit and payout order. A deposit after a full exit starts a new period.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "Estimated earnings for this period, calculated as `attribution.sdpTokenValue` minus `costBasis`. Can be negative. Null if either value is unknown or a movement settled in the last 30 seconds. An unexplained outflow from a shared holding also makes earnings unknown. A wallet or position detail read or the balance on a withdrawal receipt can reveal the outflow. SDP rejects stale or overlapping balance updates across positions sharing a holding.",
+      "Estimated earnings for this period, `attribution.sdpTokenValue` minus `costBasis`. Can be negative. `null` when either is unknown, when a movement settled in the last 30 seconds, or after an unexplained outflow from a shared holding.",
     example: "0.37",
   }),
 });
@@ -234,10 +234,21 @@ function positionsPageSchema(position: typeof earnCorePositionSchema, dashboard 
         coverage: z.enum(["sdp_tracked_positions", "integrated_catalogue_positions"]),
         discovery: z
           .object({
-            strategyCount: z.number().int().nonnegative(),
-            unavailableStrategyCount: z.number().int().nonnegative(),
+            strategyCount: z
+              .number()
+              .int()
+              .nonnegative()
+              .describe("Strategies SDP checked for holdings."),
+            unavailableStrategyCount: z
+              .number()
+              .int()
+              .nonnegative()
+              .describe(
+                "Strategies SDP couldn't read. A holding there is unknown, not zero, and `summary` leaves it out."
+              ),
           })
-          .optional(),
+          .optional()
+          .describe("Present with `discover=true`."),
       }),
       { example: EARN_POSITIONS_EXAMPLE }
     )

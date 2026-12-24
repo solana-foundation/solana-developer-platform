@@ -1,4 +1,5 @@
 import {
+  supportsDepositEligibility,
   supportsProviderSettlement,
   supportsVaultProviderOrderWithdraw,
 } from "@sdp/earn/capabilities";
@@ -1388,6 +1389,33 @@ describe("custody proposal recovery", () => {
     expect(mocks.eligibility).toHaveBeenCalledOnce();
   });
 
+  it.each(["custody", "wallet"])(
+    "stops a signed %s deposit when WisdomTree pauses the fund",
+    async (signer) => {
+      const client = resolveEarnExecutionClient(env, "wisdomtree", createVaultDeadline());
+      if (!client || !supportsDepositEligibility(client)) throw new Error("Missing deposit check");
+      mocks.eligibility.mockRestore();
+      mocks.resolveClient.mockReturnValue(client);
+      const pause = Object.assign(new Error("Fund is paused"), { code: "DEPOSIT_REFUSED" });
+      vi.spyOn(client, "checkDepositEligibility").mockRejectedValue(pause);
+      if (signer === "custody") {
+        useExistingProposal();
+        mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+      } else {
+        walletBuild();
+        claim.attempt.signedTransaction = signed;
+      }
+      target.provider = "wisdomtree";
+      target.vault_address = WISDOMTREE_FUNDS[0].mint;
+
+      const refusal = { code: "DEPOSIT_REFUSED", message: pause.message };
+      expect(await advance()).toMatchObject({ error: refusal });
+      expect(mocks.restrict).toHaveBeenCalledWith(scope, claim, refusal);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
+
   it("retains an approved signature when issuer eligibility is lost during approval", async () => {
     useExistingProposal();
     target.provider = "wisdomtree";
@@ -2724,6 +2752,46 @@ describe("projected errors and statuses", () => {
       nextAction: { type: "wait", reason: "Provider settlement requires investigation" },
       error: { code: "PROVIDER_SETTLEMENT_MISMATCH" },
       result: { settledAmount: null, settlementOutcome: null },
+    });
+  });
+
+  it("says when the provider has not reported a settling order, unless a hold explains the wait", async () => {
+    movementOperation("confirmed");
+    const settling = {
+      environment: scope.environment,
+      project_id: scope.projectId,
+      position_id: "position",
+      status: "confirmed" as const,
+      signature: transactionSignature,
+      token_amount_settled: null,
+      chain_finalized_at: "2026-12-20T00:00:00.000Z",
+    };
+    const observedAt = "2026-12-21T00:00:00.000Z";
+    const providerReport = { status: "unreported", changedAt: observedAt };
+    mocks.movement.mockResolvedValue({ ...settling, provider_data: { providerReport } });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      status: "settling",
+      nextAction: { type: "wait", reason: "Waiting for the provider to report this order" },
+      error: null,
+      result: { settledAmount: null, settlementOutcome: null },
+    });
+    mocks.movement.mockResolvedValue({
+      ...settling,
+      provider_data: {
+        providerReport,
+        providerSettlementHold: { reason: "identity_mismatch", message: "Conflict", observedAt },
+      },
+    });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      nextAction: { type: "wait", reason: "Provider settlement requires investigation" },
+      error: { code: "PROVIDER_SETTLEMENT_MISMATCH" },
+    });
+    mocks.movement.mockResolvedValue({
+      ...settling,
+      provider_data: { providerReport: { ...providerReport, status: "expected" } },
+    });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      nextAction: { type: "wait", reason: "Waiting for provider settlement" },
     });
   });
 

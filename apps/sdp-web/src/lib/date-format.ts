@@ -17,8 +17,8 @@ const STYLE_OPTIONS = {
   dateTimeWithZone: {
     year: "numeric",
     month: "short",
-    day: "2-digit",
-    hour: "2-digit",
+    day: "numeric",
+    hour: "numeric",
     minute: "2-digit",
     timeZoneName: "short",
   },

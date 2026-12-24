@@ -3148,6 +3148,50 @@ describe("Earn durable recovery health", () => {
     ).toBe(0);
   });
 
+  it("counts an unreported order on its own, and still notices a missed hourly check", async () => {
+    const { movement } = await seedMovement("100", "wisdomtree");
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = sdp_format_timestamp(now() - interval '48 hours'), reconciliation_attempted_at = sdp_format_timestamp(now() - interval '30 minutes') WHERE id = ?",
+      [movement.id]
+    );
+    const unreportedCount = async (environment: SdpEnvironment) =>
+      (await readEarnRecoveryHealth(db, environment)).find(
+        (row) => row.queue === "provider_unreported"
+      )?.held_count;
+    const ledger = createPostgresEarnMovementsRepository(db);
+    const order = {
+      movementId: movement.id,
+      organizationId: ORG,
+      projectId: movement.project_id,
+      environment: "sandbox" as const,
+    };
+    expect(await unreportedCount("sandbox")).toBe(0);
+    expect((await health()).provider_poll).toBeGreaterThan(1_700);
+
+    const changedAt = new Date().toISOString();
+    await ledger.transitionProviderReport({
+      ...order,
+      report: { status: "unreported", changedAt },
+    });
+    expect(await unreportedCount("sandbox")).toBe(1);
+    expect(await unreportedCount("production")).toBe(0);
+    expect(await health()).toMatchObject({
+      provider_poll: 0,
+      provider_delivery: 0,
+      provider_unreported: 0,
+    });
+    await db.execute(
+      "UPDATE earn_movements SET reconciliation_attempted_at = sdp_format_timestamp(now() - interval '2 hours') WHERE id = ?",
+      [movement.id]
+    );
+    expect((await health()).provider_poll).toBeGreaterThan(3_590);
+
+    await ledger.transitionProviderReport({ ...order, report: { status: "expected", changedAt } });
+    expect(await unreportedCount("sandbox")).toBe(0);
+    expect((await health()).provider_delivery).toBeGreaterThan(86_300);
+  });
+
   it("reports persistent missing valuations but quiets after receipt repair", async () => {
     const { movement } = await seedMovement();
     const db = getDb(env);

@@ -33,3 +33,16 @@ not only the original mismatch log. Malformed persisted holds fail loudly;
 they never reopen automatic reconciliation. Mutable issuer reports remain
 retryable; finalized chain contradictions require investigation. Telemetry still
 uses one database round trip and no RPC calls per environment per minute.
+
+If the provider answers that it has no such order (404) more than a day after
+source finality, the order becomes `unreported`. One such answer is enough, even
+after a successful lookup, and the next hourly check corrects it. It logs
+`earn_provider_order_unreported` and moves from `provider_delivery` to
+`provider_unreported`, with the same persistent `held_count`. SDP can't tell
+whether the assets were delivered, so alert on a positive count and ask the
+provider. These orders are checked hourly instead of every minute, and
+`provider_poll` still reports a late check.
+
+Only a 404 from WisdomTree's order lookup does this today. A 403 or a failed
+login is SDP's own access failing, and a Plume 404 means Plume hasn't indexed
+the transaction yet, so those orders stay in `provider_delivery`.

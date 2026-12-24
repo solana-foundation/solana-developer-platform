@@ -171,7 +171,7 @@ describe("credentials section", () => {
     const html = renderManaged(makeLifecycle({}));
 
     expect(html).toContain("····9f2a");
-    expect(html).toContain("In use since Sep 09, 2026");
+    expect(html).toContain("In use since Sep 9, 2026");
     expect(html).not.toContain("Not tracked by SDP");
   });
 

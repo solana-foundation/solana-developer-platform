@@ -3,6 +3,7 @@ import {
   ApiRequestError,
   apiErrorResponse,
   apiSuccessResponse,
+  readBody,
 } from "@server/http";
 import { assertTrustedJsonRequest } from "@server/request-security";
 import { z } from "zod";
@@ -17,7 +18,7 @@ const inputSchema = z.object({
 export async function POST(request: Request) {
   try {
     assertTrustedJsonRequest(request);
-    const input = inputSchema.parse(await request.json());
+    const input = await readBody(request, inputSchema);
     const key = request.headers.get("Idempotency-Key");
     if (!key)
       throw new ApiRequestError(

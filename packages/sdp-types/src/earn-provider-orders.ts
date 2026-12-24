@@ -44,6 +44,34 @@ export const earnProviderSettlementHoldSchema = z.strictObject({
 });
 export type EarnProviderSettlementHold = z.infer<typeof earnProviderSettlementHoldSchema>;
 
+/** How long a delivery without a recorded deadline may take before it is overdue. */
+export const EARN_DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
+
+/**
+ * How an open order stands with its provider.
+ * - `expected`: SDP counts on a delivery, which is overdue after a day.
+ * - `unreported`: the provider's latest answer is a 404, more than a day after the
+ *   source transaction finalized. That claims neither delivery nor failure.
+ */
+export const EARN_PROVIDER_REPORT_STATUSES = ["expected", "unreported"] as const;
+export type EarnProviderReportStatus = (typeof EARN_PROVIDER_REPORT_STATUSES)[number];
+
+/** Where every order starts, before SDP records a change. */
+export const EARN_INITIAL_PROVIDER_REPORT_STATUS = "expected" satisfies EarnProviderReportStatus;
+
+/** Allowed sources by target. */
+export const EARN_PROVIDER_REPORT_TRANSITIONS = {
+  expected: ["unreported"],
+  unreported: ["expected"],
+} as const satisfies Record<EarnProviderReportStatus, readonly EarnProviderReportStatus[]>;
+
+/** Written to the movement's `provider_data.providerReport` on each change. */
+export const earnProviderReportSchema = z.strictObject({
+  status: z.enum(EARN_PROVIDER_REPORT_STATUSES),
+  changedAt: z.iso.datetime(),
+});
+export type EarnProviderReport = z.infer<typeof earnProviderReportSchema>;
+
 /** Provider-read diagnostics carry no credentials or raw response payload. */
 export const earnProviderSettlementObservationSchema = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("not_visible"), httpStatus: z.literal([403, 404]) }),
@@ -63,6 +91,14 @@ export function providerSettlementHoldFromData(
 ): EarnProviderSettlementHold | null {
   if (!Object.hasOwn(data, "providerSettlementHold")) return null;
   return earnProviderSettlementHoldSchema.parse(data.providerSettlementHold);
+}
+
+/** Read an open order's report status from the movement's open provider metadata. */
+export function providerReportStatusFromData(
+  data: Record<string, unknown>
+): EarnProviderReportStatus {
+  if (!Object.hasOwn(data, "providerReport")) return EARN_INITIAL_PROVIDER_REPORT_STATUS;
+  return earnProviderReportSchema.parse(data.providerReport).status;
 }
 
 export const EARN_PROVIDER_REDEMPTION_MODES = ["standard", "instant"] as const;

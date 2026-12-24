@@ -27,15 +27,12 @@ const earnStrategySlippagePolicySchema = z
       description: "Preparation reads a live quote before building this direction.",
     }),
     defaultToleranceBps: z.number().int().openapi({
-      description:
-        "Suggested tolerance in basis points. Core preparation derives the protection floor.",
+      description: "Applied when you omit `slippageBps`, in basis points.",
       example: 50,
     }),
   })
   .openapi({
-    description:
-      "This direction's builder requires a quote-derived protection floor rather than " +
-      "accepting an implicit tolerance.",
+    description: "Preparation sets a minimum from a live quote.",
   });
 
 const earnStrategyWithdrawalSlippagePolicySchema = z
@@ -67,7 +64,7 @@ const earnStrategySchema = z
       example: EARN_EXAMPLE_IDS.strategy,
     }),
     provider: z.string().openapi({
-      description: "Open provider id (e.g. `kamino`, `veda`).",
+      description: "Provider ID, such as `kamino`. New values can appear.",
       example: "kamino",
     }),
     providerReference: z.string().openapi({
@@ -77,9 +74,7 @@ const earnStrategySchema = z
       example: EARN_EXAMPLE_VAULT.providerReference,
     }),
     name: z.string().openapi({
-      description:
-        "Display title. Kamino vaults use a saved title from the provider website when " +
-        "available, otherwise the provider-supplied catalogue name. Titles are not updated automatically.",
+      description: "Display name.",
       example: EARN_EXAMPLE_VAULT.label,
     }),
     sourceKind: z.enum(["defi", "rwa"]).openapi({
@@ -98,15 +93,10 @@ const earnStrategySchema = z
       example: EARN_EXAMPLE_VAULT.shareMint,
     }),
     apyType: z.enum(["variable", "fixed"]),
-    currentApy: z
-      .string()
-      .optional()
-      .openapi({
-        description:
-          'Latest observed APY as a decimal ratio string (`"0.062"` = 6.2%), refreshed about ' +
-          "every five minutes. Absent when the provider reports none.",
-        example: "0.062",
-      }),
+    currentApy: z.string().optional().openapi({
+      description: "Same value as `rate.value`, left out when unknown. Use `rate`.",
+      example: "0.062",
+    }),
     liquidityTerm: z.enum(["instant", "delayed"]),
     redemptionDelayDays: z.number().optional().openapi({
       description: "For `delayed` liquidity: the provider's stated redemption delay.",
@@ -115,7 +105,7 @@ const earnStrategySchema = z
     composition: earnCachedVaultCompositionSchema
       .optional()
       .describe(
-        "Cached actual vault holdings. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
+        "The vault's actual holdings, refreshed about every five minutes. Mainnet Kamino vaults only, after a successful refresh. `asOf` and `fetchedAt` don't change during an outage. Not a quote."
       ),
     riskMetadata: z
       .object({
@@ -194,9 +184,7 @@ export const earnWalletPositionSchema = z
       example: EARN_EXAMPLE_VAULT.providerReference,
     }),
     label: z.string().openapi({
-      description:
-        "Display title. Kamino holdings use a saved website title when available, " +
-        "otherwise the stored position label.",
+      description: "Display name.",
       example: EARN_EXAMPLE_VAULT.label,
     }),
     tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
@@ -254,7 +242,7 @@ const earnWalletTokenTotalSchema = z.object({
   tokenValue: earnLiveDecimalAmountSchema.optional().openapi({
     description:
       "Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` " +
-      "and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any " +
+      "and any `parIntermediate.tokenValue`, valued at par. Absent when any " +
       "contributing position is unavailable, so a partial total never looks complete.",
   }),
 });
@@ -265,9 +253,7 @@ const earnWalletStrategyTotalSchema = z.object({
     example: EARN_EXAMPLE_VAULT.providerReference,
   }),
   label: z.string().openapi({
-    description:
-      "Display title. Kamino holdings use a saved website title when available, " +
-      "otherwise the stored position label.",
+    description: "Display name.",
     example: EARN_EXAMPLE_VAULT.label,
   }),
   ownerAddresses: z.array(earnOwnerAddressSchema).optional().openapi({
