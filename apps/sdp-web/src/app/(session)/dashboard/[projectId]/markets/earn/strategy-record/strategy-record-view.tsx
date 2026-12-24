@@ -4,6 +4,7 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import { LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
@@ -1466,9 +1467,18 @@ function StrategyRecordApyBlock({
 function WalletValue({ value, unit }: Pick<StrategyRecordPosition, "value" | "unit">) {
   const locale = useLocale();
   const amount = amountFigure(value, unit, locale);
-  if (amount.kind === "value") return amount.value;
-  if (amount.kind === "pending") return <RowBalanceRefreshing className="h-3.5 w-20" />;
-  return <MissingFigure figure={amount} />;
+  switch (amount.kind) {
+    case "value":
+      return amount.value;
+    case "pending":
+      return <RowBalanceRefreshing className="h-3.5 w-20" />;
+    case "unread":
+    case "settling":
+    case "unpublished":
+      return <MissingFigure figure={amount} />;
+    default:
+      return assertNever(amount);
+  }
 }
 
 /** Each wallet's part of the position, largest first, when more than one holds it. */

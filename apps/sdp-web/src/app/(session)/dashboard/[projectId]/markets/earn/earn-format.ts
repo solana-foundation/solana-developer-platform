@@ -197,10 +197,11 @@ const US_DOLLARS = { currency: "USD" } as const;
  * @returns The sign: "$" in English, "US$" in Spanish.
  */
 export function dollarSign(locale: string): string {
-  const parts = new Intl.NumberFormat(locale, { style: "currency", ...US_DOLLARS }).formatToParts(
-    0
-  );
-  return parts.find(({ type }) => type === "currency")?.value ?? "$";
+  const sign = new Intl.NumberFormat(locale, { style: "currency", ...US_DOLLARS })
+    .formatToParts(0)
+    .find(({ type }) => type === "currency");
+  if (!sign) throw new Error(`No dollar sign for locale ${locale}`);
+  return sign.value;
 }
 
 /**
