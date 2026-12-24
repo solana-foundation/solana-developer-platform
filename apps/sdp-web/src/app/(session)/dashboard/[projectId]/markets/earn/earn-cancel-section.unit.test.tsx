@@ -139,9 +139,7 @@ describe("Earn cancel section", () => {
     renderCancel(withdrawal);
     // Nothing to fill in: the whole section is drawn, waiting only on SDP's figures.
     expect(screen.getByRole("region", { name: "Cancel withdrawal" })).toBeDefined();
-    expect(
-      screen.getByText("Your shares will return to this position so you can withdraw again.")
-    ).toBeDefined();
+    expect(screen.getByText("Your shares return to this position.")).toBeDefined();
     // What comes back is SDP's to say, so its row holds a place until then.
     expect(rows()).toMatchObject({
       Amount: "100.00 USDC",
@@ -177,7 +175,7 @@ describe("Earn cancel section", () => {
     expect(earnSubmissionsForTest()).toEqual([
       expect.objectContaining({
         operation: submitted,
-        names: { strategy: "Prime USDC", provider: "veda", wallet: "Treasury" },
+        strategy: "Prime USDC",
         moving: true,
       }),
     ]);
@@ -189,9 +187,7 @@ describe("Earn cancel section", () => {
     mocks.cancel.mockResolvedValue(prepared(withdrawal));
     renderCancel(withdrawal, "hastra");
     expect(
-      await screen.findByText(
-        "Your funds will stay in your wallet as wYLDS. You can redeem them for USDC again in a few minutes."
-      )
+      await screen.findByText("You keep wYLDS in your wallet. Redeem it again in a few minutes.")
     ).toBeDefined();
     expect(screen.getByRole("button", { name: /wYLDS.*restore PRIME/ })).toBeTruthy();
     expect(rows()).toMatchObject({ Amount: "100.00 USDC", Wallet: "Treasury" });

@@ -9,7 +9,7 @@ import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
 import { useEarnOperation } from "@/lib/earn-operations";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useCustodyApprovalWindow } from "./earn-custody-approval";
-import { earnDepositOutcome, earnWithdrawOutcome } from "./earn-section-outcome";
+import { earnSubmissionOutcome } from "./earn-section-outcome";
 import {
   type EarnSubmissionToast,
   type EarnSubmissionWatch,
@@ -96,7 +96,7 @@ function showToast(
  * approval closes at its deadline by the browser's clock, which runs on once the reads stop.
  * Leaving the project, or dismissing the toast, ends the watch quietly.
  *
- * @param props.submission - The accepted work and the names its toast uses.
+ * @param props.submission - The accepted work and the strategy its toast names.
  * @param props.projectId - The project the tab shows now.
  */
 export function EarnSubmissionToastWatch({
@@ -123,11 +123,7 @@ export function EarnSubmissionToastWatch({
   );
   const status = useWatchStatus(Boolean(error));
   const observed = operation ?? accepted;
-  const context = { ...submission.names, locale, t };
-  const outcome =
-    accepted.intent.kind === "earn.deposit"
-      ? earnDepositOutcome(observed, context)
-      : earnWithdrawOutcome(observed, context);
+  const outcome = earnSubmissionOutcome(observed, { strategy: submission.strategy, locale, t });
   const approvalWindow = useCustodyApprovalWindow(
     !elsewhere && outcome?.tone === "pending" && observed.nextAction?.type === "sign_in_provider"
       ? observed.nextAction.expiresAt

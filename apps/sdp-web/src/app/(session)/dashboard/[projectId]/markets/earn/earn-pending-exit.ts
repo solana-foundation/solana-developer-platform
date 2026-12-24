@@ -7,10 +7,8 @@ import {
   type Operation,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
-import type { MessageKey } from "@/i18n/messages";
 import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
 import {
-  type EarnMovement,
   earnWithdrawalPositionIds,
   isCancellingExit,
   isDelayedExit,
@@ -18,7 +16,6 @@ import {
   isWithdrawalPosition,
   movementRecoveryRoute,
   movementTokenAmount,
-  requestPastWaiting,
 } from "./earn-movement-status";
 
 /**
@@ -42,8 +39,13 @@ export interface EarnExitsUnderWay {
   readonly key: string;
 }
 
-/** Whether an operation is cancelling a withdrawal: submitted, and not ended. */
-function isCancellationInFlight(operation: Operation): boolean {
+/**
+ * Whether an operation is cancelling a withdrawal: submitted, and not ended.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether the withdrawal it takes back reads Cancelling.
+ */
+export function isCancellationInFlight(operation: Operation): boolean {
   return (
     isMovementOperationStatus(operation.status) &&
     !isTerminalOperationStatus(operation.status) &&
@@ -75,27 +77,6 @@ export function cancellationUnderWay(
       ? positionIds.some((id) => isWithdrawalPosition(operation, id))
       : requestId === withdrawal.resourceRef?.id;
   });
-}
-
-/**
- * Why a movement under way stands where it does, as Activity and a Strategies position say under
- * its word: what its status waits on, or its cancellation's while one takes it back. A withdrawal
- * stays `settling` after its request closes, so once SDP is checking the outcome the reason says
- * that, never that the provider has yet to pay.
- *
- * @param movement - A movement that has not ended (`isEarnMovementInFlight`).
- * @param operations - The shared feed, undefined while it loads.
- * @returns The reason's message key, undefined for an expired withdrawal, whose word says it.
- */
-export function earnInFlightReasonKey(
-  movement: EarnMovement,
-  operations: readonly Operation[] | undefined
-): MessageKey | undefined {
-  const request = requestPastWaiting(movement);
-  if (request === "ready") return undefined;
-  if (request === "checking") return "DashboardMarkets.strategyRecord.requestChecking";
-  const { status } = cancellationUnderWay(movement, operations) ?? movement;
-  return `DashboardEarn.core.status.${status}`;
 }
 
 /**
