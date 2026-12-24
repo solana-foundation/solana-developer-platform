@@ -221,6 +221,49 @@ function StrategyRate({ strategy }: { strategy: HoldingsStrategy }) {
   );
 }
 
+/** What the project holds in a strategy, or why its row states no value. */
+function StrategyHolding({
+  markMint,
+  position,
+}: {
+  markMint: string | undefined;
+  position: HoldingsStrategyRow["position"];
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  switch (position?.kind) {
+    case "known":
+      return (
+        <EarnRowAmount
+          amount={earnRowAmount(position.value, position.unit, { locale, markMint, t })}
+        />
+      );
+    case "none":
+      return <EarnRowAmount amount={{ figure: "—" }} />;
+    case "awaitsPayout":
+      return (
+        <span className="block whitespace-normal text-tertiary">
+          {t("DashboardMarkets.treasury.positionPendingUnpriced")}
+        </span>
+      );
+    case "unread":
+    case "unrecorded":
+    case undefined:
+      return (
+        <>
+          <EarnRowAmount amount={{ figure: "—" }} />
+          <span className="block truncate text-tertiary">
+            {t("DashboardMarkets.treasury.positionValueUnavailable")}
+          </span>
+        </>
+      );
+    default: {
+      const exhaustive: never = position;
+      throw new Error(`Unhandled strategy holding: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
 interface StrategyRowProps {
   environment: SdpEnvironment;
   holdingsLoading: boolean;
@@ -241,29 +284,6 @@ function HoldingsStrategyRowView({
   const locale = useLocale();
   const { position, strategy } = row;
   const asset = earnStrategyAsset(strategy);
-  const known = position?.kind === "known" ? position : undefined;
-  const unavailable =
-    position === undefined || position.kind === "unread" || position.kind === "unrecorded";
-  let held: ReactNode;
-  if (holdingsLoading) {
-    held = <BalanceRefreshing className="ml-auto h-3.5 w-16" />;
-  } else if (position?.kind === "awaitsPayout") {
-    held = (
-      <span className="block whitespace-normal text-tertiary">
-        {t("DashboardMarkets.treasury.positionPendingUnpriced")}
-      </span>
-    );
-  } else {
-    held = (
-      <EarnRowAmount
-        amount={earnRowAmount(known?.value, known?.unit, {
-          locale,
-          markMint: asset?.mint,
-          t,
-        })}
-      />
-    );
-  }
   const numeric = "text-primary tabular-nums";
   return (
     <EarnStrategyRecordRow
@@ -277,12 +297,11 @@ function HoldingsStrategyRowView({
       strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
-        {held}
-        {!holdingsLoading && unavailable ? (
-          <span className="block truncate text-tertiary">
-            {t("DashboardMarkets.treasury.positionValueUnavailable")}
-          </span>
-        ) : null}
+        {holdingsLoading ? (
+          <BalanceRefreshing className="ml-auto h-3.5 w-16" />
+        ) : (
+          <StrategyHolding markMint={asset?.mint} position={position} />
+        )}
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.apy, numeric)}>
         <StrategyRate strategy={strategy} />

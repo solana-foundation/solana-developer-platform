@@ -585,19 +585,34 @@ function EarnWithdrawFromField({
  * by the copy, as the title is), or shares when the value didn't read.
  */
 function limitUnit(limit: EarnWithdrawLimit, t: Translate): string {
-  if (limit.unit === "token") return tokenSymbol(limit.mint);
-  return t(
-    limit.unit === "shares"
-      ? "DashboardEarn.core.shareUnit"
-      : "DashboardEarn.parRedemption.intermediateUnit"
-  );
+  switch (limit.unit) {
+    case "token":
+      return tokenSymbol(limit.mint);
+    case "shares":
+      return t("DashboardEarn.core.shareUnit");
+    case "intermediate":
+      return t("DashboardEarn.parRedemption.intermediateUnit");
+    default: {
+      const exhaustive: never = limit;
+      throw new Error(`Unhandled withdrawal unit: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 /** An amount in the limit's unit, as the hint words it. */
 function formatLimitAmount(value: string, limit: EarnWithdrawLimit, locale: string, t: Translate) {
-  if (limit.unit === "token") return formatEarnAmount(value, limit, locale);
-  if (limit.unit === "shares") return formatShareAmount(value, locale, t);
-  return formatTokenQuantity(value, locale, limitUnit(limit, t));
+  switch (limit.unit) {
+    case "token":
+      return formatEarnAmount(value, limit, locale);
+    case "shares":
+      return formatShareAmount(value, locale, t);
+    case "intermediate":
+      return formatTokenQuantity(value, locale, limitUnit(limit, t));
+    default: {
+      const exhaustive: never = limit;
+      throw new Error(`Unhandled withdrawal unit: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 /** The line under the amount: why it cannot go through, else what is free and on its way out. */
