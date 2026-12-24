@@ -156,8 +156,9 @@ A public page is a visitor's first load, so it carries only what it uses:
 - Code few visitors reach (the contact form, the language menu) is imported ahead of the click and
   rendered once it has arrived, not through `React.lazy`: that throws a failed load at the nearest
   error boundary, and outside `(session)` the only one replaces the whole page.
-- A loop stops while it is off screen (`LoopGate`, `useLoops`). What it moves, it moves in
-  `transform` and `opacity`, which the browser animates without painting.
+- A loop, and a scene whose parts take turns (`useTurns`), stops while it is off screen
+  (`LoopGate`, `useLoops`) and animates only `transform` and `opacity`, which the browser does
+  without painting. To light a part up, fade in a second drawing of it instead of its color.
 
 The production build loads CSS modules in another order than the dev server, so
 of two rules with equal specificity in different modules, one can win on dev and

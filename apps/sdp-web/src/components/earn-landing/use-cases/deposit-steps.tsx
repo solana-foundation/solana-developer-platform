@@ -47,7 +47,7 @@ export function DepositSteps({ title, steps }: { title: string; steps: readonly 
                 onClick={() => pick(index)}
               >
                 <span>
-                  <b>{lead}</b> {rest}
+                  <b>{lead}</b> <span>{rest}</span>
                 </span>
               </button>
             </li>

@@ -123,7 +123,7 @@
 /* half a gap wider at each side, so even shares of it are the boxes' middles; as tall as the row,
    without giving the row its height */
 .flow {
-  --line: #ffffff38;
+  --lit: 0;
   --dot: #4e4d54;
   --glow: none;
 
@@ -140,6 +140,19 @@
   height: 100%;
   overflow: visible;
   fill: none;
+  transition: opacity 400ms;
+}
+
+.dim {
+  --line: #ffffff38;
+
+  opacity: calc(1 - var(--lit));
+}
+
+.lit {
+  --line: #9945ffa6;
+
+  opacity: var(--lit);
 }
 
 .drawing[data-lit="hub"] .flow {
@@ -148,7 +161,7 @@
 
 .drawing[data-lit="coins"] .toHub,
 .drawing[data-lit="markets"] :is(.toMarkets, .toMarketsColumn) {
-  --line: #9945ffa6;
+  --lit: 1;
   --dot: #c287ff;
   --glow: drop-shadow(0 0 5px #b570ffb3);
 }
@@ -157,9 +170,8 @@
   display: none;
 }
 
-.drawing stop {
+.flow stop {
   stop-color: var(--line);
-  transition: stop-color 400ms;
 }
 
 .line {
@@ -178,7 +190,6 @@
   background: var(--dot);
   filter: var(--glow);
   opacity: 0;
-  transition: background 400ms;
 }
 
 /* ── the reasons ── */
@@ -200,11 +211,10 @@
   border: 0;
   border-top: 1px solid #ffffff24;
   background: none;
-  color: #fbfaf966;
+  color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: color 400ms;
 }
 
 .reasons button:focus-visible {
@@ -212,18 +222,19 @@
   border-radius: 4px;
 }
 
+.reasons button > * {
+  opacity: 0.4;
+  transition: opacity 400ms;
+}
+
 .reasons span {
-  color: #fbfaf94d;
-  text-wrap: pretty;
-  transition: color 400ms;
-}
-
-.reasons [aria-current="true"] {
-  color: var(--night-ink);
-}
-
-.reasons [aria-current="true"] span {
   color: var(--sub-n);
+  text-wrap: pretty;
+  opacity: 0.5;
+}
+
+.reasons [aria-current="true"] > * {
+  opacity: 1;
 }
 
 /* the line over the reason fills as its turn runs out, and stays full on one the reader picked */

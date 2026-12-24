@@ -9,6 +9,9 @@ import styles from "./why.module.css";
 /** Each dot leaves this long after the one beside it. */
 const DOT_STEP_MS = 140;
 
+/** The lines are drawn in both colors, one over the other: lighting them is a fade, not a repaint. */
+const LOOKS = ["dim", "lit"] as const;
+
 /** One line down the gap, straight out of one box and straight into the other. */
 function curve(from: number, to: number, height: number): string {
   const bend = height / 2;
@@ -62,18 +65,30 @@ export function FlowLines({
 
   return (
     <div ref={ref} className={cn(styles.flow, className)}>
-      <svg aria-hidden="true">
-        {/* each line fades in from the box above it and out into the one below */}
-        <linearGradient id={gradient} gradientUnits="userSpaceOnUse" x2="0" y2={size?.height}>
-          <stop offset="0" stopOpacity="0" />
-          <stop offset=".22" />
-          <stop offset=".78" />
-          <stop offset="1" stopOpacity="0" />
-        </linearGradient>
-        {lines.map(({ share, path }) => (
-          <path key={share} className={styles.line} d={path} stroke={`url(#${gradient})`} />
-        ))}
-      </svg>
+      {LOOKS.map((look) => (
+        <svg key={look} className={styles[look]} aria-hidden="true">
+          {/* each line fades in from the box above it and out into the one below */}
+          <linearGradient
+            id={`${gradient}-${look}`}
+            gradientUnits="userSpaceOnUse"
+            x2="0"
+            y2={size?.height}
+          >
+            <stop offset="0" stopOpacity="0" />
+            <stop offset=".22" />
+            <stop offset=".78" />
+            <stop offset="1" stopOpacity="0" />
+          </linearGradient>
+          {lines.map(({ share, path }) => (
+            <path
+              key={share}
+              className={styles.line}
+              d={path}
+              stroke={`url(#${gradient}-${look})`}
+            />
+          ))}
+        </svg>
+      ))}
       {running && !reducedMotion
         ? lines.map(({ share, path }, index) => (
             <FlowDot key={share} line={path} delayMs={startMs + index * DOT_STEP_MS} />
