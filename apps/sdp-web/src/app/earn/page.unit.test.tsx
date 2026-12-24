@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
+import { EARN_PROVIDERS } from "@sdp/types/provider-access";
 import { prerender } from "react-dom/static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTACT_CARD_ID } from "@/components/earn-landing/contact/contact-context";
@@ -61,6 +63,16 @@ describe("EarnPage", () => {
     const anchors = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'));
     expect(anchors.length).toBeGreaterThan(0);
     for (const { hash } of anchors) expect(doc.querySelector(hash), hash).not.toBeNull();
+  });
+
+  it("names no provider that is off the Earn shelf", async () => {
+    const markup = (await renderPage()).documentElement.outerHTML;
+    const named = EARN_PROVIDERS.filter((id) => {
+      const [brand] = id.split("_");
+      return new RegExp(`\\b${brand}\\b`, "i").test(markup);
+    });
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((id) => !isEarnProviderOnShelf(id))).toEqual([]);
   });
 
   it.each([

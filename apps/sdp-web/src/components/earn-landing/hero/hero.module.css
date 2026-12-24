@@ -270,7 +270,7 @@
   mask: var(--logo) 50% / contain no-repeat;
 }
 
-/* the list runs twice over, so the loop has no seam */
+/* the list runs three times over: two still span the strip as the first leaves, so no seam shows */
 .marquee {
   display: flex;
   overflow: hidden;
@@ -282,7 +282,7 @@
   flex: none;
   gap: 56px;
   padding-right: 56px;
-  animation: marquee 36s linear infinite;
+  animation: marquee 24s linear infinite;
 }
 
 .logos[data-loops="off"] .logoList,

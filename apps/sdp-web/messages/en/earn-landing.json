@@ -45,10 +45,7 @@
           "liquidity": "Liquidity",
           "usAccess": "US access"
         },
-        "usAccess": {
-          "excluded": "Excluded",
-          "notReviewed": "Not reviewed"
-        },
+        "excluded": "Excluded",
         "deposit": "Deposit"
       }
     },
@@ -58,7 +55,7 @@
         "lead": "Many ways to earn,",
         "highlight": "one integration"
       },
-      "lede": "Your idle stablecoins can earn in tokenized funds, lending markets and vaults, with enterprise controls built in. Connect Solana Earn once, and your own wallets sign every move.",
+      "lede": "Your idle stablecoins can earn in tokenized assets, lending markets and vaults, with enterprise controls built in. Connect Solana Earn once, and your own wallets sign every move.",
       "facts": {
         "stablecoins": {
           "label": "Stablecoins",
@@ -101,7 +98,7 @@
         },
         "markets": {
           "title": "Trusted names, deep liquidity",
-          "body": "WisdomTree, Kamino, Jupiter and Veda, with $1bn+ deposited across the strategies."
+          "body": "Kamino, Jupiter, Veda and Hastra, with $500m+ deposited across the strategies."
         }
       }
     },
@@ -181,7 +178,7 @@
           }
         },
         "wallet": {
-          "label": "Your customer's wallet asks to approve a deposit of 250 USDC into Kamino Vault USDC",
+          "label": "Your customer's wallet asks to approve a deposit of 250 USDC into {strategy}",
           "title": "Your customer's wallet",
           "action": "Deposit",
           "amount": "250.00 USDC",
@@ -190,7 +187,7 @@
           "approve": "Approve"
         },
         "activity": {
-          "label": "Activity: the deposit of 250 USDC into Kamino Vault USDC, deposited",
+          "label": "Activity: the deposit of 250 USDC into {strategy}, deposited",
           "title": "Activity",
           "deposits": {
             "now": "Deposit · Deposited · just now",
@@ -267,7 +264,7 @@
       "note": "The mix is an example, not a forecast. Rates change with the market.",
       "available": {
         "title": "Available today",
-        "body": "Tokenized funds and vaults run by professional curators, all through one integration."
+        "body": "Tokenized assets and vaults run by professional curators, all through one integration."
       },
       "issuing": "Issuing an asset?",
       "getInTouch": "Get in touch"
@@ -279,7 +276,7 @@
         "title": "Your integration",
         "part": "Part",
         "same": "Same",
-        "routes": "Routes under /v1/earn",
+        "routes": "Earn routes",
         "flows": "Deposits and withdrawals",
         "data": "Strategies and positions",
         "key": "API key",

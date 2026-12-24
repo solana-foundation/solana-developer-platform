@@ -3,21 +3,23 @@ import { ContactLink } from "@/components/earn-landing/contact/contact-link";
 import { takesContactRequests } from "@/components/earn-landing/contact/contact-request";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { earnSandboxLink } from "@/components/earn-landing/sandbox-link";
+import { STRATEGIES, type Strategy } from "@/components/earn-landing/strategies";
 import { externalLinkProps, type HomepageLinks } from "@/components/homepage/homepage-links";
 import { getTranslations } from "@/i18n/server";
 import styles from "./sources.module.css";
 
-const STRATEGIES = [
-  { name: "Treasury Money Market Digital Fund", provider: "WisdomTree", kind: "tokenizedAssets" },
-  { name: "Total Bond Vault (nBND)", provider: "Plume", kind: "tokenizedAssets" },
-  { name: "PRIME, home equity loans", provider: "Hastra", kind: "tokenizedAssets" },
-  { name: "Institutional Commodity Yield", provider: "Kamino", kind: "lending" },
-  { name: "Steakhouse USDG High Yield", provider: "Kamino", kind: "lending" },
-  { name: "Sentora PYUSD lending", provider: "Kamino", kind: "lending" },
-  { name: "RockawayX RWA USDC", provider: "Kamino", kind: "lending" },
-  { name: "Lend USDT", provider: "Jupiter", kind: "lending" },
-  { name: "Liquid PRIME OUSD", provider: "Veda", kind: "lending" },
-] as const;
+/** Three rows of three. Each names its provider under it, so a name does not repeat one. */
+const LISTED: readonly Strategy[] = [
+  { ...STRATEGIES.hastraPrime, name: "PRIME, home equity loans" },
+  STRATEGIES.primeUsdc,
+  STRATEGIES.primeOusd,
+  STRATEGIES.commodityYield,
+  STRATEGIES.steakhouseUsdg,
+  STRATEGIES.sentoraPyusd,
+  STRATEGIES.rockawayxUsdc,
+  { ...STRATEGIES.jupiterUsdt, name: "Lend USDT" },
+  { ...STRATEGIES.jupiterUsdc, name: "Lend USDC" },
+];
 
 /** The strategies behind the mix; the side the slider leaves empty dims. */
 export async function StrategyList({ links }: { links: HomepageLinks }) {
@@ -38,7 +40,7 @@ export async function StrategyList({ links }: { links: HomepageLinks }) {
         </a>
       </div>
       <ul>
-        {STRATEGIES.map(({ name, provider, kind }) => (
+        {LISTED.map(({ name, provider, kind }) => (
           <li key={name} data-kind={kind}>
             <b>{name}</b>
             <span>

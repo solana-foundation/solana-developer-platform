@@ -1,15 +1,16 @@
 import { cn } from "@sdp/ui/cn";
 import type { ReactNode } from "react";
+import { STRATEGIES } from "@/components/earn-landing/strategies";
 import { getTranslations } from "@/i18n/server";
 import styles from "./deposit-screens.module.css";
 
 /** The example the five screens follow: 250 USDC into one of three strategies. */
-const STRATEGIES = [
-  { name: "Kamino Vault USDC", provider: "Kamino" },
-  { name: "Steakhouse USDC", provider: "Steakhouse" },
-  { name: "WisdomTree WTGXX", provider: "WisdomTree" },
+const CHOICES = [
+  { name: STRATEGIES.steakhouseUsdc.name, runBy: "Steakhouse" },
+  { name: STRATEGIES.jupiterUsdc.name, runBy: "Jupiter" },
+  { name: STRATEGIES.hastraPrime.name, runBy: "Hastra" },
 ] as const;
-const [PICKED, OTHER] = STRATEGIES;
+const [PICKED, OTHER] = CHOICES;
 
 const CHECKS = ["strategy", "policy", "deposit"] as const;
 
@@ -59,12 +60,12 @@ export async function AppScreen() {
     >
       <span className={styles.hint}>{t("EarnLanding.deposit.screens.app.hint")}</span>
       <div className={cn(styles.rows, styles.options)}>
-        {STRATEGIES.map(({ name, provider }) => (
+        {CHOICES.map(({ name, runBy }) => (
           <div key={name}>
             <i data-on={name === PICKED.name} />
             <div>
               <b>{name}</b>
-              <span>{t("EarnLanding.deposit.screens.app.provider", { provider })}</span>
+              <span>{t("EarnLanding.deposit.screens.app.provider", { provider: runBy })}</span>
             </div>
           </div>
         ))}
@@ -129,7 +130,7 @@ export async function WalletScreen() {
 
   return (
     <Screen
-      label={t("EarnLanding.deposit.screens.wallet.label")}
+      label={t("EarnLanding.deposit.screens.wallet.label", { strategy: PICKED.name })}
       title={t("EarnLanding.deposit.screens.wallet.title")}
     >
       <div className={styles.request}>
@@ -160,7 +161,7 @@ export async function ActivityScreen() {
 
   return (
     <Screen
-      label={t("EarnLanding.deposit.screens.activity.label")}
+      label={t("EarnLanding.deposit.screens.activity.label", { strategy: PICKED.name })}
       title={t("EarnLanding.deposit.screens.activity.title")}
     >
       <div className={cn(styles.rows, styles.activity)}>

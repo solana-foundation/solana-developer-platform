@@ -5,6 +5,7 @@ import { getTranslations } from "@/i18n/server";
 import page from "./earn-landing.module.css";
 import { earnSandboxLink } from "./sandbox-link";
 import { SectionTitle } from "./section-title";
+import { STRATEGIES } from "./strategies";
 import {
   ActivityScreen,
   AppScreen,
@@ -22,9 +23,9 @@ const USE_CASES = [
     copy: "treasury",
     total: "+$38,240",
     rows: [
-      { name: "WisdomTree WTGXX", earned: "+$9,420" },
-      { name: "Kamino USDC", earned: "+$21,610" },
-      { name: "Jupiter Lend USDC", earned: "+$7,210" },
+      { name: STRATEGIES.hastraPrime.name, earned: "+$9,420" },
+      { name: STRATEGIES.steakhouseUsdc.name, earned: "+$21,610" },
+      { name: STRATEGIES.jupiterUsdc.name, earned: "+$7,210" },
     ],
   },
   {

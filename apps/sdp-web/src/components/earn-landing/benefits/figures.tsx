@@ -1,5 +1,6 @@
 import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
+import { STRATEGIES, type Strategy } from "@/components/earn-landing/strategies";
 import { getTranslations } from "@/i18n/server";
 import styles from "./figures.module.css";
 
@@ -8,22 +9,20 @@ import styles from "./figures.module.css";
  * which has the words over them. Names and amounts are the example's own.
  */
 
-type Provider = "wisdomtree" | "kamino" | "jupiter";
+type Provider = Strategy["provider"];
 
-/** A provider's mark; WisdomTree has no small one, so its letter stands in. */
+const MARKS: Partial<Record<Provider, string>> = {
+  Jupiter: "/earn-landing/providers/jupiter.png",
+  Kamino: "/earn-landing/providers/kamino.png",
+};
+
+/** A provider's mark, or its letter where it has no small one. */
 function ProviderMark({ provider }: { provider: Provider }) {
-  if (provider === "wisdomtree") {
-    return <span className={cn(styles.mark, styles.letter)}>{"W"}</span>;
-  }
-  return (
-    <Image
-      className={styles.mark}
-      src={`/earn-landing/providers/${provider}.png`}
-      alt=""
-      width={28}
-      height={28}
-      unoptimized
-    />
+  const mark = MARKS[provider];
+  return mark ? (
+    <Image className={styles.mark} src={mark} alt="" width={28} height={28} unoptimized />
+  ) : (
+    <span className={cn(styles.mark, styles.letter)}>{provider.charAt(0)}</span>
   );
 }
 
@@ -31,19 +30,9 @@ const EXIT_TIMES = ["instant", "nextDay", "twoDays"] as const;
 
 /** Each strategy's way out: what can leave at once, and when the rest, or all of it, can. */
 const EXITS = [
-  { name: "Jupiter Lend USDT", provider: "jupiter", instant: "$4.2M", later: null },
-  {
-    name: "Steakhouse USDG High Yield",
-    provider: "kamino",
-    instant: "$250K",
-    later: { at: "twoDays", amount: "rest" },
-  },
-  {
-    name: "WisdomTree WTGXX",
-    provider: "wisdomtree",
-    instant: null,
-    later: { at: "nextDay", amount: "full" },
-  },
+  { ...STRATEGIES.jupiterUsdt, instant: "$4.2M", later: null },
+  { ...STRATEGIES.steakhouseUsdg, instant: "$250K", later: { at: "twoDays", amount: "rest" } },
+  { ...STRATEGIES.primeOusd, instant: null, later: { at: "nextDay", amount: "full" } },
 ] as const;
 
 /** How fast three strategies pay out: a line from each one to the day its money is out. */
@@ -137,13 +126,13 @@ export async function WalletsFigure() {
 function MixPart({
   share,
   provider,
-  name,
+  name = provider,
   className,
 }: {
   /** Percent of the whole, which sets its size. */
   share: number;
   provider: Provider;
-  name: string;
+  name?: string;
   className: string;
 }) {
   return (
@@ -159,10 +148,10 @@ function MixPart({
 export function MixFigure() {
   return (
     <div className={cn(styles.figure, styles.mix)} aria-hidden="true">
-      <MixPart share={50} provider="wisdomtree" name="WisdomTree" className={styles.assets} />
+      <MixPart share={50} provider="Hastra" className={styles.assets} />
       <div className={styles.lending}>
-        <MixPart share={30} provider="kamino" name="Kamino" className={styles.kamino} />
-        <MixPart share={20} provider="jupiter" name="Jupiter Lend" className={styles.jupiter} />
+        <MixPart share={30} provider="Kamino" className={styles.kamino} />
+        <MixPart share={20} provider="Jupiter" name="Jupiter Lend" className={styles.jupiter} />
       </div>
     </div>
   );

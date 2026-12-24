@@ -139,7 +139,10 @@ The public pages (`/`, `/earn`) stand in `SiteFrame` (`src/components/homepage`)
 one bar, one footer and one palette. The Earn page exists only where the release
 channel runs Earn, so promoting Earn to `stable` publishes it at
 platform.solana.com/earn and turns the bar's and the footer's Markets link into
-it (`release-gate.ts`).
+it (`release-gate.ts`). It names only
+strategies and providers on the Earn shelf, in its pictures too: strategies come
+from `earn-landing/strategies.ts`, whose test looks each one up on the shelf, and
+the page's own test fails on an off-shelf provider's name.
 
 A public page is a visitor's first load, so it carries only what it uses:
 

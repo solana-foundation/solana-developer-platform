@@ -7,13 +7,11 @@ import styles from "./hero.module.css";
 
 type Logo = { name: string; src: string; width: number; height: number };
 
-/** Who runs the strategies, each mark in the box that sets it level with the others. */
+/** The providers on the Earn shelf, each mark in the box that sets it level with the others. */
 const PARTNERS: readonly Logo[] = [
-  { name: "WisdomTree", src: "/earn-landing/logos/wisdomtree.svg", width: 95, height: 36 },
   { name: "Kamino", src: "/earn-landing/logos/kamino.svg", width: 78, height: 18 },
   { name: "Jupiter", src: "/earn-landing/logos/jupiter.svg", width: 85, height: 26 },
   { name: "Veda", src: "/earn-landing/logos/veda.svg", width: 78, height: 24 },
-  { name: "Plume", src: "/earn-landing/logos/plume.svg", width: 98, height: 22 },
   { name: "Hastra", src: "/earn-landing/logos/hastra.png", width: 98, height: 24 },
 ];
 
@@ -52,6 +50,7 @@ export async function PartnerLogos() {
           <p>{t("EarnLanding.hero.logos.partners")}</p>
           <div className={styles.marquee}>
             <LogoList logos={PARTNERS} />
+            <LogoList logos={PARTNERS} repeat />
             <LogoList logos={PARTNERS} repeat />
           </div>
         </div>

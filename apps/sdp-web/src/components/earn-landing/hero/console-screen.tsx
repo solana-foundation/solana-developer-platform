@@ -1,10 +1,13 @@
+import { STRATEGIES } from "@/components/earn-landing/strategies";
 import { getTranslations } from "@/i18n/server";
 import styles from "./console-screen.module.css";
+
+const { hastraPrime, jupiterUsdt, steakhouseUsdg } = STRATEGIES;
 
 /** The example's open positions, largest first; the shares are of the whole and add up to 100. */
 const POSITIONS = [
   {
-    name: "Steakhouse USDG High Yield",
+    name: steakhouseUsdg.name,
     color: "#9945ff",
     amount: "$3,319.78",
     share: 49.7,
@@ -15,7 +18,7 @@ const POSITIONS = [
     ],
   },
   {
-    name: "WisdomTree WTGXX",
+    name: hastraPrime.name,
     color: "#c287ff",
     amount: "$1,845.99",
     share: 27.7,
@@ -24,31 +27,13 @@ const POSITIONS = [
       { wallet: "payouts", amount: "$1,203.92" },
     ],
   },
-  { name: "Jupiter Lend USDT", color: "#e8ccff", amount: "$1,509.60", share: 22.6, wallets: [] },
+  { name: jupiterUsdt.name, color: "#e8ccff", amount: "$1,509.60", share: 22.6, wallets: [] },
 ] as const;
 
-const STRATEGIES = [
-  {
-    name: "Jupiter Lend USDT",
-    provider: "Jupiter",
-    kind: "lending",
-    position: "1,509.60",
-    usAccess: "excluded",
-  },
-  {
-    name: "Steakhouse USDG High Yield",
-    provider: "Kamino",
-    kind: "lending",
-    position: "3,319.78",
-    usAccess: "excluded",
-  },
-  {
-    name: "WisdomTree WTGXX",
-    provider: "WisdomTree",
-    kind: "tokenizedAssets",
-    position: "1,845.99",
-    usAccess: "notReviewed",
-  },
+const AVAILABLE = [
+  { ...jupiterUsdt, position: "1,509.60" },
+  { ...steakhouseUsdg, position: "3,319.78" },
+  { ...hastraPrime, position: "1,845.99" },
 ] as const;
 
 const TOTAL = "$6,675.37";
@@ -170,7 +155,7 @@ export async function ConsoleScreen() {
           </tr>
         </thead>
         <tbody>
-          {STRATEGIES.map((strategy) => (
+          {AVAILABLE.map((strategy) => (
             <tr key={strategy.name}>
               <td>
                 <b>{strategy.name}</b>
@@ -179,7 +164,7 @@ export async function ConsoleScreen() {
               <td>{strategy.position}</td>
               <td>{"–"}</td>
               <td>{"–"}</td>
-              <td>{t(`EarnLanding.console.strategies.usAccess.${strategy.usAccess}`)}</td>
+              <td>{t("EarnLanding.console.strategies.excluded")}</td>
               <td>
                 <span className={styles.deposit}>
                   {t("EarnLanding.console.strategies.deposit")}
