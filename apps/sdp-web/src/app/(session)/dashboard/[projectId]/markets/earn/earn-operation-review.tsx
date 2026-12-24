@@ -43,6 +43,7 @@ import {
   depositInputAmount,
   earnMovementKindKey,
   earnMovementStatus,
+  errorUnderWay,
   isEarnMovement,
   isPendingExit,
   movementRecoveryRoute,
@@ -850,7 +851,7 @@ export function EarnOperationStatus({
 }) {
   const t = useTranslations();
   const { nextAction } = operation;
-  const error = isEarnOperationTerminal(operation) ? null : operation.error;
+  const error = errorUnderWay(operation);
   return (
     <>
       {nextAction?.type === "sign_in_provider" ? (

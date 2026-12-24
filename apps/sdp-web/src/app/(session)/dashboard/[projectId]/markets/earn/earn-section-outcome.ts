@@ -15,6 +15,7 @@ import {
   type EarnMovement,
   type EarnMovementWord,
   earnMovementStatus,
+  errorUnderWay,
   failedByExpiry,
   failedOnChain,
   isEarnMovement,
@@ -79,7 +80,8 @@ function outcomeTitleKey(kind: Operation["kind"], word: EarnMovementWord): Messa
  * refusal and a failed cancellation for a reader, but a movement the chain rejected carries the
  * program's own error, so that one reads in our words. It still paid the network fee, so it never
  * says nothing moved. A payout swap may have failed its balance check, when the vault paid less
- * than the swap needs, so it offers the withdrawal without one.
+ * than the swap needs, so it offers the withdrawal without one. SDP can also refuse a movement its
+ * owner already signed, which ends cancelled and keeps the refusal.
  */
 function endedNote(operation: Operation, t: Translate): string | undefined {
   const settlement = movementSettlement(operation);
@@ -89,9 +91,9 @@ function endedNote(operation: Operation, t: Translate): string | undefined {
   if (settlement === "returned") {
     return returnedShares(operation) === undefined ? earnCancelledNote(operation, t) : undefined;
   }
-  if (operation.status === "cancelled" || failedByExpiry(operation)) {
-    return t("DashboardEarn.outcome.noFundsMoved");
-  }
+  const noFundsMoved = t("DashboardEarn.outcome.noFundsMoved");
+  if (failedByExpiry(operation)) return noFundsMoved;
+  if (operation.status === "cancelled") return operation.error?.message ?? noFundsMoved;
   if (!isEarnMovement(operation) || !failedOnChain(operation)) return operation.error?.message;
   const { payout } = operation.terms;
   return payout === undefined
@@ -134,7 +136,7 @@ export function earnStatusNote(
   const request = providerRequestState(operation);
   switch (request) {
     case "waiting":
-      return operation.error === null ? payableNote(operation, locale, t) : undefined;
+      return errorUnderWay(operation) ? undefined : payableNote(operation, locale, t);
     case "ready":
       return t("DashboardEarn.queuedWithdraw.recoveryReady");
     case "checking":
@@ -160,23 +162,31 @@ function movedNote(operation: EarnMovement, { strategy, locale, t }: EarnOutcome
   );
 }
 
+/**
+ * A withdrawal taken back, the same read from it or from the operation that cancelled it: what
+ * came back. Undefined unless its holdings did.
+ */
+function returnedOutcome(operation: Operation, t: Translate): EarnSectionOutcome | undefined {
+  if (movementSettlement(operation) !== "returned") return undefined;
+  return {
+    tone: "landed",
+    title: t("DashboardEarn.outcome.withdrawalCancelled"),
+    note: earnCancelledNote(operation, t),
+  };
+}
+
 /** The operation that cancels a withdrawal, read as the withdrawal it takes back. */
 function cancellationOutcome(operation: Operation, t: Translate): EarnSectionOutcome {
   if (!isTerminalOperationStatus(operation.status)) {
     return { tone: "pending", title: t("DashboardEarn.outcome.cancelling") };
   }
-  if (movementSettlement(operation) === "returned") {
-    return {
-      tone: "landed",
-      title: t("DashboardEarn.outcome.withdrawalCancelled"),
-      note: earnCancelledNote(operation, t),
-    };
-  }
-  return {
-    tone: operation.status === "cancelled" || failedByExpiry(operation) ? "ended" : "failed",
-    title: t("DashboardEarn.outcome.withdrawalNotCancelled"),
-    note: endedNote(operation, t),
-  };
+  return (
+    returnedOutcome(operation, t) ?? {
+      tone: operation.status === "cancelled" || failedByExpiry(operation) ? "ended" : "failed",
+      title: t("DashboardEarn.outcome.withdrawalNotCancelled"),
+      note: endedNote(operation, t),
+    }
+  );
 }
 
 /**
@@ -198,7 +208,7 @@ export function earnSubmissionOutcome(
   const title = t(outcomeTitleKey(operation.kind, word));
   const note = earnStatusNote(operation, locale, t);
   // Its provider has it, so the toast is done, unless something is wrong with it.
-  const settled = (tone: "recorded" | "ended") => (operation.error === null ? tone : "pending");
+  const settled = (tone: "recorded" | "ended") => (errorUnderWay(operation) ? "pending" : tone);
   switch (word) {
     case "depositing":
     case "depositPending":
@@ -220,9 +230,7 @@ export function earnSubmissionOutcome(
     case "expired":
       return { tone: "ended", title, note };
     case "cancelled":
-      return movementSettlement(operation) === "returned"
-        ? { tone: "landed", title, note: earnCancelledNote(operation, t) }
-        : { tone: "ended", title, note };
+      return returnedOutcome(operation, t) ?? { tone: "ended", title, note };
     default:
       return assertNever(word);
   }

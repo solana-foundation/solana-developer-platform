@@ -128,14 +128,15 @@ Strategies, the strategy record, Customers, the review and the toasts
 provider request state). A list shows the word alone, under Amount on a phone:
 never add a second line, a title or a popover to it. The review adds at most one
 line under the word (`earnStatusNote`): when a withdrawal is payable, what an
-expired one needs, what a cancellation returns, or why it failed. The rows below
+expired one needs, what a cancellation returns, or why it ended. The rows below
 never repeat it. A movement that failed on chain (`failedOnChain`) stores the
 program's own error, an instruction's index and a code, so every surface says
 Rejected on chain and never that message. It still paid the network fee, so copy
 about the money says no funds moved, never that nothing did.
 
 A failed movement, a customer's included, opens `EarnMovementReviewDialog`, the
-one place that says why. So does custody work under way, and while a withdrawal
+one place that says why. So do a cancelled one that carries an error (SDP can
+refuse it after its owner signed) and custody work under way. While a withdrawal
 is being cancelled the dialog shows the cancellation, so the user can approve
 it. Any other recorded movement opens its transaction page, and one SDP recorded
 nothing for opens its strategy (`earnRowTarget`). The dialog's code loads once
@@ -470,8 +471,8 @@ settlement, or once the watch goes cold, it says the same in a toast that stays
 until it is updated or closed: sonner never times out or closes a loading toast.
 The review and toast share approval instructions and the HTTPS handoff. A
 browser timer closes the approval at its deadline, even after reads stop.
-An error on unfinished work warns with its message over what the work waits on,
-even once reads stop. Otherwise, once the
+An error on unfinished work (`errorUnderWay`) warns with its message over what
+the work waits on, even once reads stop. Otherwise, once the
 observer stops reading the work (three reads omitted it) or its reads fail, a
 toast that names no person's step says what the record does (`refreshFailed`)
 instead of loading. Landed, failed, ended or, for a withdrawal, recorded with
@@ -593,8 +594,10 @@ plain rows. Past five rows the footer reads Show all activity, never a count:
 Activity has no Needs action filter. Amounts carry their ticker
 (`formatMovementTickerAmount`). Each line says what to do and names its wallet
 (`earnMovementWallet`), since two wallets can hold the same amount in one
-strategy, so the block waits for the wallet list; a refusal keeps the API's own
-words. Waits round to the minute or hour (90 minutes reads 2h). The Strategies
+strategy, so the block waits for the wallet list. A refusal reads as its wallet
+beside the API's own words ("Treasury · Vault deposits are paused"), since
+depositing again may not help.
+Waits round to the minute or hour (90 minutes reads 2h). The Strategies
 tab label counts the items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity; Customers and Integration never read
 the feed and show none. The feed holds the newest page of history and any older

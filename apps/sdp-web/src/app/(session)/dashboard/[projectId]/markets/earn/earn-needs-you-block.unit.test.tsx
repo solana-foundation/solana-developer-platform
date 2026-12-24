@@ -209,7 +209,9 @@ describe("EarnNeedsYouBlock", () => {
     expect(unpaidRow?.getByText("83d").getAttribute("dateTime")).toBe("2026-09-12T10:12:00Z");
 
     expect(failedRow?.getAllByText("Deposit failed")).toHaveLength(2);
-    expect(failedRow?.getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
+    expect(
+      failedRow?.getByText("Treasury · The wallet was short of SOL for the fee.")
+    ).toBeTruthy();
     expect(failedRow?.getByText("400.00 USDC")).toBeTruthy();
     expect(failedRow?.getByText("22d")).toBeTruthy();
 
@@ -252,7 +254,7 @@ describe("EarnNeedsYouBlock", () => {
       "Steakhouse USDC200.00 USDCCancel to return your shares to On ramp demo.83d"
     );
     expect(rows[1]?.textContent).toBe(
-      "Steakhouse USDC400.00 USDCThe wallet was short of SOL for the fee.22d"
+      "Steakhouse USDC400.00 USDCTreasury · The wallet was short of SOL for the fee.22d"
     );
   });
 

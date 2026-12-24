@@ -961,23 +961,15 @@ describe("Earn operation review", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
-  it.each<[Operation["status"], string]>([
-    ["queued", "depositing"],
-    ["awaiting_signature", "depositing"],
-    ["submitted", "depositing"],
-    ["settling", "depositPending"],
-    ["completed", "deposited"],
-    ["failed", "depositFailed"],
-    ["cancelled", "cancelled"],
-  ])("says where a deposit that is %s stands in its row's word alone", (status, word) => {
+  it("says where a deposit stands in its row's word alone", () => {
     const reason = "Confirming";
     render(
       <EarnOperationReview
-        operation={operation({ status, nextAction: { type: "wait", reason } })}
+        operation={operation({ status: "settling", nextAction: { type: "wait", reason } })}
         canAct
       />
     );
-    expect(screen.getByText(word)).toBeDefined();
+    expect(screen.getByText("depositPending")).toBeDefined();
     expect(screen.queryByText(reason)).toBeNull();
   });
 

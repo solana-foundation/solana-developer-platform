@@ -1455,6 +1455,7 @@
       "kindDepositExpired": "Deposit expired",
       "rejectedOnChain": "Rejected on chain. Deposit again from {wallet}.",
       "noFundsMoved": "No funds moved. Deposit again from {wallet}.",
+      "refused": "{wallet} · {reason}",
       "cancelToReturn": "Cancel to return your shares to {wallet}.",
       "showAll": "Show all activity",
       "tabCount": "need action",

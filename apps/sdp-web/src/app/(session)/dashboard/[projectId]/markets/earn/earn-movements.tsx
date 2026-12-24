@@ -292,16 +292,18 @@ const earnRowTargetSchema = z.discriminatedUnion("kind", [
 type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
- * A failed movement opens its review, the one place that says why, whoever's it is. So does custody
- * work under way, for what it waits on. Any other recorded movement opens its transaction, and one
- * SDP recorded nothing for opens its strategy.
+ * A movement that failed opens its review, the one place that says why, whoever's it is. So does
+ * one SDP refused and ended as cancelled, and custody work under way, for what it waits on. Any
+ * other recorded movement opens its transaction, and one SDP recorded nothing for its strategy.
  */
 function earnRowTarget(
   { operation, record }: EarnActivityRow,
   scope: ActivityScope
 ): EarnRowTarget | null {
+  const { error, status } = operation;
+  const endedOnReason = status === "failed" || (status === "cancelled" && error !== null);
   const underWay = !isEarnOperationTerminal(operation);
-  if (operation.status === "failed" || (underWay && canReviewInTreasury(operation, scope))) {
+  if (endedOnReason || (underWay && canReviewInTreasury(operation, scope))) {
     return { kind: "review" };
   }
   const movementId = recordedMovementId(operation);

@@ -66,14 +66,18 @@ function waitedLabel(since: string, now: number, t: Translate): string {
 }
 
 /**
- * What answers it, naming its wallet, since two can hold the same amount in one strategy. A
- * refusal keeps the API's own words.
+ * What answers it, or why SDP refused it in the API's own words. Either names its wallet, since
+ * two can hold the same amount in one strategy.
  */
 function itemReason({ operation, reason }: EarnNeedsYouItem, wallet: string, t: Translate): string {
   switch (reason) {
-    case "deposit_failed":
+    case "deposit_failed": {
       if (failedOnChain(operation)) return t("DashboardEarn.needsYou.rejectedOnChain", { wallet });
-      return operation.error?.message ?? t("DashboardEarn.needsYou.noFundsMoved", { wallet });
+      const refusal = operation.error?.message;
+      return refusal === undefined
+        ? t("DashboardEarn.needsYou.noFundsMoved", { wallet })
+        : t("DashboardEarn.needsYou.refused", { wallet, reason: refusal });
+    }
     case "deposit_expired":
       return t("DashboardEarn.needsYou.noFundsMoved", { wallet });
     case "withdrawal_not_paid":

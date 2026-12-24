@@ -203,6 +203,18 @@ describe("a deposit's outcome", () => {
         note: noFundsMoved,
       },
     },
+    {
+      name: "cancelled because SDP refused it keeps the reason",
+      operation: deposit({
+        status: "cancelled",
+        error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+      }),
+      expected: {
+        tone: "ended",
+        title: t("DashboardEarn.outcome.depositCancelled"),
+        note: "Vault deposits are paused for this strategy",
+      },
+    },
   ])("$name", ({ operation, expected }) => {
     expect(earnSubmissionOutcome(operation, context)).toEqual(expected);
   });

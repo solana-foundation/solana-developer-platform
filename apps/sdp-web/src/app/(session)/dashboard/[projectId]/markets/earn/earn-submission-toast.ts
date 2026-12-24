@@ -7,7 +7,7 @@ import {
   type ApprovalWindow,
   custodyApprovalView,
 } from "./earn-custody-approval";
-import { movementSettlement } from "./earn-movement-status";
+import { errorUnderWay, movementSettlement } from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
 
 /**
@@ -61,7 +61,7 @@ export function isEarnSubmissionMoving(operation: Operation): boolean {
   const next = operation.nextAction?.type;
   return (
     isSdpProgressOperationStatus(operation.status) &&
-    operation.error === null &&
+    errorUnderWay(operation) === null &&
     next !== "sign_in_provider" &&
     next !== "sign_transaction"
   );
@@ -123,7 +123,8 @@ export function earnSubmissionToast(
     };
   }
   const waiting = { title, detail: undefined, action: undefined };
-  const { error, nextAction: next } = operation;
+  const { nextAction: next } = operation;
+  const error = errorUnderWay(operation);
   let reason: string | undefined;
   switch (next?.type) {
     case "sign_in_provider": {

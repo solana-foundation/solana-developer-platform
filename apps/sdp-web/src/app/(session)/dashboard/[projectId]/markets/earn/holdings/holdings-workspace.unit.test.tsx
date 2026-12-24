@@ -2060,7 +2060,9 @@ describe("EarnHoldingsWorkspace", () => {
     // Beside the name, or under the amount in a narrow container.
     expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
     expect(within(row).getByText("400.00 USDC")).toBeTruthy();
-    expect(within(row).getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
+    expect(
+      within(row).getByText("Operating treasury · The wallet was short of SOL for the fee.")
+    ).toBeTruthy();
 
     // The next read carries the retry, so the failure leaves without a reload.
     await publishFeed([

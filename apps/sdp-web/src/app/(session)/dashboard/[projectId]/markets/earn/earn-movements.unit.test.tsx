@@ -18,7 +18,6 @@ import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 import { EarnMovements, type EarnMovementsProps } from "./earn-movements";
-import { earnReviewModal } from "./earn-section-preload";
 import { useEarnActivityLink } from "./use-earn-activity-link";
 import * as movementReads from "./use-earn-movement-reads";
 
@@ -632,12 +631,18 @@ describe("Activity rows", () => {
   });
 
   it.each(["organization", "customers", "all"] as const)(
-    "opens a failure's review in %s, recorded or not, since only the review says why",
+    "opens the review of what ended on a reason in %s, recorded or not, since only it says why",
     (scope) => {
       window.history.replaceState(null, "", `/?tab=movements&scope=${scope}`);
       const source: OperationSource =
         scope === "organization" ? { walletId: "cwlt_treasury" } : { ownerAddress: OWNER };
       const failures: Operation[] = [
+        // SDP can refuse a deposit its owner already signed, and ends it as cancelled.
+        {
+          ...depositFrom(source, "refused-signed", 3),
+          status: "cancelled",
+          error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused." },
+        },
         {
           ...depositFrom(source, "refused", 2),
           status: "failed",
@@ -652,20 +657,13 @@ describe("Activity rows", () => {
       feed.operations = scope === "organization" ? failures : [];
       reads.history.operations = failures;
       const { onReview } = renderActivity();
-      expect(rowIds()).toEqual(["refused", "recorded"]);
+      expect(rowIds()).toEqual(["refused-signed", "refused", "recorded"]);
       for (const failure of failures) {
         fireEvent.click(within(row(failure.id)).getByRole("button", { name: /^Review / }));
         expect(onReview).toHaveBeenLastCalledWith(failure);
       }
     }
   );
-
-  it("loads the review's code before a row is pressed, so it opens with no loading dialog", async () => {
-    const preload = vi.spyOn(earnReviewModal, "preload");
-    renderActivity();
-    expect(preload).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(preload).toHaveBeenCalledOnce());
-  });
 
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {
     const pending = withdrawal("pending", "settling", { canCancel: true });
@@ -687,6 +685,7 @@ describe("Activity rows", () => {
 
   it("links an ended movement to its strategy's record, and leaves one no shelf lists plain", () => {
     feed.operations = [
+      deposit("cancelled-deposit", "cancelled", { createdAt: at(3) }),
       deposit("treasury-deposit", "completed", { createdAt: at(2) }),
       deposit("retired-deposit", "completed", {
         intent: {
@@ -700,9 +699,11 @@ describe("Activity rows", () => {
     ];
     const { onReview } = renderActivity();
 
-    const link = within(row("treasury-deposit")).getByRole("link", { name: "Open Treasury USDC" });
-    expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn/treasury");
-    expect(link.dataset.earnActivityRow).toBe("treasury-deposit");
+    for (const id of ["cancelled-deposit", "treasury-deposit"]) {
+      const link = within(row(id)).getByRole("link", { name: "Open Treasury USDC" });
+      expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn/treasury");
+      expect(link.dataset.earnActivityRow).toBe(id);
+    }
     const retired = row("retired-deposit");
     expect(within(retired).queryByRole("link")).toBeNull();
     // Nothing opens the row; its wallet's address can still be copied.

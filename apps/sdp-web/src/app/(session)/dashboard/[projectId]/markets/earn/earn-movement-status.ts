@@ -1,6 +1,7 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
+  earnTransactionFailureCodeSchema,
   isAwaitingSubmission,
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
@@ -44,11 +45,8 @@ export const EARN_MOVEMENT_WORDS = [
 /** One of a movement's words (`EARN_MOVEMENT_WORDS`). */
 export type EarnMovementWord = (typeof EARN_MOVEMENT_WORDS)[number];
 
-/**
- * The code a failed operation carries when SDP proved its signed transaction never ran before
- * its blockhash expired: nothing moved, so it reads Expired rather than failed.
- */
-const TRANSACTION_EXPIRED = "TRANSACTION_EXPIRED";
+/** SDP's verdict on a signed transaction that went nowhere: it never ran, or it landed and failed. */
+const { TRANSACTION_EXPIRED, TRANSACTION_FAILED } = earnTransactionFailureCodeSchema.enum;
 
 /**
  * Whether an operation failed because its signed transaction never ran before its blockhash
@@ -62,9 +60,6 @@ export function failedByExpiry(operation: Pick<Operation, "status" | "error">): 
   return operation.status === "failed" && operation.error?.code === TRANSACTION_EXPIRED;
 }
 
-/** The code a failed operation carries when its transaction landed and the chain refused it. */
-const TRANSACTION_FAILED = "TRANSACTION_FAILED";
-
 /**
  * Whether an operation's transaction landed and failed (`TRANSACTION_FAILED`). A movement's
  * message is then the program's own error, an instruction's index and a code, so every surface
@@ -75,6 +70,17 @@ const TRANSACTION_FAILED = "TRANSACTION_FAILED";
  */
 export function failedOnChain(operation: Pick<Operation, "status" | "error">): boolean {
   return operation.status === "failed" && operation.error?.code === TRANSACTION_FAILED;
+}
+
+/**
+ * What is wrong with work still under way. While something is, no line promises when it pays and
+ * its toast stays open. Work that ended says why as its outcome instead.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The error, or null while nothing is wrong or once the work ended.
+ */
+export function errorUnderWay(operation: Pick<Operation, "status" | "error">): Operation["error"] {
+  return isTerminalOperationStatus(operation.status) ? null : operation.error;
 }
 
 /** A movement's word and the tone it reads in, for its `StatusText`. */
