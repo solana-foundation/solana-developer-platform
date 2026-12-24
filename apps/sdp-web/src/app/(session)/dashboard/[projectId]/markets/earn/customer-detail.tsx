@@ -17,6 +17,7 @@ import useSWR from "swr";
 import { useCursorPagination } from "@/app/(session)/dashboard/[projectId]/activity/use-cursor-pagination";
 import { DashboardIdentity } from "@/components/dashboard-identity";
 import { RecordBlock } from "@/components/refresh-record";
+import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
@@ -32,7 +33,7 @@ import {
   formatCustomerHolding,
 } from "./earn-customers-data";
 import { CustomerHoldingValue } from "./earn-customers-wallets";
-import { formatTickerAmount } from "./earn-format";
+import { formatTickerAmount, tokenSymbol } from "./earn-format";
 import {
   earnMovementStatus,
   formatMovementTickerAmount,
@@ -332,9 +333,13 @@ export function CustomerDetail({
             <ul className="divide-y divide-border-subtle">
               {Array.from(strategies, ([id, row]) => {
                 const strategyId = strategyIds.get(id);
+                const { holding, tokenMint } = row;
                 return (
-                  <li key={id} className="flex flex-wrap justify-between gap-3 py-3 text-body">
-                    <span>
+                  <li key={id} className="flex items-center gap-2 py-3 text-body">
+                    {tokenMint ? (
+                      <TokenMark mint={tokenMint} size="xs" symbol={tokenSymbol(tokenMint)} />
+                    ) : null}
+                    <span className="min-w-0 flex-1">
                       {strategyId ? (
                         <DashboardIdentity target={{ kind: "strategy", id: strategyId }}>
                           {row.name}
@@ -344,7 +349,11 @@ export function CustomerDetail({
                       )}{" "}
                       · {t(`DashboardMarkets.customers.${row.state}`)}
                     </span>
-                    <CustomerHoldingValue holding={row.holding} tokenMint={row.tokenMint} />
+                    <CustomerHoldingValue
+                      className="shrink-0"
+                      holding={holding}
+                      tokenMint={tokenMint}
+                    />
                   </li>
                 );
               })}

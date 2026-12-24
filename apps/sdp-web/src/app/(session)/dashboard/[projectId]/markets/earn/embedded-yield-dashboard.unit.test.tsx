@@ -946,7 +946,12 @@ it("writes an empty holding in its strategy's token, and a wallet's across them 
     walletTable().getByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })
   );
   expect(reading("In strategies")).toBe("$0.00");
-  expect(screen.getByText(/^Veda/).closest("li")?.textContent).toBe("Veda · Closed0.00\u00a0EURC");
+  const row = (name: RegExp) => screen.getByText(name).closest("li");
+  expect(row(/^Veda/)?.textContent).toBe("Veda · Closed0.00\u00a0EURC");
+  // Each row's mark names the token its amount is in.
+  const mark = (name: RegExp) => row(name)?.querySelector("img")?.getAttribute("src");
+  expect(mark(/^Steakhouse/)).toContain("usdc");
+  expect(mark(/^Veda/)).toContain("eurc");
 });
 
 it("keeps partial exits, pending payouts and re-entry out of Closed", () => {
