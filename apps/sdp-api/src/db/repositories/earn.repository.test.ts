@@ -261,7 +261,7 @@ describe("EarnRepository (postgres)", () => {
   });
 
   describe("stored cluster ids across the mainnet rename", () => {
-    it("stores mainnet-beta and reads rows a later migration rewrote to mainnet", async () => {
+    it("stores a mainnet-beta write as mainnet (0334) and reads it back", async () => {
       const db = getDb(env);
       const input = strategyInput({
         provider: "kamino",
@@ -271,19 +271,19 @@ describe("EarnRepository (postgres)", () => {
         shareMint: "rename-test-shares",
       });
       const strategy = await seedStrategy(input);
-      const stored = async () =>
+      const stored = async (table: string, column: string, value: string) =>
         (
           await db
-            .prepare("SELECT host_cluster FROM earn_strategies WHERE id = ?")
-            .bind(strategy.id)
+            .prepare(`SELECT host_cluster FROM ${table} WHERE ${column} = ?`)
+            .bind(value)
             .first<{ host_cluster: string }>()
         )?.host_cluster;
-      expect(await stored()).toBe("mainnet-beta");
+      expect(await stored("earn_strategies", "id", strategy.id)).toBe("mainnet");
+      // The seeded 0261 override was rewritten by 0334.
+      expect(
+        await stored("earn_strategy_title_overrides", "provider_reference", input.providerReference)
+      ).toBe("mainnet");
 
-      await db
-        .prepare("UPDATE earn_strategies SET host_cluster = 'mainnet' WHERE id = ?")
-        .bind(strategy.id)
-        .run();
       const minted = await repo.listShareMintedStrategies({
         environment: "production",
         hostCluster: "mainnet",
@@ -291,13 +291,13 @@ describe("EarnRepository (postgres)", () => {
       expect(minted.map((row) => [row.id, row.host_cluster, row.display_name])).toEqual([
         [strategy.id, "mainnet", "Steakhouse USDC"],
       ]);
-      const page = await repo.listStrategies({
-        environment: "production",
-        hostCluster: "mainnet",
-        limit: 10,
-        offset: 0,
-      });
-      expect(page.rows.map((row) => row.id)).toEqual([strategy.id]);
+      await expect(
+        db
+          .prepare(
+            "INSERT INTO earn_vault_compositions (provider, provider_reference, host_cluster, last_attempt_slot) VALUES ('kamino', 'rename-test', 'testnet', 1)"
+          )
+          .run()
+      ).rejects.toThrow();
     });
   });
 
