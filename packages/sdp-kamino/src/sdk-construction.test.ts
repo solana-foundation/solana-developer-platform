@@ -28,6 +28,13 @@ function importsModule(body: string, moduleName: string): boolean {
 }
 
 describe("the klend-sdk firewall", () => {
+  it("scans this package's source, not an empty walk", () => {
+    // An empty scan cannot tell "covered" from "scanned nothing": the
+    // firewall below asserts an empty offenders list over this list.
+    expect(sourceFiles.length).toBeGreaterThan(5);
+    expect(sourceFiles).toContain("sdk.ts");
+  });
+
   it("confines klend-sdk and decimal.js imports to sdk.ts", () => {
     const offenders = sourceFiles.filter((file) => {
       if (file === "sdk.ts") return false;

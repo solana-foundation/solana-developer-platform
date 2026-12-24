@@ -48,8 +48,12 @@ describe("requests to other origins", () => {
     const helper = path.join(srcDir, "lib", "off-origin.ts");
     const sameOrigin =
       /^NextResponse\.rewrite\(\s*(req\.nextUrl(\.clone\(\))?\s*[,)]|new URL\(\s*(["'`])\/(?!\/)[^"'`$]*\3,\s*req\.(url|nextUrl)\s*\))/;
-    const offenders = readdirSync(srcDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => /\.(ts|tsx)$/.test(file) && !/\.test\.tsx?$/.test(file))
+    const scanned = readdirSync(srcDir, { recursive: true, encoding: "utf8" }).filter(
+      (file) => /\.(ts|tsx)$/.test(file) && !/\.test\.tsx?$/.test(file)
+    );
+    // An empty scan cannot tell "covered" from "scanned nothing".
+    expect(scanned.length).toBeGreaterThan(500);
+    const offenders = scanned
       .map((file) => path.join(srcDir, file))
       .filter((file) => file !== helper)
       .filter((file) => {

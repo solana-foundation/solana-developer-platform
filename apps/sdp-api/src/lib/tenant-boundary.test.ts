@@ -16,6 +16,21 @@ function sourceFiles(directory: string): string[] {
 }
 
 describe("tenant data-access boundary", () => {
+  it("scans the source tree it polices", () => {
+    // An empty walk cannot tell "covered" from "scanned nothing": every
+    // boundary below asserts its violations list is empty over this walk's
+    // output, so pin it to the files those rules name.
+    const scanned = sourceFiles(sourceRoot).map((file) => relative(sourceRoot, file));
+    expect(scanned.length).toBeGreaterThan(400);
+    expect(scanned).toEqual(
+      expect.arrayContaining([
+        "db/identity.ts",
+        "db/operator-access.ts",
+        "db/repositories/repository-factory.ts",
+        join("routes", "issuance", "handlers", "metadata.ts"),
+      ])
+    );
+  });
   it("limits public system database access to webhooks and payment pages", () => {
     expect(PUBLIC_SYSTEM_PATH_PREFIXES).toEqual([
       { prefix: "/webhooks", component: "http:webhooks" },

@@ -703,7 +703,10 @@ describe("sponsorship construction guard", () => {
   }
   it("keeps production Kora adapter construction behind the owned boundary", () => {
     const apiSourceRoot = path.resolve(import.meta.dirname, "..");
-    const violations = sourceFiles(apiSourceRoot)
+    const files = sourceFiles(apiSourceRoot);
+    // An empty walk cannot tell "covered" from "scanned nothing".
+    expect(files.length).toBeGreaterThan(400);
+    const violations = files
       .map((file) => path.relative(apiSourceRoot, file).split(path.sep).join("/"))
       .filter((relativePath) =>
         constructsFeePaymentAdapter(

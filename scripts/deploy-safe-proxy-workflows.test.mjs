@@ -59,7 +59,10 @@ test("no Safe Proxy deploy can be called from another workflow", () => {
   for (const environment of ENVIRONMENTS) {
     assert.equal("workflow_call" in workflowOf(environment).on, false, environment);
   }
-  for (const file of fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name))) {
+  const workflowFiles = fs.readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+  // An empty scan cannot tell "covered" from "scanned nothing".
+  assert.ok(workflowFiles.length > 20, `scanned only ${workflowFiles.length} workflow files`);
+  for (const file of workflowFiles) {
     const text = fs.readFileSync(path.join(workflowsDir, file), "utf8");
     assert.doesNotMatch(text, /uses:\s*["']?[^\s"']*deploy-safe-proxy-gcp-/, file);
   }

@@ -124,6 +124,8 @@ describe("Postgres migration numbering", () => {
     const files = readdirSync(path.join(testDir, "../db/migrations/postgres")).filter((file) =>
       file.endsWith(".sql")
     );
+    // An empty scan cannot tell "covered" from "scanned nothing".
+    expect(files.length).toBeGreaterThan(300);
     expect(invalidSharedMigrationNumbers(files)).toEqual([]);
   });
 

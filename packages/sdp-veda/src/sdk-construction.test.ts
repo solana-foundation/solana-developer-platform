@@ -28,6 +28,13 @@ function importsModule(body: string, moduleName: string): boolean {
 }
 
 describe("the @vedatech/svm-sdk firewall", () => {
+  it("scans this package's source, not an empty walk", () => {
+    // An empty scan cannot tell "covered" from "scanned nothing": the
+    // firewall and address sweeps below assert empties over this list.
+    expect(sourceFiles.length).toBeGreaterThan(5);
+    expect(sourceFiles).toContain("sdk.ts");
+  });
+
   it("confines the SDK import to sdk.ts", () => {
     const offenders = sourceFiles.filter(
       (file) => file !== "sdk.ts" && importsModule(read(file), "@vedatech/svm-sdk")

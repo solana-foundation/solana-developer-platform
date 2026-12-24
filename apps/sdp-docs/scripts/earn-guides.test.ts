@@ -56,11 +56,11 @@ async function mdxFiles(dir: string): Promise<string[]> {
 
 describe("published Earn guide sources", () => {
   it("keeps the normal module gate and complete Markdown examples", async () => {
-    const files = [
-      ...(await mdxFiles(path.join(root, "earn"))),
-      path.join(root, "guides/embedded-yield.mdx"),
-    ];
-    assert.ok(files.length > 0);
+    const earnGuides = await mdxFiles(path.join(root, "earn"));
+    // An empty scan cannot tell "covered" from "scanned nothing": the
+    // appended embedded-yield guide would keep this check green on its own.
+    assert.ok(earnGuides.length >= 5, `found no Earn guides under ${root}/earn`);
+    const files = [...earnGuides, path.join(root, "guides/embedded-yield.mdx")];
     for (const file of files) {
       const source = await fs.readFile(file, "utf8");
       const header = source.match(frontmatter)?.[1];

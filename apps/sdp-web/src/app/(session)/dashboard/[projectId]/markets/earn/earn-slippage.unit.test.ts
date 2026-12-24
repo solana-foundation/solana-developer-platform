@@ -50,7 +50,11 @@ describe("Earn slippage tolerance", () => {
   });
 
   it("allows the API's whole range, both ends included, and nothing outside it", () => {
-    expect(EARN_SLIPPAGE_RANGE_BPS).toEqual({ min: 0, max: EARN_SWAP_MAX_SLIPPAGE_BPS });
+    // Both pinned to their literal values: a bump to the shared cap is an
+    // API-visible change (the intents schema enforces it), so it must move
+    // this pin deliberately instead of drifting through.
+    expect(EARN_SWAP_MAX_SLIPPAGE_BPS).toBe(500);
+    expect(EARN_SLIPPAGE_RANGE_BPS).toEqual({ min: 0, max: 500 });
     const range = EARN_SLIPPAGE_RANGE_BPS;
     expect(earnSlippageBps({ kind: "custom", text: "0" }, range)).toBe(0);
     expect(earnSlippageBps({ kind: "custom", text: "5" }, range)).toBe(500);

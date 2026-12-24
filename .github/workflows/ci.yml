@@ -774,6 +774,11 @@ jobs:
       - name: Committed docs artifacts match generated output
         run: git diff --exit-code apps/sdp-docs/public apps/sdp-docs/src/generated skills/sdp-docs
 
+      # The dashboard's playground forms run against this committed catalog;
+      # nothing else in CI compares it to the generated one.
+      - name: Check API playground catalog drift
+        run: pnpm check:api-playground
+
       - name: Docs release-channel tests
         run: pnpm --filter sdp-docs test
 

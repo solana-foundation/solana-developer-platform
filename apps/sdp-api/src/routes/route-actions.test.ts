@@ -387,6 +387,15 @@ describe("caller authorization goes through actions only", () => {
     );
   }
 
+  it("scans the source it polices", () => {
+    // An empty walk cannot tell "covered" from "scanned nothing": both
+    // checks below assert an empty offenders list over this walk's output.
+    expect(sourceFiles(root).some((file) => file.endsWith("middleware/require-action.ts"))).toBe(
+      true
+    );
+    expect(sourceFiles(path.join(root, "routes")).length).toBeGreaterThan(50);
+  });
+
   it("has no permission-string check of the caller in API source", () => {
     expect(offendersOf(sourceFiles(root), BANNED)).toEqual([]);
   });
