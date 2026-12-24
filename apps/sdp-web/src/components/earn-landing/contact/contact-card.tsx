@@ -4,14 +4,14 @@ import { cn } from "@sdp/ui/cn";
 import { useEffect, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { useLoops } from "@/components/homepage/start/loop-gate";
-import { useTranslations } from "@/i18n/provider";
+import { usePublicTranslations } from "@/i18n/provider";
 import { useNearScreen } from "@/lib/use-scene-active";
 import styles from "./contact.module.css";
 import { CONTACT_CARD_ID, FOCUS_AFTER_TURN_MS, loadForm, useContact } from "./contact-context";
 
 /** The way to the team: a card that turns from the offer to its fields, and then to the thanks. */
 export function ContactCard() {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const { face, focusAfterMs, Form, turnTo } = useContact();
   const [sentTo, setSentTo] = useState("");
   const card = useRef<HTMLDivElement>(null);

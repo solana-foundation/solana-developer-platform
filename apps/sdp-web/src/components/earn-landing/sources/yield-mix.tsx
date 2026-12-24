@@ -3,7 +3,7 @@
 import { useInView } from "motion/react";
 import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 import { formatNumber, formatPercent } from "@/lib/number-format";
 import { EXAMPLE_BALANCE, mixRate, yearlyYield } from "./example-yield";
 import styles from "./sources.module.css";
@@ -22,7 +22,7 @@ const MOST = yearlyYield(0);
  * year's yield, its columns and the strategies under them (`children`, dimmed by `--mix`) follow.
  */
 export function YieldMix({ title, children }: { title: ReactNode; children: ReactNode }) {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const locale = useLocale();
   const [share, setShare] = useState(FIRST_SHARE);
   const columns = useRef<HTMLDivElement>(null);

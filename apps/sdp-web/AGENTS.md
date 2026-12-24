@@ -145,8 +145,9 @@ A public page is a visitor's first load, so it carries only what it uses:
 
 - The root layout sends the browser `publicMessages` (`src/i18n/public-messages.ts`), a small part
   of the catalog. The `(session)` layout sends the rest and holds the toaster, so a toast needs a
-  signed-in page. `public-messages.unit.test.ts` fails on a key a public page's browser code names
-  and is not sent.
+  signed-in page. A public page's browser code reads its text through `usePublicTranslations`,
+  whose keys are the ones it is sent; `public-messages.unit.test.ts` fails on a `useTranslations`
+  there.
 - `not-found.tsx` and `global-error.tsx` are in every page's first load. They take
   `buttonClassName` (`@sdp/ui/button-class`), not `Button`, and never the whole catalog.
 - Code few visitors reach (the contact form, the language menu) is imported ahead of the click and

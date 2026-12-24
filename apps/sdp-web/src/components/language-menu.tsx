@@ -11,12 +11,12 @@ import {
 import type { ReactElement } from "react";
 import { localeDisplayName, useSelectLocale } from "@/components/locale-selection";
 import { supportedLocales } from "@/i18n/config";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 
 /** The languages to choose from, open under `trigger` from the start. */
 export function LanguageMenu({ trigger }: { trigger: ReactElement }) {
   const locale = useLocale();
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const selectLocale = useSelectLocale();
 
   return (

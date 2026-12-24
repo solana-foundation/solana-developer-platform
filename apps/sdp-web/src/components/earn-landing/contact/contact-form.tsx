@@ -3,7 +3,7 @@
 import { cn } from "@sdp/ui/cn";
 import { type ComponentProps, type RefObject, useId, useRef, useState, useTransition } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
-import { useTranslations } from "@/i18n/provider";
+import { usePublicTranslations } from "@/i18n/provider";
 import { useZodForm } from "@/lib/use-zod-form";
 import styles from "./contact.module.css";
 import { CONTACT_SCHEMA, sendContactRequest } from "./contact-request";
@@ -27,7 +27,7 @@ export function ContactForm({
   onSent: (email: string) => void;
   onBack: () => void;
 }) {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const form = useZodForm(CONTACT_SCHEMA, { name: "", company: "", email: "" });
   const [sending, startSend] = useTransition();
   const [failed, setFailed] = useState(false);

@@ -3,7 +3,7 @@
 import { cn } from "@sdp/ui/cn";
 import { LanguagesIcon } from "lucide-react";
 import { useState } from "react";
-import { useTranslations } from "@/i18n/provider";
+import { usePublicTranslations } from "@/i18n/provider";
 import type { LanguageMenu } from "./language-menu";
 import { loadLanguageMenu } from "./load-language-menu";
 
@@ -15,7 +15,7 @@ const preloadMenu = () => void loadLanguageMenu().catch(() => undefined);
  * Its menu loads as a visitor reaches for the button, which most never do.
  */
 export function LanguagePicker() {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const [Menu, setMenu] = useState<typeof LanguageMenu | null>(null);
   const label = t("Shared.dashboardShell.language");
 

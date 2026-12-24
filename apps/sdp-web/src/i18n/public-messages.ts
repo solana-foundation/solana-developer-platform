@@ -1,4 +1,5 @@
 import type { Messages } from "@/i18n/messages";
+import type { MessageKeyFor } from "@/i18n/translate";
 
 /**
  * The part of the catalog a public page's browser code reads: the landing pages' copy and the
@@ -19,3 +20,6 @@ export function publicMessages({ EarnLanding, Homepage, Shared }: Messages) {
 }
 
 export type PublicMessages = ReturnType<typeof publicMessages>;
+
+/** A key of the text every page is sent. */
+export type PublicMessageKey = MessageKeyFor<PublicMessages>;

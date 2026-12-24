@@ -4,7 +4,7 @@ import { cn } from "@sdp/ui/cn";
 import { useInView, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
-import { useTranslations } from "@/i18n/provider";
+import { usePublicTranslations } from "@/i18n/provider";
 import styles from "./integration.module.css";
 
 const ENVIRONMENTS = ["sandbox", "production"] as const;
@@ -44,7 +44,7 @@ function Swap({
  * switched first or asked for less motion.
  */
 export function EnvironmentCard({ title }: { title: ReactNode }) {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const card = useRef<HTMLElement>(null);
   const onScreen = useInView(card, { once: true, amount: 0.6 });
   const reducedMotion = useReducedMotion();

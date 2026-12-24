@@ -4,7 +4,7 @@ import { cn } from "@sdp/ui/cn";
 import { useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 import { easeOutCubic } from "@/lib/easing";
 import { formatNumber } from "@/lib/number-format";
 import { watchActive } from "@/lib/use-scene-active";
@@ -71,7 +71,7 @@ function StatusIcon({ status }: { status: IssuanceStatus }) {
  * announced to screen readers, and under reduced motion the sheet stays in its first state.
  */
 export function IssuanceSheet() {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const locale = useLocale();
   const reducedMotion = useReducedMotion();
   const arrived = useRiseArrived();

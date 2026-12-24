@@ -5,7 +5,7 @@ import { type CSSProperties, useRef } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { useTurns } from "@/components/earn-landing/use-turns";
 import { useLoops } from "@/components/homepage/start/loop-gate";
-import { useTranslations } from "@/i18n/provider";
+import { usePublicTranslations } from "@/i18n/provider";
 import { FlowLines } from "./flow-lines";
 import styles from "./why.module.css";
 
@@ -35,7 +35,7 @@ const SECOND_HALF_MS = 1700;
  * take turns, each lighting its part, until the reader points at one or clicks it.
  */
 export function WhyScene() {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const drawing = useRef<HTMLDivElement>(null);
   const running = useLoops(drawing) === "on";
   const { current, playing, pick } = useTurns(drawing, {
