@@ -34,6 +34,10 @@ function findFocusFallback(attribute: string, value: string): HTMLElement | null
  * started in the Earn module and every modal-heavy surface would otherwise
  * reinvent the tab cycle and the restore-on-close rules. Escape stays owned by
  * the common `Modal`, so close semantics remain aligned across the dashboard.
+ *
+ * Call it from a component inside `Modal`, which draws its content a render after
+ * it mounts: called beside it, there is nothing to focus yet, and focus stays on
+ * the page behind.
  */
 export function useModalFocus({
   focusKey,

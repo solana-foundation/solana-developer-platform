@@ -113,7 +113,7 @@ export function DashboardIdentity({
   return (
     <span
       title={address ?? (typeof children === "string" ? children : undefined)}
-      className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-1 align-middle"
+      className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-1"
     >
       <IdentityLabel target={target}>{children}</IdentityLabel>
       {copyAddress && isAddress(copyAddress) ? (

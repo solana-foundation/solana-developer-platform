@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent } from "react";
 import { useProjectId } from "@/lib/use-dashboard-project";
 import { isEarnSubmissionMoving } from "./earn-submission-toast";
-import { announceEarnSubmission, type EarnSubmissionNames } from "./earn-submissions";
+import { announceEarnSubmission } from "./earn-submissions";
 import type { EarnSectionOperation } from "./earn-transaction-section";
 
 /**
@@ -13,12 +13,12 @@ import type { EarnSectionOperation } from "./earn-transaction-section";
  * or one whose answer was lost, keeps the section open with its error and its retry.
  *
  * @param section - The section's operation (`useEarnSectionOperation`).
- * @param names - What the toast names: the strategy, its provider and the wallet.
+ * @param strategy - The strategy's name, for the toast.
  * @param onClose - Closes the section, which hands focus back to the control that opened it.
  */
 export function useEarnSubmissionHandoff(
   section: EarnSectionOperation,
-  names: EarnSubmissionNames,
+  strategy: string,
   onClose: () => void
 ): void {
   const projectId = useProjectId();
@@ -29,7 +29,7 @@ export function useEarnSubmissionHandoff(
     announceEarnSubmission({
       projectId,
       operation,
-      names,
+      strategy,
       moving: isEarnSubmissionMoving(operation),
     });
     onClose();

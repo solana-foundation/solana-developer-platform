@@ -134,15 +134,7 @@ export function EarnWithdrawSection({
     cluster: strategy.cluster,
   });
   const { operation, step } = section;
-  useEarnSubmissionHandoff(
-    section,
-    {
-      strategy: strategy.name,
-      provider: strategy.provider,
-      wallet: walletName(position.custodyWalletId),
-    },
-    onClose
-  );
+  useEarnSubmissionHandoff(section, strategy.name, onClose);
   return (
     <form noValidate onSubmit={form.prepare}>
       <EarnActionSection
