@@ -25,7 +25,7 @@ import { type SolanaCluster, wellKnownMint } from "./well-known-tokens";
  *
  * ── Why mainnet only ────────────────────────────────────────────────────────
  * Verified on-chain 2026-09-02 (PRO-1803): the USDY mint exists on
- * mainnet-beta (plain SPL token, 6 decimals, Ondo holds mint and freeze
+ * mainnet (plain SPL token, 6 decimals, Ondo holds mint and freeze
  * authority) and does NOT exist on devnet — nor does any other Ondo account
  * (Global Markets program, USDon). Ondo confirmed there is no devnet
  * deployment: their "staging" environment ALSO runs on mainnet, with
@@ -67,7 +67,7 @@ export const ONDO_DEPOSIT_TOKEN_SYMBOLS = [
  * consumers as dead code.
  */
 export const ONDO_DEPLOYMENTS: Readonly<Record<SolanaCluster, OndoDeployment | null>> = {
-  "mainnet-beta": {
+  mainnet: {
     // Published by Ondo (docs.ondo.finance → Smart Contract Addresses) and
     // verified on-chain 2026-09-02: SPL token mint, 6 decimals.
     // biome-ignore lint/security/noSecrets: on-chain mint address, not a secret.

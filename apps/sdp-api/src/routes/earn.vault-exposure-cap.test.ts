@@ -51,7 +51,7 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
 const SHARE_MINT = SOL_MINT;
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const OTHER_OWNER = "4YhMUz8xDgHMPAevvfMpnJX9TJmw9DTNDA1sNWPRZG9q";

@@ -34,7 +34,7 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 stubResizeObserver();
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const SHARES = "Share1111111111111111111111111111111111111";
 const POLL_MS = 15_000;
 

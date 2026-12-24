@@ -28,7 +28,7 @@ describe("currentClusterScope", () => {
 });
 
 describe("runInClusterScope", () => {
-  it("derives devnet for sandbox and mainnet-beta for production, frozen", () => {
+  it("derives devnet for sandbox and mainnet for production, frozen", () => {
     const sandbox = runInClusterScope(
       { projectId: "proj_scope_sandbox", environment: "sandbox" },
       currentClusterScope
@@ -46,7 +46,7 @@ describe("runInClusterScope", () => {
     assert.deepEqual(production, {
       projectId: null,
       environment: "production",
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
     });
     assert.ok(Object.isFrozen(sandbox));
     assert.ok(Object.isFrozen(production));
@@ -61,7 +61,7 @@ describe("runInClusterScope", () => {
     const beta: ClusterScope = {
       projectId: "proj_scope_beta",
       environment: "production",
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
     };
 
     const [alphaSeen, betaSeen] = await Promise.all([

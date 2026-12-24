@@ -776,7 +776,7 @@ export const paymentRequestSchema = z
       "A payment request. Fresh responses use UTC with milliseconds for timestamps. Reads never carry its link token.",
   });
 
-const USDC_MAINNET_MINT = wellKnownMint("USDC", "mainnet-beta");
+const USDC_MAINNET_MINT = wellKnownMint("USDC", "mainnet");
 
 export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
   .extend({

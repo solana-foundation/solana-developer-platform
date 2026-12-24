@@ -279,7 +279,7 @@ describe("decideEarnJurisdiction", () => {
 
 describe("EARN_PROVIDER_JURISDICTION_RULES", () => {
   it("every provider on the mainnet shelf has reviewed terms", () => {
-    const unreviewed = earnShelfEntries("mainnet-beta").filter(
+    const unreviewed = earnShelfEntries("mainnet").filter(
       ({ provider }) => EARN_PROVIDER_JURISDICTION_RULES[provider] === null
     );
     expect(unreviewed).toEqual([]);

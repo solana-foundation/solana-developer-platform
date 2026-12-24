@@ -86,7 +86,7 @@ describe("HoldingsWorkspace", () => {
   });
 
   it("values an Earn receipt token as the Overview does", () => {
-    const usdc = wellKnownMint("USDC", "mainnet-beta") ?? "";
+    const usdc = wellKnownMint("USDC", "mainnet") ?? "";
     vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(
       new Map([
         ["mint-receipt", { label: "Vault", tokenMint: usdc, shares: "4.77", tokenValue: "5.02" }],

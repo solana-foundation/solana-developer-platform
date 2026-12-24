@@ -24,7 +24,7 @@ import {
   strategyRecordWithdrawals,
 } from "./strategy-record";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const KEY = JSON.stringify(["kamino", "vault-steakhouse"]);
 
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
@@ -139,7 +139,7 @@ function withdrawal(changes: Partial<Operation> & { positionId?: string } = {}):
 }
 
 describe("findRecordStrategy", () => {
-  const shelf = [strategy(), strategy({ id: "strategy-preview", hostCluster: "mainnet-beta" })];
+  const shelf = [strategy(), strategy({ id: "strategy-preview", hostCluster: "mainnet" })];
 
   it("finds a strategy any shelf returned while another still reads or failed", () => {
     expect(

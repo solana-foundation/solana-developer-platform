@@ -230,10 +230,10 @@ describe("runEarnCatalogueSyncIfDue", () => {
 
   it("keeps cataloguing hidden Ondo in production and the sandbox mainnet mirror", async () => {
     expect(isEarnProviderOnShelf("ondo")).toBe(false);
-    const deployment = ondoDeployment("mainnet-beta");
+    const deployment = ondoDeployment("mainnet");
     if (deployment === null) throw new Error("Expected the registered Ondo deployment");
     const snapshot: ProviderStrategySnapshot = {
-      ...makeSnapshot(deployment.usdyMint, "mainnet-beta"),
+      ...makeSnapshot(deployment.usdyMint, "mainnet"),
       name: "Ondo USDY",
       sourceKind: "rwa",
       shareMint: deployment.usdyMint,
@@ -257,7 +257,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
           providerReference: deployment.usdyMint,
           shareMint: deployment.usdyMint,
           sourceKind: "rwa",
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           status: "active",
           environment,
         })
@@ -275,7 +275,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         const startedAt = Date.now();
         vi.setSystemTime(startedAt + 30_000);
         return ctx.environment === "production"
-          ? [makeSnapshot("kamino-mainnet", "mainnet-beta")]
+          ? [makeSnapshot("kamino-mainnet", "mainnet")]
           : [makeSnapshot("kamino-devnet", "devnet")];
       });
       installProviders({ kamino: makeProvider("kamino", listStrategies) });
@@ -597,8 +597,8 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) =>
       ctx.environment === "production"
         ? [
-            { ...makeSnapshot("mainnet-vault", "mainnet-beta"), name: "Stale mainnet name" },
-            { ...makeSnapshot("mainnet-vault", "mainnet-beta"), name: "Current mainnet name" },
+            { ...makeSnapshot("mainnet-vault", "mainnet"), name: "Stale mainnet name" },
+            { ...makeSnapshot("mainnet-vault", "mainnet"), name: "Current mainnet name" },
           ]
         : [
             { ...makeSnapshot("devnet-vault"), name: "Stale devnet name" },
@@ -660,7 +660,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         observedAt: expect.any(String),
         provider,
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: [],
         allowEmptyKeepSet: true,
       });
@@ -672,7 +672,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
   it("mirrors the mainnet shelf into sandbox on a devnet-only deployment, writing no production lane", async () => {
     const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) =>
       ctx.environment === "production"
-        ? [makeSnapshot("mainnet-vault", "mainnet-beta")]
+        ? [makeSnapshot("mainnet-vault", "mainnet")]
         : [makeSnapshot("devnet-vault", "devnet")]
     );
     installProviders({ kamino: makeProvider("kamino", listStrategies) });
@@ -694,14 +694,14 @@ describe("runEarnCatalogueSyncIfDue", () => {
       expect.objectContaining({
         providerReference: "mainnet-vault",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
       })
     );
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
       observedAt: expect.any(String),
       provider: "kamino",
       environment: "sandbox",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       listedProviderReferences: ["mainnet-vault"],
       allowEmptyKeepSet: true,
     });
@@ -755,7 +755,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       observedAt: expect.any(String),
       provider: "veda",
       environment: "sandbox",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       listedProviderReferences: [],
       allowEmptyKeepSet: true,
     });
@@ -821,7 +821,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       observedAt: expect.any(String),
       provider: "upshift",
       environment: "sandbox",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       listedProviderReferences: [],
       allowEmptyKeepSet: true,
     });
@@ -834,7 +834,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const mirrorConvergence = {
       provider: "upshift",
       environment: "sandbox",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       listedProviderReferences: [],
       allowEmptyKeepSet: true,
       observedAt: expect.any(String),
@@ -886,7 +886,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     it("mirrors production's accepted mainnet shelf into sandbox beside sandbox's own rows", async () => {
       const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) =>
         ctx.environment === "production"
-          ? [makeSnapshot("mainnet-vault", "mainnet-beta")]
+          ? [makeSnapshot("mainnet-vault", "mainnet")]
           : [makeSnapshot("devnet-vault", "devnet")]
       );
       installProviders({ kamino: makeProvider("kamino", listStrategies) });
@@ -908,7 +908,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         expect.objectContaining({
           providerReference: "mainnet-vault",
           environment: "production",
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
         })
       );
       expect(mocks.upsertStrategy).toHaveBeenCalledWith(
@@ -922,7 +922,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         expect.objectContaining({
           providerReference: "mainnet-vault",
           environment: "sandbox",
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
         })
       );
 
@@ -948,7 +948,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: ["mainnet-vault"],
         allowEmptyKeepSet: true,
       });
@@ -1005,7 +1005,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: [],
         allowEmptyKeepSet: true,
       });
@@ -1025,7 +1025,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: [],
         allowEmptyKeepSet: true,
       });
@@ -1038,7 +1038,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // instead of never materializing.
       const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) => {
         if (ctx.environment === "production") {
-          return [makeSnapshot("mainnet-vault", "mainnet-beta")];
+          return [makeSnapshot("mainnet-vault", "mainnet")];
         }
         throw new SdpEarnError("PROVIDER_NOT_CONFIGURED");
       });
@@ -1049,14 +1049,14 @@ describe("runEarnCatalogueSyncIfDue", () => {
         expect.objectContaining({
           providerReference: "mainnet-vault",
           environment: "sandbox",
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
         })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
         observedAt: expect.any(String),
         provider: "veda",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: ["mainnet-vault"],
         allowEmptyKeepSet: true,
       });
@@ -1075,7 +1075,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // than risking a wrong write or deprecation.
       const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) => {
         if (ctx.environment === "production") {
-          return [makeSnapshot("mainnet-vault", "mainnet-beta")];
+          return [makeSnapshot("mainnet-vault", "mainnet")];
         }
         throw new Error("devnet RPC down");
       });
@@ -1103,10 +1103,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // mirror delist must not treat it as delisted.
       const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) =>
         ctx.environment === "production"
-          ? [
-              makeSnapshot("shared-ref", "mainnet-beta"),
-              makeSnapshot("mainnet-only", "mainnet-beta"),
-            ]
+          ? [makeSnapshot("shared-ref", "mainnet"), makeSnapshot("mainnet-only", "mainnet")]
           : [makeSnapshot("shared-ref", "devnet")]
       );
       installProviders({ upshift: makeProvider("upshift", listStrategies) });
@@ -1117,14 +1114,14 @@ describe("runEarnCatalogueSyncIfDue", () => {
         expect.objectContaining({
           environment: "sandbox",
           providerReference: "shared-ref",
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
         })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
         observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: ["shared-ref", "mainnet-only"],
         allowEmptyKeepSet: true,
       });
@@ -1134,13 +1131,13 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // The review-flagged corner: a previously mirrored mainnet row whose
       // reference newly appears on the own shelf, in the same pass where that
       // own upsert transiently FAILS. The stored row is then still
-      // mainnet-beta, so the mirror delist would deprecate it off a keep set that
+      // mainnet, so the mirror delist would deprecate it off a keep set that
       // dropped the reference as a collision — absent from both shelves until
       // a later pass. The collided reference riding in the mirror keep set is
       // what closes that.
       const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) =>
         ctx.environment === "production"
-          ? [makeSnapshot("shared-ref", "mainnet-beta")]
+          ? [makeSnapshot("shared-ref", "mainnet")]
           : [makeSnapshot("shared-ref", "devnet")]
       );
       installProviders({ upshift: makeProvider("upshift", listStrategies) });
@@ -1160,7 +1157,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         listedProviderReferences: ["shared-ref"],
         allowEmptyKeepSet: true,
       });
@@ -1175,7 +1172,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) =>
         ctx.environment === "production"
           ? []
-          : [makeSnapshot("rogue-mainnet", "mainnet-beta"), makeSnapshot("devnet-vault", "devnet")]
+          : [makeSnapshot("rogue-mainnet", "mainnet"), makeSnapshot("devnet-vault", "devnet")]
       );
       installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
@@ -1194,7 +1191,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const storedFigure = (
       provider_reference: string,
       current_apy: string | null,
-      host_cluster: "devnet" | "mainnet-beta" = "devnet",
+      host_cluster: "devnet" | "mainnet" = "devnet",
       tvl_usd: number | null = null
     ) => ({ provider_reference, host_cluster, status: "active", current_apy, tvl_usd });
     const recordFigureEvents = () =>
@@ -1254,14 +1251,14 @@ describe("runEarnCatalogueSyncIfDue", () => {
         environment === "sandbox"
           ? [
               storedFigure("devnet-vault", "0.05", "devnet"),
-              storedFigure("mainnet-vault", "0.04", "mainnet-beta"),
+              storedFigure("mainnet-vault", "0.04", "mainnet"),
             ]
           : []
       );
       installProviders({
         upshift: makeProvider("upshift", async (ctx: EarnRuntimeContext) =>
           ctx.environment === "production"
-            ? [{ ...makeSnapshot("mainnet-vault", "mainnet-beta"), currentApy: "0.4" }]
+            ? [{ ...makeSnapshot("mainnet-vault", "mainnet"), currentApy: "0.4" }]
             : [{ ...makeSnapshot("devnet-vault"), currentApy: "0.05" }]
         ),
       });
@@ -1276,7 +1273,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
           expect.objectContaining({
             environment: "sandbox",
             provider_reference: "mainnet-vault",
-            host_cluster: "mainnet-beta",
+            host_cluster: "mainnet",
             ratio: 10,
           }),
         ],
@@ -1353,7 +1350,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const logLines = installLogLineCapture();
     const mainnetRow = {
       provider_reference: "mainnet-vault",
-      host_cluster: "mainnet-beta",
+      host_cluster: "mainnet",
       status: "active",
       current_apy: null,
       tvl_usd: null,
@@ -1384,7 +1381,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         });
         installProviders({
           upshift: makeProvider("upshift", async (ctx: EarnRuntimeContext) =>
-            ctx.environment === "production" ? [makeSnapshot("mainnet-vault", "mainnet-beta")] : []
+            ctx.environment === "production" ? [makeSnapshot("mainnet-vault", "mainnet")] : []
           ),
         });
 

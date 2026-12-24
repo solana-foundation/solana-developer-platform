@@ -331,7 +331,7 @@ describe.each(JUPITER_LEND_MARKETS)("Jupiter Lend $symbol", (market) => {
         redemptionDelayDays: null,
         riskMetadata: { curator: "jupiter" },
         status: "active",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
         observedAt: new Date().toISOString(),
       });

@@ -55,6 +55,6 @@ export const VAULT_EXPOSURE_CAPS: {
     readonly [Provider in EarnProviderId]?: Readonly<Record<string, VaultExposureCap | null>>;
   };
 } = {
-  "mainnet-beta": {},
+  mainnet: {},
   devnet: {},
 };

@@ -10,7 +10,7 @@ import { required } from "@/test/helpers/required";
 
 /** The fund and settlement token every seeded WisdomTree order uses. */
 export const WISDOMTREE_ORDER_FUND = WISDOMTREE_FUNDS[0];
-export const WISDOMTREE_ORDER_USDC = required(wellKnownMint("USDC", "mainnet-beta"));
+export const WISDOMTREE_ORDER_USDC = required(wellKnownMint("USDC", "mainnet"));
 
 /**
  * Record a WisdomTree order whose source transaction is final and whose

@@ -18,7 +18,7 @@ import {
   strategyTvlUsd,
 } from "./holdings-strategy-list";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
@@ -93,7 +93,7 @@ const SHELF = [
     shareMint: "share-mainnet",
     currentApy: "0.09",
     riskMetadata: { tvlUsd: 40_000_000 },
-    hostCluster: "mainnet-beta",
+    hostCluster: "mainnet",
     fundable: false,
   }),
 ];
@@ -119,7 +119,7 @@ describe("HOLDINGS_AVAILABILITY_LABELS", () => {
       earnDepositAvailabilityLabel(
         availability,
         HOLDINGS_AVAILABILITY_LABELS,
-        { provider: "kamino", hostCluster: "mainnet-beta" },
+        { provider: "kamino", hostCluster: "mainnet" },
         t
       );
 

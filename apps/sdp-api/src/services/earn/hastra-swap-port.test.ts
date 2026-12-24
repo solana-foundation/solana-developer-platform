@@ -51,7 +51,7 @@ describe("createHastraSwapPort", () => {
     const port = createHastraSwapPort(env);
 
     const leg = await port.buildSwapLeg({
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
       inputMint: "wylds",
       outputMint: "usdc",
       amount: "10",

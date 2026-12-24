@@ -371,7 +371,7 @@ describe("vault execution validation", () => {
   });
 
   it("blocks simulation and broadcast on wrong genesis", async () => {
-    const methods = useRealPoolWithDevnetGenesis(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
+    const methods = useRealPoolWithDevnetGenesis(GENESIS_HASH_BY_CLUSTER["mainnet"]);
     const _owner = createNoopSigner(ownerAddress);
 
     await expect(
@@ -396,7 +396,7 @@ describe("vault execution validation", () => {
   });
 
   it("rejects a provider plan that disagrees with the environment-derived cluster", async () => {
-    const mainnetPlan = { ...plan, cluster: "mainnet-beta" } as const;
+    const mainnetPlan = { ...plan, cluster: "mainnet" } as const;
 
     await expect(
       simulateVaultPlan({
@@ -406,7 +406,7 @@ describe("vault execution validation", () => {
         owner: ownerAddress,
         fee: { kind: "wallet-pays" },
       })
-    ).rejects.toThrow("Vault plan targets mainnet-beta, not the expected devnet cluster");
+    ).rejects.toThrow("Vault plan targets mainnet, not the expected devnet cluster");
 
     expect(factory.createClusterRpc).not.toHaveBeenCalled();
   });
@@ -554,7 +554,7 @@ describe("vault execution validation", () => {
     { provider: "veda", program: veda.vaultProgramAddress, name: "user_ata", slot: 5 },
     {
       provider: "jupiter_lend",
-      program: JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"],
+      program: JUPITER_LEND_EARN_PROGRAM_IDS.mainnet,
       name: "depositor_token_account",
       slot: 1,
     },
@@ -920,8 +920,8 @@ describe("vault lookup-table reads", () => {
   });
 
   describe("sponsored swap simulation", () => {
-    const earn = JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"];
-    const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS["mainnet-beta"];
+    const earn = JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"];
+    const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS["mainnet"];
     const programs = [earn, liquidity];
     const venue = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
     const swapped = {

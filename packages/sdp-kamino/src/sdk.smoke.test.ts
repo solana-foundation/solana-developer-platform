@@ -35,7 +35,7 @@ import type { KaminoInstructionPlan, KaminoRuntime } from "./types";
 // Opt-in local fork only. Synthetic wallets are funded through Surfpool, never
 // an existing keypair. Provider program and vault data are not patched by cheatcodes.
 const RPC_URL = process.env.KAMINO_SMOKE_RPC_URL;
-const CLUSTER = process.env.KAMINO_SMOKE_CLUSTER ?? "mainnet-beta";
+const CLUSTER = process.env.KAMINO_SMOKE_CLUSTER ?? "mainnet";
 const VAULT = address(
   process.env.KAMINO_SMOKE_VAULT ?? "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E"
 );
@@ -104,7 +104,7 @@ async function execute(
 
 describe.skipIf(!RPC_URL)("Kamino plans against a local fork", () => {
   it("enforces the deposit floor, lands a deposit, and redeems partial and full positions", async () => {
-    if (CLUSTER !== "mainnet-beta" && CLUSTER !== "devnet") throw new Error("Unsupported cluster");
+    if (CLUSTER !== "mainnet" && CLUSTER !== "devnet") throw new Error("Unsupported cluster");
     const runtime = { cluster: CLUSTER as SolanaCluster, rpcUrl: RPC_URL ?? "" };
     const rpc = createSolanaRpc(runtime.rpcUrl);
     const owner = await generateKeyPairSigner();
@@ -230,7 +230,7 @@ describe.skipIf(!RPC_URL)("Kamino plans against a local fork", () => {
     expect(returned).toBeGreaterThan(99_000_000n);
   }, 180_000);
   it("does not refund a concurrent creation claimant who paid no rent", async () => {
-    if (CLUSTER !== "mainnet-beta" && CLUSTER !== "devnet") throw new Error("Unsupported cluster");
+    if (CLUSTER !== "mainnet" && CLUSTER !== "devnet") throw new Error("Unsupported cluster");
     const runtime = { cluster: CLUSTER as SolanaCluster, rpcUrl: RPC_URL ?? "" };
     const rpc = createSolanaRpc(runtime.rpcUrl);
     const owner = await generateKeyPairSigner();

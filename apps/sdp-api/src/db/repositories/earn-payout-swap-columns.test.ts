@@ -2,7 +2,7 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
 
-const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
 
 describe("payoutSwapColumnsSchema", () => {
   it("reads text, NULL and a column a pre-migration row lacks", () => {

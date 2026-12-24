@@ -763,23 +763,23 @@ describe("Payments routes — list transfers", () => {
       ]);
       expect(rpc.calls).toContainEqual({ cluster: "devnet", method: "getSignaturesForAddress" });
       expect(rpc.calls).toContainEqual({ cluster: "devnet", method: "getTransaction" });
-      expect(rpc.calls.filter((call) => call.cluster === "mainnet-beta")).toEqual([]);
+      expect(rpc.calls.filter((call) => call.cluster === "mainnet")).toEqual([]);
     });
 
-    it("reads a Production wallet's observed history on mainnet-beta only", async () => {
+    it("reads a Production wallet's observed history on mainnet only", async () => {
       await seedProductionPrivyWallet({
         custodyWalletId: "cwlt_observed_production",
         publicKey: TEST_SOLANA_ADDRESSES.wallet3,
       });
       const productionTokenAccount = await associatedTokenAddress(
         address(TEST_SOLANA_ADDRESSES.wallet3),
-        address(WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address),
+        address(WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address),
         TOKEN_PROGRAM_ADDRESS
       );
       const observedSig = answerObservedSolDeposit(TEST_SOLANA_ADDRESSES.wallet3, [
         {
           pubkey: productionTokenAccount,
-          mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+          mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
           amount: "0",
           decimals: 6,
           uiAmountString: "0",
@@ -793,14 +793,14 @@ describe("Payments routes — list transfers", () => {
         { signature: observedSig, amount: "0.002" },
       ]);
       expect(rpc.calls).toContainEqual({
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         method: "getTokenAccountsByOwner",
       });
       expect(signatureHistoryReads()).toEqual([
-        historyRead("mainnet-beta", TEST_SOLANA_ADDRESSES.wallet3),
-        historyRead("mainnet-beta", productionTokenAccount),
+        historyRead("mainnet", TEST_SOLANA_ADDRESSES.wallet3),
+        historyRead("mainnet", productionTokenAccount),
       ]);
-      expect(rpc.calls).toContainEqual({ cluster: "mainnet-beta", method: "getTransaction" });
+      expect(rpc.calls).toContainEqual({ cluster: "mainnet", method: "getTransaction" });
       expect(rpc.calls.filter((call) => call.cluster === "devnet")).toEqual([]);
     });
 

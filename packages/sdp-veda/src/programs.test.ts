@@ -19,12 +19,12 @@ describe("vedaClusterConfig", () => {
     const devnet = vedaClusterConfig("devnet");
     expect(devnet.cluster).toBe("devnet");
     expect(String(devnet.vaultProgramAddress)).toBe("ASN8Cz36kQSZf2ZrgUbRShaKUpN4CJoTGdv6C5uMsy3J");
-    const mainnet = vedaClusterConfig("mainnet-beta");
+    const mainnet = vedaClusterConfig("mainnet");
     expect(String(mainnet.vaultProgramAddress)).toBe(
       "Hk7HuPaah67YNneQEB2g4GeGb74DGH59e8DBn4qT2Ggc"
     );
     expect(mainnet.vaultStateAddresses.map(String)).toEqual(
-      vedaDeployment("mainnet-beta")?.vaultStateAddresses
+      vedaDeployment("mainnet")?.vaultStateAddresses
     );
     expect(mainnet.vaultStateAddresses).toHaveLength(2);
   });

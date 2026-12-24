@@ -1,5 +1,6 @@
 import { type CustodyMode, isCustodyModeAllowedInEnvironment } from "@sdp/types/custody";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
+import { solanaClusterSchema } from "@sdp/types/solana-cluster-schema";
 import {
   SDP_ENVIRONMENT_BY_CLUSTER,
   SOLANA_CLUSTERS,
@@ -14,7 +15,7 @@ function readAllowedClusters(): readonly SolanaCluster[] {
     SAFE_PROXY_ALLOWED_CLUSTERS: z
       .string()
       .transform((value) => value.split(","))
-      .pipe(z.array(z.enum(SOLANA_CLUSTERS)).min(1)),
+      .pipe(z.array(solanaClusterSchema).min(1)),
   }).SAFE_PROXY_ALLOWED_CLUSTERS;
 }
 

@@ -76,7 +76,7 @@ describe("requestDevnetFaucetAirdrop", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       statusCode: 403,
-      details: { reason: "faucet_devnet_only", cluster: "mainnet-beta" },
+      details: { reason: "faucet_devnet_only", cluster: "mainnet" },
     });
     expect(rpc.calls).toEqual([]);
   });

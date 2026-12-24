@@ -52,7 +52,7 @@ describe("assertPlanTargetsCluster", () => {
    * regresses to the plain constructor, this is the test that fails.
    */
   it("REJECTS a devnet plan carrying the mainnet kvault program", () => {
-    const mainnetKvault = KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"];
+    const mainnetKvault = KAMINO_KVAULT_PROGRAM_IDS["mainnet"];
     expect(() => assertPlanTargetsCluster(plan("devnet", [mainnetKvault]))).toThrow(
       KaminoProgramMismatchError
     );
@@ -60,7 +60,7 @@ describe("assertPlanTargetsCluster", () => {
 
   it("rejects the mirror case — a mainnet plan carrying the devnet program", () => {
     const devnetKvault = KAMINO_KVAULT_PROGRAM_IDS.devnet;
-    expect(() => assertPlanTargetsCluster(plan("mainnet-beta", [devnetKvault]))).toThrow(
+    expect(() => assertPlanTargetsCluster(plan("mainnet", [devnetKvault]))).toThrow(
       KaminoProgramMismatchError
     );
   });
@@ -99,7 +99,7 @@ describe("assertPlanTargetsCluster", () => {
       instructions: [
         { programAddress: devnet.kvaultProgramId, accounts: [], data: new Uint8Array() },
         {
-          programAddress: address(KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"]),
+          programAddress: address(KAMINO_KVAULT_PROGRAM_IDS["mainnet"]),
           accounts: [],
           data: new Uint8Array(),
         },
@@ -138,7 +138,7 @@ describe("assertPlanInstructionsSupported", () => {
   const floorVariant = anchorDiscriminator("deposit_with_min_shares_out");
   const legacyDeposit = anchorDiscriminator("deposit");
   const devnet = kaminoClusterConfig("devnet");
-  const mainnet = kaminoClusterConfig("mainnet-beta");
+  const mainnet = kaminoClusterConfig("mainnet");
 
   it("pins the floor variant's discriminator to the bytes klend-sdk 10 emits", () => {
     // The guard carries the bytes rather than hashing at runtime; this is what
@@ -188,7 +188,7 @@ describe("assertPlanInstructionsSupported", () => {
   it("accepts the floor variant on mainnet, whose build implements it", () => {
     expect(() =>
       assertPlanTargetsCluster(
-        planWithData("mainnet-beta", [{ program: mainnet.kvaultProgramId, data: floorVariant }])
+        planWithData("mainnet", [{ program: mainnet.kvaultProgramId, data: floorVariant }])
       )
     ).not.toThrow();
   });

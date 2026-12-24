@@ -960,7 +960,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   describe("payout swap", () => {
-    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
 
     /** A withdrawal whose same-transaction swap spent `input` of the deposit token. */
     async function seedPayoutWithdrawal(input: string) {

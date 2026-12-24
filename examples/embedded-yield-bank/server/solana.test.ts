@@ -87,8 +87,8 @@ describe("Northstar RPC cluster guard", () => {
         assertRpcCluster("https://devnet.example.test", "devnet")
       ).resolves.toBeUndefined();
       await expect(
-        assertRpcCluster("https://wrong.example.test", "mainnet-beta")
-      ).rejects.toThrow("does not serve mainnet-beta");
+        assertRpcCluster("https://wrong.example.test", "mainnet")
+      ).rejects.toThrow("does not serve mainnet");
     } finally {
       globalThis.fetch = originalFetch;
     }

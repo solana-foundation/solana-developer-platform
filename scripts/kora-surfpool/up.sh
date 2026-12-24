@@ -274,9 +274,9 @@ write_cluster_pool_env() {
   local lane_suffix cluster_suffix provider
   case "${KORA_SURFPOOL_CLUSTER:-devnet}" in
     devnet) lane_suffix="DEVNET" ;;
-    mainnet-beta) lane_suffix="MAINNET" ;;
+    mainnet) lane_suffix="MAINNET" ;;
     *)
-      echo "KORA_SURFPOOL_CLUSTER must be devnet or mainnet-beta, got ${KORA_SURFPOOL_CLUSTER}" >&2
+      echo "KORA_SURFPOOL_CLUSTER must be devnet or mainnet, got ${KORA_SURFPOOL_CLUSTER}" >&2
       exit 1
       ;;
   esac
@@ -301,7 +301,7 @@ write_runtime_env() {
     write_cluster_pool_env
     # Sponsorship prices and settles on the lane cluster's Kora upstream: point it at Surfpool,
     # and blank the other cluster's so nothing inherits a real endpoint from Doppler.
-    if [ "${KORA_SURFPOOL_CLUSTER:-devnet}" = "mainnet-beta" ]; then
+    if [ "${KORA_SURFPOOL_CLUSTER:-devnet}" = "mainnet" ]; then
       echo "KORA_MAINNET_RPC_URL=$(shell_quote "${SURFPOOL_RPC_URL}")"
       echo "KORA_DEVNET_RPC_URL="
     else

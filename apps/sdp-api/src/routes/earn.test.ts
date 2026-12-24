@@ -179,7 +179,7 @@ describe("Earn core HTTP surface", () => {
     // be filtered by environment scoping alone.
     const production = await strategy({
       environment: "production",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       riskMetadata: { tvlUsd: 10_000_000 },
     });
     const response = await get("/v1/earn/discovery");
@@ -197,7 +197,7 @@ describe("Earn core HTTP surface", () => {
     // the sandbox view.
     const production = await strategy({
       environment: "production",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       riskMetadata: { tvlUsd: 10_000_000 },
     });
     const response = await app.request(

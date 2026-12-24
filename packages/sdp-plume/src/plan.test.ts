@@ -34,7 +34,7 @@ import { evmWord, mintHook, redeemCompose } from "./abi";
 import { admitPlumeTransaction } from "./plan";
 
 const vault = PLUME_VAULTS[0];
-const mint = wellKnownMint("USDC", "mainnet-beta");
+const mint = wellKnownMint("USDC", "mainnet");
 if (vault === undefined || mint === undefined)
   throw new Error("Test requires the pinned nOPAL deployment");
 const usdc = mint;

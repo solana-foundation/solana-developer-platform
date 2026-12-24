@@ -130,7 +130,7 @@ async function scenario(direction: EarnMovementDirection) {
         return Response.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
+          result: GENESIS_HASH_BY_CLUSTER.mainnet,
         });
       if (request.method === "getTransaction" && request.params[0] === SOURCE) {
         rpcReads.push("source");

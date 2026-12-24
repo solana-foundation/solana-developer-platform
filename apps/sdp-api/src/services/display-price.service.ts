@@ -27,7 +27,7 @@ const priceCache = createMintLookupCache<DisplayPriceAnswer>(PRICE_CACHE_TTL_MS,
  */
 const MAINNET_MINT_BY_DEVNET_MINT: ReadonlyMap<string, string> = new Map(
   Object.values<WellKnownToken>(WELL_KNOWN_TOKENS).flatMap(({ mints }) =>
-    mints.devnet ? [[mints.devnet.address, mints["mainnet-beta"].address] as const] : []
+    mints.devnet ? [[mints.devnet.address, mints["mainnet"].address] as const] : []
   )
 );
 let activeRequests = 0;
@@ -198,8 +198,7 @@ export async function fetchDisplayUsdPrices(
   for (const mint of mints) {
     const trimmed = mint.trim();
     if (trimmed === "") continue;
-    const mainnetMint =
-      cluster === "mainnet-beta" ? trimmed : MAINNET_MINT_BY_DEVNET_MINT.get(trimmed);
+    const mainnetMint = cluster === "mainnet" ? trimmed : MAINNET_MINT_BY_DEVNET_MINT.get(trimmed);
     if (mainnetMint) priceAs.set(trimmed, mainnetMint);
   }
   if (priceAs.size === 0) return new Map();
@@ -214,10 +213,8 @@ export async function fetchDisplayUsdPrices(
     return new Map();
   }
   nextMissingKeyReportAt = 0;
-  const snapshots = await priceCache.lookup(
-    "mainnet-beta",
-    [...new Set(priceAs.values())],
-    (missing) => fetchMissingPrices(env, apiKey, missing)
+  const snapshots = await priceCache.lookup("mainnet", [...new Set(priceAs.values())], (missing) =>
+    fetchMissingPrices(env, apiKey, missing)
   );
   const prices = new Map<string, number>();
   const now = Date.now();

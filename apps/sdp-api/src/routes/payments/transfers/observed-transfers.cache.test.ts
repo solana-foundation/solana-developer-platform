@@ -105,7 +105,7 @@ describe("observed-transfers parsed-transaction cache", () => {
 
     expect(transactionReads()).toEqual([
       { cluster: "devnet", method: "getTransaction" },
-      { cluster: "mainnet-beta", method: "getTransaction" },
+      { cluster: "mainnet", method: "getTransaction" },
     ]);
     expect(devnetRows).toHaveLength(1);
     expect(mainnetRows).toEqual([]);

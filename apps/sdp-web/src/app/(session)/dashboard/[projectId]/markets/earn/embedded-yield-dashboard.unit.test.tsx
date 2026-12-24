@@ -33,8 +33,8 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   }),
 }));
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const EURC = WELL_KNOWN_TOKENS.EURC.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const EURC = WELL_KNOWN_TOKENS.EURC.mints["mainnet"].address;
 const READ_AT = Date.parse("2026-12-08T12:00:00Z");
 const INTEGRATION = "/dashboard/markets/earn?tab=integration";
 const SHARED_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";

@@ -14,7 +14,7 @@ Match the docs and API to the user's project. The installed copy links to produc
 | Project | Docs index | OpenAPI |
 | --- | --- | --- |
 | Sandbox (devnet) | `https://platform-devnet.solana.com/docs.md` | `https://sdp-api-devnet.solana.com/openapi.json` |
-| Production (mainnet-beta) | `https://platform.solana.com/docs.md` | `https://sdp-api.solana.com/openapi.json` |
+| Production (mainnet) | `https://platform.solana.com/docs.md` | `https://sdp-api.solana.com/openapi.json` |
 
 - [Docs index](https://platform.solana.com/docs.md): every published page, with a line on each. Find the page for the task here.
 - [llms.txt](https://platform.solana.com/docs/ai/llms.txt): the key pages and the API reference.

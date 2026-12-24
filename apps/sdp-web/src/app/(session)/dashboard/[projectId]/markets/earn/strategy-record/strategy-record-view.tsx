@@ -368,7 +368,7 @@ function recordDepositAvailability(
   environment: ReturnType<typeof useDashboardWorkspace>["sdpEnvironment"],
   providerAccess: EarnProviderAccess | null
 ): EarnVaultDepositAvailability {
-  if (environment === "sandbox" && strategy.hostCluster === "mainnet-beta") {
+  if (environment === "sandbox" && strategy.hostCluster === "mainnet") {
     return "cluster_unavailable";
   }
   return earnVaultDepositAvailability(strategy, environment, providerAccess);

@@ -172,8 +172,8 @@ describe("durable operations repository", () => {
   });
 
   it("keeps a payout swap's intent and terms beside the strict JSON older revisions read", async () => {
-    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-    const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
+    const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
     const prepared = input({
       source: { ownerAddress: "owner" },
       intent: {

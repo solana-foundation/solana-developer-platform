@@ -92,7 +92,7 @@ your details. If requests aren't open, contact the SDP team.
 ## 2. Open your production project
 
 After approval, sign in again and open **Default Production Project** on
-`mainnet-beta`. Sandbox wallets, provider connections and API keys don't
+`mainnet`. Sandbox wallets, provider connections and API keys don't
 carry over.
 
 ## 3. Connect your custody provider account
@@ -252,7 +252,7 @@ Each key carries three independent controls: grants, a wallet scope, and an IP a
 
 ## Key scope
 
-A key belongs to one **project** and inherits that project's environment: a key from a sandbox project reaches devnet, one from a production project mainnet-beta. The key itself doesn't name its environment; the dashboard shows it next to each key. A key reaches only its own project's resources. There is no cross-project or organization-wide key.
+A key belongs to one **project** and inherits that project's environment: a key from a sandbox project reaches devnet, one from a production project mainnet. The key itself doesn't name its environment; the dashboard shows it next to each key. A key reaches only its own project's resources. There is no cross-project or organization-wide key.
 
 ## Authorization layers
 
@@ -327,7 +327,7 @@ Keys use the shared Solana Foundation format, `sf_<key id>_<secret><checksum>`:
 | `<secret>` | 43 base62 characters (256 random bits) |
 | `<checksum>` | 6 base62 characters, so a mistyped key is refused at once and secret scanners can match a leaked one |
 
-The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta).
+The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet).
 
 ## Grants by module
 
@@ -706,7 +706,7 @@ Source: https://platform.solana.com/docs/reference/conventions
 Every route follows these rules:
 
 - [Authentication](/docs/developing-with-sdp/authentication): send an API key in the `Authorization` header. Its grants decide what it can do.
-- [Environments](/docs/developing-with-sdp#environments): a project runs in sandbox (devnet) or production (mainnet-beta), and its keys work in that environment only.
+- [Environments](/docs/developing-with-sdp#environments): a project runs in sandbox (devnet) or production (mainnet), and its keys work in that environment only.
 - [Idempotency](/docs/developing-with-sdp/idempotency): send an `Idempotency-Key` to retry a mutation safely. Routes that move money require one.
 - [Errors](/docs/reference/conventions/errors): handle JSON errors and edge rejections.
 - [Pagination](/docs/reference/conventions/pagination): lists return one page at a time.
@@ -38918,7 +38918,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 
@@ -39922,7 +39922,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 
@@ -40878,7 +40878,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 
@@ -41721,7 +41721,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 
@@ -42508,7 +42508,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 
@@ -43311,7 +43311,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 
@@ -44136,7 +44136,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             SDP custody wallet authorizing this action.
 
-          - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
+          - **`network`** · `string` · required · one of `devnet`, `mainnet`
 
           - **`feePayer`** · `string` · required · min length 1 · max length 256
 

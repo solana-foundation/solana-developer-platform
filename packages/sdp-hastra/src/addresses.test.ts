@@ -12,12 +12,12 @@ import { createAssociatedTokenInstruction, prefundOwnerRentInstruction } from ".
 
 // Values recorded from the @solana/web3.js implementation this package replaced, so the kit
 // derivations and builders are pinned to exactly what SDP signed before.
-const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet-beta"];
+const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet"];
 if (!configuredDeployment) throw new Error("test premise: Hastra mainnet deployment is configured");
 const DEPLOYMENT = configuredDeployment;
 const OWNER = address("C4XGF8r1gQP7p2PeKcRAFNwGAU1gCxiinRufqddY1m98");
 const PAYER = address("9jQqxu5N6bV1qkh1Yv5F6zSMDNFCV2eqRV8HqvcHhk9V");
-const configuredUsdc = wellKnownMint("USDC", "mainnet-beta");
+const configuredUsdc = wellKnownMint("USDC", "mainnet");
 if (!configuredUsdc) throw new Error("test premise: mainnet USDC is configured");
 const USDC = address(configuredUsdc);
 const OWNER_USDC = "8zxEFqNwajQHAJeQoBbQ4z4zUNSt4K5JFX24zXKQJCpK";

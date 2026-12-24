@@ -183,7 +183,7 @@ describe("resolveVaultExposureCap", () => {
       DEFAULT_VAULT_EXPOSURE_CAP
     );
     // A cluster with no table at all is still capped.
-    expect(resolveVaultExposureCap("mainnet-beta", "kamino", CAPPED_VAULT)).toEqual(
+    expect(resolveVaultExposureCap("mainnet", "kamino", CAPPED_VAULT)).toEqual(
       DEFAULT_VAULT_EXPOSURE_CAP
     );
   });

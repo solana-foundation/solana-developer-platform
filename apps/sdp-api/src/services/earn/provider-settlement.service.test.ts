@@ -224,7 +224,7 @@ describe("WisdomTree provider delivery evidence", () => {
 
   async function delivery(direction: EarnMovementDirection) {
     const fund = WISDOMTREE_FUNDS[0];
-    const usdc = wellKnownMint("USDC", "mainnet-beta");
+    const usdc = wellKnownMint("USDC", "mainnet");
     if (fund === undefined || usdc === undefined) throw new Error("Expected mainnet fund and USDC");
     const purchase = direction === "deposit";
     const tokenMint = purchase ? fund.mint : usdc;

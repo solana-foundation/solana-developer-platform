@@ -107,7 +107,7 @@ export interface ProviderStrategySnapshot {
    * cluster, because that assumption is exactly what a single-cluster provider
    * catalogued into the wrong environment would violate silently (see
    * `EarnStrategy` in @sdp/types). Kamino answers per data source:
-   * `mainnet-beta` from the REST shelf
+   * `mainnet` from the REST shelf
    * in production, `devnet` from the on-chain read elsewhere — and that second
    * one is measured (genesis hash) rather than inferred from the environment,
    * which is the whole point of this field.

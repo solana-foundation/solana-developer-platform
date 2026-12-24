@@ -145,7 +145,7 @@ export const TEST_MOONPAY_OFFRAMP_URL = "https://sell-sandbox.moonpay.com";
 
 export const DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
-export const MAINNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+export const MAINNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
 
 let originalMoonPaySandboxApiKey: string | undefined;
 

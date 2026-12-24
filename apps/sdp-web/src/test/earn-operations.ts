@@ -19,7 +19,7 @@ export function testEarnOperation(changes: Partial<Operation> = {}): Operation {
       kind: "earn.deposit",
       strategyId: "strategy-kamino",
       source: { walletId: "wallet-1" },
-      amount: { mint: requiredWellKnownMint("USDC", "mainnet-beta"), value: "250" },
+      amount: { mint: requiredWellKnownMint("USDC", "mainnet"), value: "250" },
     },
     actionId: "action",
     version: 1,
@@ -57,7 +57,7 @@ export function testPendingWithdrawal(
   route: DelayedRoute = "operator_redemption"
 ): Operation {
   const ordered = route === "provider_order";
-  const quoted = { mint: requiredWellKnownMint("USDC", "mainnet-beta"), value: "100" };
+  const quoted = { mint: requiredWellKnownMint("USDC", "mainnet"), value: "100" };
   return testEarnOperation({
     id: "withdrawal-1",
     kind: "earn.withdraw",

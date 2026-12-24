@@ -41,7 +41,7 @@ import { observeEarnTransactions } from "./observe-earn-transactions";
 const decodeEvents =
   vi.fn<EarnVaultQueuedWithdrawProvider["decodeQueuedWithdrawalLifecycleEvents"]>();
 const readQueuedRequest = vi.fn<EarnVaultQueuedWithdrawProvider["readQueuedWithdrawalRequest"]>();
-const USDC_MINT = required(wellKnownMint("USDC", "mainnet-beta"));
+const USDC_MINT = required(wellKnownMint("USDC", "mainnet"));
 
 const ORG = "org_recent_vault";
 const USER = "user_recent_vault";

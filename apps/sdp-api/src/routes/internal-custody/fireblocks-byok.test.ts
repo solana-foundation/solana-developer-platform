@@ -496,7 +496,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const fetch = providerResponse();
     await connect(`${PROJECT_ID}_production`);
     expect(String(required(fetch.mock.calls[0])[0])).toBe(
-      `${safeProxyBase("fireblocks", "mainnet-beta")}/v1/vault/accounts/0/SOL/addresses_paginated`
+      `${safeProxyBase("fireblocks", "mainnet")}/v1/vault/accounts/0/SOL/addresses_paginated`
     );
     for (const extra of [
       { apiBaseUrl: "https://other.invalid" },

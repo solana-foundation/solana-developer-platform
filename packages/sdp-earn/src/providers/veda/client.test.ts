@@ -38,8 +38,8 @@ import {
 const client = new VedaEarnClient();
 
 const USDC_DEVNET = wellKnownMint("USDC", "devnet") as string;
-const USDC_MAINNET = wellKnownMint("USDC", "mainnet-beta") as string;
-const USDT_MAINNET = wellKnownMint("USDT", "mainnet-beta") as string;
+const USDC_MAINNET = wellKnownMint("USDC", "mainnet") as string;
+const USDT_MAINNET = wellKnownMint("USDT", "mainnet") as string;
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 
 /**
@@ -264,7 +264,7 @@ describe("the Veda deployment registry", () => {
       vaultStateAddresses: ["3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU"],
     });
     assert.equal(isVedaDeployed("devnet"), true);
-    assert.deepEqual(vedaDeployment("mainnet-beta"), {
+    assert.deepEqual(vedaDeployment("mainnet"), {
       vaultProgramAddress: "Hk7HuPaah67YNneQEB2g4GeGb74DGH59e8DBn4qT2Ggc",
       queueProgramAddress: "DcUCQaCoHqdq1F2UjRry8uBKGFxG9qXScVxdydsEo4Jh",
       hookProgramAddress: "AFCk34JNqkGFXeH2ZfrGuTp4E7SbLrt7Jsqd4Htk8dnK",
@@ -273,16 +273,16 @@ describe("the Veda deployment registry", () => {
         "r5Np3scE8udYksx7SCJnsaBQ9nA4i82PMyFh7Y6kfqC",
       ],
     });
-    assert.equal(isVedaDeployed("mainnet-beta"), true);
+    assert.equal(isVedaDeployed("mainnet"), true);
   });
 
   it("states both clusters explicitly, so a missing one is a visible gap", () => {
-    assert.deepEqual(Object.keys(VEDA_DEPLOYMENTS).sort(), ["devnet", "mainnet-beta"]);
+    assert.deepEqual(Object.keys(VEDA_DEPLOYMENTS).sort(), ["devnet", "mainnet"]);
   });
 
   it("resolves declared deposit symbols to each cluster's own mint", () => {
     assert.deepEqual(vedaDepositMints("devnet"), [USDC_DEVNET]);
-    assert.deepEqual(vedaDepositMints("mainnet-beta"), [
+    assert.deepEqual(vedaDepositMints("mainnet"), [
       USDC_MAINNET,
       "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB",
     ]);
@@ -370,7 +370,7 @@ describe("decodeAssetData", () => {
 describe("VedaEarnClient.listStrategies", () => {
   it("publishes both PRIME vaults as RWAs with their exact assets and queued liquidity", async () => {
     stubRpc({
-      genesis: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
+      genesis: GENESIS_HASH_BY_CLUSTER["mainnet"],
       accounts: VEDA_MAINNET_VAULTS.map((vault) =>
         encodeBoringVault({
           vaultId: BigInt(vault.vaultId),
@@ -398,13 +398,13 @@ describe("VedaEarnClient.listStrategies", () => {
       assert.equal(strategy.name, vault.name);
       assert.equal(strategy.sourceKind, "rwa");
       assert.equal(strategy.shareMint, vault.shareMint);
-      assert.equal(strategy.hostCluster, "mainnet-beta");
+      assert.equal(strategy.hostCluster, "mainnet");
       assert.equal(strategy.liquidityTerm, "delayed");
       assert.deepEqual(strategy.depositMints, [vault.assetMint]);
       assert.equal(isStrategyWithinDeclaredSupport(client.declaredSupport, strategy), true);
       for (const asset of VEDA_MAINNET_VAULTS) {
         assert.equal(
-          isVedaDepositMint(asset.assetMint, "mainnet-beta", vault.vaultStateAddress),
+          isVedaDepositMint(asset.assetMint, "mainnet", vault.vaultStateAddress),
           asset.assetMint === vault.assetMint
         );
       }
@@ -414,7 +414,7 @@ describe("VedaEarnClient.listStrategies", () => {
 
   describe("Veda API figures", () => {
     const mainnetRpc = () => ({
-      genesis: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
+      genesis: GENESIS_HASH_BY_CLUSTER.mainnet,
       accounts: VEDA_MAINNET_VAULTS.map((vault) =>
         encodeBoringVault({
           vaultId: BigInt(vault.vaultId),
@@ -624,14 +624,14 @@ describe("VedaEarnClient.listStrategies", () => {
      * must throw rather than return a short shelf.
      */
     it("throws when the RPC serves a different cluster", async () => {
-      stubRpc({ genesis: GENESIS_HASH_BY_CLUSTER["mainnet-beta"] });
+      stubRpc({ genesis: GENESIS_HASH_BY_CLUSTER["mainnet"] });
       await assert.rejects(client._listVaultStrategies(RPC_URL, "devnet", DEPLOYMENT), {
         code: "PROVIDER_NOT_CONFIGURED",
       });
     });
 
     it("proves the cluster BEFORE reading any account", async () => {
-      const calls = stubRpc({ genesis: GENESIS_HASH_BY_CLUSTER["mainnet-beta"] });
+      const calls = stubRpc({ genesis: GENESIS_HASH_BY_CLUSTER["mainnet"] });
       await assert.rejects(client._listVaultStrategies(RPC_URL, "devnet", DEPLOYMENT));
       assert.deepEqual(
         calls.map((call) => call.method),

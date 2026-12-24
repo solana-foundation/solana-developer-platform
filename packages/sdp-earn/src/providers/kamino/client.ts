@@ -29,7 +29,7 @@ import { listKaminoDevnetVaults } from "./devnet";
  * `?env=devnet` and returns a byte-identical mainnet payload, so the probe that
  * "confirmed" mainnet-only could not have failed.
  */
-const KAMINO_HOST_CLUSTER = "mainnet-beta" as const;
+const KAMINO_HOST_CLUSTER = "mainnet" as const;
 
 /**
  * Minimum vault TVL, in USD, to enter the catalogue.
@@ -432,7 +432,7 @@ export function distillKaminoVault(
  *   supplies for devnet (`ctx.catalogueRpcUrl`), and a missing one fails closed
  *   with PROVIDER_NOT_CONFIGURED rather than silently emptying the shelf.
  * - **Two clusters, two SOURCES.** `ctx.environment` selects between them:
- *   production reads the mainnet REST shelf (`hostCluster: "mainnet-beta"`),
+ *   production reads the mainnet REST shelf (`hostCluster: "mainnet"`),
  *   every other environment reads the devnet kvault program on-chain
  *   (`./devnet.ts`, `hostCluster: "devnet"`). Non-production issues no request
  *   to api.kamino.finance at all, which is stronger than fetching and
@@ -448,7 +448,7 @@ export function distillKaminoVault(
  * have caught the error. The chain would have.
  */
 export class KaminoEarnClient extends StubEarnClient implements EarnLiveMetricsProvider {
-  readonly compositionClusters = ["mainnet-beta"] as const;
+  readonly compositionClusters = ["mainnet"] as const;
   readStrategyComposition = readKaminoComposition;
 
   readonly provider = "kamino" as const;

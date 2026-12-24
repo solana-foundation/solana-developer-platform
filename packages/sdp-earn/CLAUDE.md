@@ -386,7 +386,7 @@ is also what makes Veda's `sourceKind` defensible: every row traces to an
 address Veda named rather than to anything a stranger could create.
 
 `VEDA_DEPLOYMENTS.devnet` pins Veda's confirmed Test Vault programs and vault
-state, measured on chain. `VEDA_DEPLOYMENTS["mainnet-beta"]` pins the USDC
+state, measured on chain. `VEDA_DEPLOYMENTS["mainnet"]` pins the USDC
 PRIME (id 0) and OUSD PRIME (id 1) vaults Veda redeployed for SDP in December
 2026 (PRO-1960), each pinned to one asset in `VEDA_MAINNET_VAULTS`. Veda named
 the vaults; their programs and ids were read from chain, so a replacement
@@ -426,7 +426,7 @@ itself and what that turned into on the shelf.
 
 Every `ProviderStrategySnapshot` states the cluster from which its INSTRUMENT is
 reachable, and it is not implied by the environment. Kamino answers per data
-source — `mainnet-beta` from the REST shelf in production, `devnet` from the
+source — `mainnet` from the REST shelf in production, `devnet` from the
 on-chain read elsewhere — and the second is MEASURED (genesis hash) before a
 single vault is returned, not inferred from the environment.
 

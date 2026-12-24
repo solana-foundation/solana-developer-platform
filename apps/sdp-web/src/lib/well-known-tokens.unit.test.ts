@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 // It is exercised here because the dashboard is its heaviest consumer and this
 // suite runs without containers.
 
-const CLUSTERS: SolanaCluster[] = ["devnet", "mainnet-beta"];
+const CLUSTERS: SolanaCluster[] = ["devnet", "mainnet"];
 
 describe("WELL_KNOWN_TOKENS", () => {
   it("declares decimals on each mint rather than on the token", () => {
@@ -53,13 +53,13 @@ describe("WELL_KNOWN_TOKEN_BY_MINT", () => {
     // mainnet, so the entry has to claim both — dedupe by address, not identity.
     const eurc = WELL_KNOWN_TOKEN_BY_MINT.get(WELL_KNOWN_TOKENS.EURC.mints.devnet.address);
 
-    expect([...(eurc?.clusters ?? [])].sort()).toEqual(["devnet", "mainnet-beta"]);
+    expect([...(eurc?.clusters ?? [])].sort()).toEqual(["devnet", "mainnet"]);
   });
 
   it("claims only the one cluster a single-cluster token is deployed on", () => {
-    const usdt = WELL_KNOWN_TOKEN_BY_MINT.get(WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address);
+    const usdt = WELL_KNOWN_TOKEN_BY_MINT.get(WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address);
 
-    expect(usdt?.clusters).toEqual(["mainnet-beta"]);
+    expect(usdt?.clusters).toEqual(["mainnet"]);
   });
 
   it("agrees with the catalogue about which clusters a mint is valid on", () => {
@@ -80,7 +80,7 @@ describe("WELL_KNOWN_TOKEN_BY_MINT", () => {
 describe("wellKnownMint and wellKnownDecimals", () => {
   it("resolves a token deployed on both clusters", () => {
     expect(wellKnownMint("SOL", "devnet")).toBe(SOL_MINT);
-    expect(wellKnownDecimals("SOL", "mainnet-beta")).toBe(9);
+    expect(wellKnownDecimals("SOL", "mainnet")).toBe(9);
   });
 
   it("returns undefined rather than another cluster's value when undeployed", () => {
@@ -88,6 +88,6 @@ describe("wellKnownMint and wellKnownDecimals", () => {
     // exist there, and for USDS it would scale amounts by the wrong power.
     expect(wellKnownMint("USDS", "devnet")).toBeUndefined();
     expect(wellKnownDecimals("USDS", "devnet")).toBeUndefined();
-    expect(wellKnownDecimals("USDS", "mainnet-beta")).toBe(6);
+    expect(wellKnownDecimals("USDS", "mainnet")).toBe(6);
   });
 });

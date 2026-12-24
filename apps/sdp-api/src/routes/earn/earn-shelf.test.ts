@@ -91,7 +91,7 @@ describe("the shipped Earn shelf", () => {
 describe("earnShelfPredicates", () => {
   const shelf: EarnShelf = {
     devnet: { kamino: ["devnet-vault"] },
-    "mainnet-beta": { veda: ["mainnet-vault"] },
+    mainnet: { veda: ["mainnet-vault"] },
   };
   const predicates = earnShelfPredicates(shelf);
 
@@ -105,7 +105,7 @@ describe("earnShelfPredicates", () => {
     ).toBe(true);
     expect(
       predicates.isOnEarnShelf({
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         provider: "kamino",
         providerReference: "devnet-vault",
       })
@@ -146,7 +146,7 @@ describe("mainnet deposit TVL policy", () => {
   it.each([10_000_000, 10_000_000.01, 50_000_000])("admits reported USD TVL %s", (tvlUsd) => {
     expect(
       hasEarnDepositTvl({
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         provider: "kamino",
         riskMetadata: { tvlUsd },
       })
@@ -160,7 +160,7 @@ describe("mainnet deposit TVL policy", () => {
     // row admission admits is never missing from a page.
     expect(
       hasEarnDepositTvl({
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         provider: "kamino",
         riskMetadata: { tvlUsd: Number("9999999.9999999999") },
       })
@@ -183,7 +183,7 @@ describe("mainnet deposit TVL policy", () => {
   ])("refuses unknown, malformed or insufficient mainnet USD TVL %j", (tvlUsd) => {
     expect(
       hasEarnDepositTvl({
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         provider: "kamino",
         riskMetadata: { tvlUsd },
       })
@@ -202,7 +202,7 @@ describe("mainnet deposit TVL policy", () => {
     for (const tvlUsd of [undefined, null, -1, "10000000", 0, 6]) {
       expect(
         hasEarnDepositTvl({
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           provider: "veda",
           riskMetadata: { tvlUsd },
         })
@@ -215,7 +215,7 @@ describe("mainnet deposit TVL policy", () => {
     for (const tvlUsd of [0, 1, 9_999_999.99, 10_000_000]) {
       expect(
         hasEarnDepositTvl({
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           provider: "plume",
           riskMetadata: { tvlUsd },
         })
@@ -224,7 +224,7 @@ describe("mainnet deposit TVL policy", () => {
     for (const tvlUsd of [undefined, null, -1, "10000000", Number.NaN, 1e30]) {
       expect(
         hasEarnDepositTvl({
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           provider: "plume",
           riskMetadata: { tvlUsd },
         })

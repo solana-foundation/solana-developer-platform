@@ -51,7 +51,7 @@ a fabricated figure.
 |---|---|---|---|---|
 | `3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU` | USDC | yes | yes | yes |
 
-### mainnet-beta
+### mainnet
 
 - Vaults configured: **2**
 - Catalogued by SDP: **2**

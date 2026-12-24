@@ -163,7 +163,7 @@ function StrategyAction({
   const canWrite = useCanWrite();
   if (!canWrite) return null;
   const availability = earnVaultDepositAvailability(strategy, environment, providerAccess);
-  const sandboxMainnet = environment === "sandbox" && strategy.hostCluster === "mainnet-beta";
+  const sandboxMainnet = environment === "sandbox" && strategy.hostCluster === "mainnet";
   if (availability === "available" && !sandboxMainnet) {
     return (
       <Button asChild size="sm" variant="outline">
@@ -180,7 +180,7 @@ function StrategyAction({
   }
   const reason = sandboxMainnet
     ? t("DashboardMarkets.treasury.clusterUnavailable", {
-        cluster: SOLANA_CLUSTER_LABELS["mainnet-beta"],
+        cluster: SOLANA_CLUSTER_LABELS["mainnet"],
       })
     : earnDepositAvailabilityLabel(availability, HOLDINGS_AVAILABILITY_LABELS, strategy, t);
   // The reason wraps rather than truncates: on a phone its column is too narrow for two words.

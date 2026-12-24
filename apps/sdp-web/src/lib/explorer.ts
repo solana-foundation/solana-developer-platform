@@ -35,7 +35,7 @@ function customExplorerRpcUrl(): string | null {
 }
 
 /**
- * Solana Explorer treats mainnet-beta as the default and every other cluster as a
+ * Solana Explorer treats mainnet as the default and every other cluster as a
  * `?cluster=` query. Matching that convention keeps mainnet links clean and devnet
  * links correct. Centralised here because the same href was previously rebuilt in
  * several components, some hardcoded to devnet — wrong on production projects.
@@ -45,7 +45,7 @@ function clusterQuery(cluster: SolanaCluster): string {
   if (custom) {
     return `?cluster=custom&customUrl=${encodeURIComponent(custom)}`;
   }
-  return cluster === "mainnet-beta" ? "" : `?cluster=${encodeURIComponent(cluster)}`;
+  return cluster === "mainnet" ? "" : `?cluster=${encodeURIComponent(cluster)}`;
 }
 
 export function explorerTxUrl(signature: string, cluster: SolanaCluster): string {

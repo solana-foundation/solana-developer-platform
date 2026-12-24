@@ -224,7 +224,7 @@ export interface EarnProviderDescriptor {
   /**
    * Clusters where the provider has a deployment SDP can execute against,
    * DERIVED from the provider's own program or deployment table so the two can
-   * never disagree. Filling `VEDA_DEPLOYMENTS["mainnet-beta"]` (PRO-1777)
+   * never disagree. Filling `VEDA_DEPLOYMENTS["mainnet"]` (PRO-1777)
    * opened Veda to production here with no second edit; Jupiter Lend and Ondo
    * stay mainnet-only for as long as their tables say so.
    */
@@ -641,7 +641,7 @@ export function earnWithdrawSlippageFloor(provider: string): EarnWithdrawSlippag
 /**
  * Whether a provider's non-custodial vault deposit may be opened from a
  * project in `environment`: the environment's cluster
- * (`CLUSTER_BY_SDP_ENVIRONMENT`: sandbox is devnet, production is mainnet-beta)
+ * (`CLUSTER_BY_SDP_ENVIRONMENT`: sandbox is devnet, production is mainnet)
  * must carry one of the provider's deployments. So a mainnet vault is
  * depositable from a production project only, whichever provider fronts it,
  * while sandbox keeps browsing the mirrored mainnet shelf read-only.

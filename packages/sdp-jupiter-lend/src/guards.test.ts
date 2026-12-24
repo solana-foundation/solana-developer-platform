@@ -6,7 +6,7 @@ import { assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./g
 
 function plan(programAddress: string): EarnVaultTransactionPlan {
   return {
-    cluster: "mainnet-beta",
+    cluster: "mainnet",
     instructions: [{ programAddress, accounts: [], data: "" }],
     lookupTables: [],
     assetIdentity: { depositTokenMint: "asset", shareMint: "share" },
@@ -28,7 +28,7 @@ describe("Jupiter Lend output allowlist", () => {
 
   it("accepts the official mainnet Earn program and rejects an unexpected program", () => {
     expect(
-      assertJupiterLendPlanPrograms(plan(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]))
+      assertJupiterLendPlanPrograms(plan(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"]))
     ).toBeTruthy();
     expect(() => assertJupiterLendPlanPrograms(plan("11111111111111111111111111111111"))).toThrow(
       /unexpected program/

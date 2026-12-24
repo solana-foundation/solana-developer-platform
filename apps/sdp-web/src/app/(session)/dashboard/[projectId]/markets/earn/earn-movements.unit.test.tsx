@@ -52,7 +52,7 @@ const reads: {
   activeFilters: [],
 };
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 const SHARES = "Share1111111111111111111111111111111111111";
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
@@ -387,7 +387,7 @@ describe("Activity rows", () => {
   it("cuts delivered amounts to two places and leaves an unknown payout unresolved", () => {
     const terms = {
       ...deposit("swap", "completed").terms,
-      inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet-beta"), value: "7.01" },
+      inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet"), value: "7.01" },
       swap: {
         quotedOutput: { mint: USDC, value: "7.001" },
         depositAmount: { mint: USDC, value: "7" },
@@ -424,7 +424,7 @@ describe("Activity rows", () => {
 
   it("shows what each row is worth and how sure that is", () => {
     const paid = (symbol: "USDG" | "USDY", value: string) => ({
-      result: settled("delivered", { mint: requiredWellKnownMint(symbol, "mainnet-beta"), value }),
+      result: settled("delivered", { mint: requiredWellKnownMint(symbol, "mainnet"), value }),
     });
     /** Leaves a holding of one token and pays in another. */
     const swapping = (from: string, to: string): Partial<Operation> => ({
@@ -443,7 +443,7 @@ describe("Activity rows", () => {
         },
       },
     });
-    const usdg = requiredWellKnownMint("USDG", "mainnet-beta");
+    const usdg = requiredWellKnownMint("USDG", "mainnet");
     feed.operations = [
       deposit("settled", "completed", {
         result: settled("delivered", { mint: USDC, value: "99.5" }),
@@ -492,7 +492,7 @@ describe("Activity rows", () => {
             kind: "earn.deposit",
             strategyId: "treasury",
             source: { walletId: "cwlt_treasury" },
-            amount: { mint: requiredWellKnownMint("USDG", "mainnet-beta"), value: "100" },
+            amount: { mint: requiredWellKnownMint("USDG", "mainnet"), value: "100" },
           },
         }),
       ];

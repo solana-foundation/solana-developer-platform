@@ -123,9 +123,9 @@ const VEDA_MAINNET_VAULT_IDENTITIES = [
  * must fail loudly at module load, not silently widen into "accepts no mints".
  */
 function mainnetVaultMint(symbol: WellKnownTokenSymbol): string {
-  const mint = wellKnownMint(symbol, "mainnet-beta");
+  const mint = wellKnownMint(symbol, "mainnet");
   if (mint === undefined) {
-    throw new Error(`The well-known token registry carries no mainnet-beta mint for ${symbol}`);
+    throw new Error(`The well-known token registry carries no mainnet mint for ${symbol}`);
   }
   return mint;
 }
@@ -136,7 +136,7 @@ export const VEDA_MAINNET_VAULTS = VEDA_MAINNET_VAULT_IDENTITIES.map((vault) => 
 }));
 
 export function vedaVaultMetadata(cluster: SolanaCluster, vault: string) {
-  return cluster === "mainnet-beta"
+  return cluster === "mainnet"
     ? VEDA_MAINNET_VAULTS.find((entry) => entry.vaultStateAddress === vault)
     : undefined;
 }
@@ -155,7 +155,7 @@ export const VEDA_DEPLOYMENTS: Readonly<Record<SolanaCluster, VedaDeployment | n
   // program owns both vault states, the hook is both share mints'
   // transfer-hook program, and the queue requested and fulfilled a USDC PRIME
   // withdrawal on 2026-12-15.
-  "mainnet-beta": {
+  mainnet: {
     // biome-ignore lint/security/noSecrets: public vault program.
     vaultProgramAddress: "Hk7HuPaah67YNneQEB2g4GeGb74DGH59e8DBn4qT2Ggc",
     // biome-ignore lint/security/noSecrets: public BoringQueue program.

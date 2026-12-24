@@ -156,7 +156,7 @@ export class OndoEarnClient extends StubEarnClient {
     const deployment = ondoDeployment(cluster);
     if (!deployment) {
       throw providerNotConfigured(
-        `Ondo has no ${cluster} deployment: USDY exists on mainnet-beta only. ` +
+        `Ondo has no ${cluster} deployment: USDY exists on mainnet only. ` +
           "The sandbox shelf carries it through the browse-only mainnet mirror."
       );
     }

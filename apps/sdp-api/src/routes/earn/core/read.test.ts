@@ -275,9 +275,9 @@ describe("Earn core read contracts", () => {
     expect(earnDiscoveryQuerySchema.parse({ includeCatalogueOnly: "false" })).toMatchObject({
       includeCatalogueOnly: false,
     });
-    expect(earnDiscoveryQuerySchema.safeParse({ cluster: "mainnet-beta" }).success).toBe(false);
-    expect(earnDashboardDiscoveryQuerySchema.parse({ cluster: "mainnet-beta" })).toMatchObject({
-      cluster: "mainnet-beta",
+    expect(earnDiscoveryQuerySchema.safeParse({ cluster: "mainnet" }).success).toBe(false);
+    expect(earnDashboardDiscoveryQuerySchema.parse({ cluster: "mainnet" })).toMatchObject({
+      cluster: "mainnet",
     });
     expect(
       earnDashboardDiscoveryQuerySchema.safeParse({ minApy: "0.08", maxApy: "0.01" }).success
@@ -287,11 +287,11 @@ describe("Earn core read contracts", () => {
   it("returns cached mainnet composition with its original timestamps and performs no provider read", async () => {
     const row = await seedStrategy("kamino-composition", {
       provider: "kamino",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       riskMetadata: { tvlUsd: 10_000_000 },
     });
     const cache = createEarnCompositionsRepository(getDb(env));
-    const [claim] = await cache.claim("kamino", ["sandbox"], ["mainnet-beta"]);
+    const [claim] = await cache.claim("kamino", ["sandbox"], ["mainnet"]);
     if (!claim) throw new Error("Missing composition claim");
     const composition = {
       asOf: "2026-01-01T00:00:00.000Z",
@@ -301,7 +301,7 @@ describe("Earn core read contracts", () => {
     };
     await cache.save("kamino", claim, composition);
     // Only Earn's Strategies tab, a dashboard session, reads the mainnet preview.
-    const response = await getAsDashboard(`discovery?id=${row.id}&cluster=mainnet-beta`);
+    const response = await getAsDashboard(`discovery?id=${row.id}&cluster=mainnet`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       data: { strategies: [{ id: row.id, fundable: false, composition }] },
@@ -440,7 +440,7 @@ describe("Earn core read contracts", () => {
 
   it("gives an API key its own cluster's shelf and only a dashboard session another", async () => {
     const repo = createPostgresEarnRepository(getDb(env));
-    const seed = async (reference: string, hostCluster: "devnet" | "mainnet-beta") => {
+    const seed = async (reference: string, hostCluster: "devnet" | "mainnet") => {
       const row = await repo.upsertStrategy({
         observedAt: new Date().toISOString(),
         provider: "kamino",
@@ -464,8 +464,8 @@ describe("Earn core read contracts", () => {
       return row.id;
     };
     const devnet = await seed("shelf-kamino-vault", "devnet");
-    const mainnet = await seed("shelf-mainnet-vault", "mainnet-beta");
-    await seed("off-shelf-mainnet-vault", "mainnet-beta");
+    const mainnet = await seed("shelf-mainnet-vault", "mainnet");
+    await seed("off-shelf-mainnet-vault", "mainnet");
     const ids = async (response: Response) => {
       expect(response.status).toBe(200);
       const body: { data: EarnDiscoveryResponse } = await response.json();
@@ -475,11 +475,18 @@ describe("Earn core read contracts", () => {
     expect(await ids(await get("discovery?provider=kamino"))).toEqual([
       { id: devnet, fundable: true },
     ]);
-    expect((await get("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(400);
+    expect((await get("discovery?provider=kamino&cluster=mainnet")).status).toBe(400);
 
     // The Strategies tab's mainnet preview: the mainnet shelf, never fundable from sandbox.
-    const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
+    const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet");
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
+    // A dashboard built before the rename names mainnet by its legacy id.
+    const legacy = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
+    expect(await ids(legacy)).toEqual([{ id: mainnet, fundable: false }]);
+    // And for one release the response names mainnet the same way.
+    const named = await getAsDashboard("discovery?provider=kamino&cluster=mainnet");
+    const body: { data: EarnDiscoveryResponse } = await named.json();
+    expect(body.data.strategies.map(({ hostCluster }) => hostCluster)).toEqual(["mainnet-beta"]);
   });
 
   it("rounds a stored boundary TVL figure for listing exactly as admission does", async () => {
@@ -500,7 +507,7 @@ describe("Earn core read contracts", () => {
         redemptionDelayDays: null,
         riskMetadata: { tvlUsd },
         status: "active",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "sandbox",
       });
       if (!row) throw new Error("missing strategy");
@@ -521,7 +528,7 @@ describe("Earn core read contracts", () => {
     );
     // The dashboard's mainnet preview: an API key's own view stays devnet.
     const body: { data: EarnDiscoveryResponse } = await (
-      await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta")
+      await getAsDashboard("discovery?provider=kamino&cluster=mainnet")
     ).json();
     expect(body.data.total).toBe(1);
     expect(body.data.strategies.map(({ id }) => id)).toEqual([admitted]);

@@ -63,7 +63,7 @@ export interface EarnSwapSourceToken {
  * in `EARN_SWAP_SOURCE_TOKEN_SYMBOLS` order.
  */
 export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToken[] {
-  if (cluster !== "mainnet-beta") return [];
+  if (cluster !== "mainnet") return [];
   return EARN_SWAP_SOURCE_TOKEN_SYMBOLS.map((symbol) => {
     const { address: mint, decimals } = WELL_KNOWN_TOKENS[symbol].mints[cluster];
     return { symbol, mint, decimals };

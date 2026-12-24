@@ -25,9 +25,9 @@ const t = (key: MessageKey, values?: TranslationValues) =>
 
 const context: EarnOutcomeContext = { strategy: "Prime USDC", locale: "en", t };
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
-const PYUSD = requiredWellKnownMint("PYUSD", "mainnet-beta");
-const USDT = requiredWellKnownMint("USDT", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
+const PYUSD = requiredWellKnownMint("PYUSD", "mainnet");
+const USDT = requiredWellKnownMint("USDT", "mainnet");
 
 const NO_TERMS: Operation["terms"] = {
   expiresAt: null,

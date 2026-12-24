@@ -6896,7 +6896,7 @@ describe("Payments routes — recurring", () => {
     });
   });
 
-  describe("Production on mainnet-beta (HOO-1620)", () => {
+  describe("Production on mainnet (HOO-1620)", () => {
     const PRODUCTION_WALLET_ID = "cwlt_recurring_mainnet";
 
     async function seedProductionSource(): Promise<void> {
@@ -6931,7 +6931,7 @@ describe("Payments routes — recurring", () => {
       return required(attempt.signature);
     }
 
-    it("stores a Production schedule's USDC as the mainnet mint and activates it on mainnet-beta only", async () => {
+    it("stores a Production schedule's USDC as the mainnet mint and activates it on mainnet only", async () => {
       await seedProductionSource();
 
       const activated = await activateProductionUsdcSchedule();
@@ -6949,7 +6949,7 @@ describe("Payments routes — recurring", () => {
             ...sendTransactionMock.mock.calls,
           ].map(([client]) => clusterOfRpcClient(client))
         )
-      ).toEqual(new Set(["mainnet-beta"]));
+      ).toEqual(new Set(["mainnet"]));
     });
 
     it("collects historical timestamps at the due instant on each environment's cluster", async () => {
@@ -7007,7 +7007,7 @@ describe("Payments routes — recurring", () => {
       ).toEqual(new Set(["devnet"]));
       expect(
         clustersConfirming(await automatedCollectionSignature(productionSchedule.subscriptionId))
-      ).toEqual(new Set(["mainnet-beta"]));
+      ).toEqual(new Set(["mainnet"]));
     });
   });
 

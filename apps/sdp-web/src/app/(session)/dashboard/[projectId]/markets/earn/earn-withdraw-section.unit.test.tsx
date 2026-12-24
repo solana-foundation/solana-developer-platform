@@ -42,7 +42,7 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 // Other ways to withdraw slides open through HeightReveal, which measures itself.
 stubResizeObserver();
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
 /** A par intermediate the token list doesn't know, as Hastra's wYLDS: the copy names it. */
 const WYLDS = "wylds-mint";
 const SHARES = "vault-shares";
@@ -1376,8 +1376,8 @@ describe("Earn withdraw outcome", () => {
 });
 
 describe("payout stablecoin", () => {
-  const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-  const mainnet = { ...strategy, cluster: "mainnet-beta" } as const;
+  const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
+  const mainnet = { ...strategy, cluster: "mainnet" } as const;
   const menu = () => screen.queryByRole("button", { name: "More options" });
   /** Receive as, where the position read says payout swaps are offered, naming its choice. */
   async function receiveAs(token: string) {

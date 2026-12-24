@@ -55,7 +55,7 @@ function combinedCatalogueStrategies({
 /**
  * The shelves a holdings surface lists. The allocation summary reads the environment's
  * actionable shelf (`useHoldingsSummary`), so the shelves needed depend on the environment.
- * Sandbox also reads the mainnet shelf (`cluster=mainnet-beta`, which the API accepts from a
+ * Sandbox also reads the mainnet shelf (`cluster=mainnet`, which the API accepts from a
  * dashboard session only); its rows arrive `fundable: false`. Production's default shelf is
  * already mainnet, the same read as its own shelf. Both poll at the composition worker's cadence
  * (`HOLDINGS_SHELF_REFRESH_MS`).
@@ -70,7 +70,7 @@ export function useHoldingsCatalogueShelves(
   ownShelf: ReturnType<typeof useEarnStrategies>
 ) {
   const sandboxCatalogue = sdpEnvironment === "sandbox";
-  const catalogueCluster = sandboxCatalogue ? "mainnet-beta" : undefined;
+  const catalogueCluster = sandboxCatalogue ? "mainnet" : undefined;
   const { strategies, error: strategiesError, isLoading: strategiesLoading } = ownShelf;
   const {
     strategies: baseCatalogueStrategies,

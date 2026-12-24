@@ -12,10 +12,10 @@ import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { earnMovementAmount } from "./earn-movement-amount";
 import { isEarnMovement, requestPastWaiting } from "./earn-movement-status";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
-const USDG = requiredWellKnownMint("USDG", "mainnet-beta");
-const PYUSD = requiredWellKnownMint("PYUSD", "mainnet-beta");
-const USDY = requiredWellKnownMint("USDY", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
+const USDG = requiredWellKnownMint("USDG", "mainnet");
+const PYUSD = requiredWellKnownMint("PYUSD", "mainnet");
+const USDY = requiredWellKnownMint("USDY", "mainnet");
 const SHARES = "Share1111111111111111111111111111111111111";
 
 const IN_FLIGHT = MOVEMENT_OPERATION_STATUSES.filter(

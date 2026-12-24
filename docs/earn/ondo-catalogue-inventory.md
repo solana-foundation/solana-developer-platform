@@ -12,7 +12,7 @@ the owner's USDY balance, and the exit is the reverse swap. Surfaced 2026-09-14
 | Field                                    | Value                                                                                      | Where it comes from                                                                                                                         |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `providerReference` / `shareMint`        | `A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6`                                             | The USDY mint, verified on-chain each pass (SPL token, 6 decimals)                                                                          |
-| `hostCluster`                            | `mainnet-beta`                                                                             | Measured by genesis hash before the mint is read                                                                                            |
+| `hostCluster`                            | `mainnet`                                                                             | Measured by genesis hash before the mint is read                                                                                            |
 | `sourceKind`                             | `rwa`                                                                                      | Tokenized note backed by short-term Treasuries and bank deposits; traces to the issuer's published mint, the same allowlist bar Veda clears |
 | `depositMints`                           | mainnet USDC only                                                                          | The pair Ondo's own market-making liquidity quotes; other stablecoins ride the swap-funded deposit leg into USDC first                      |
 | `liquidityTerm`                          | `instant`                                                                                  | Secondary-market exit, no lock                                                                                                              |
@@ -85,7 +85,7 @@ lists. The row names the US and Canada and links the page for the rest.
 - **Production catalogue**: the row, `fundable: true`, once the deployment's
   production pass can read mainnet.
 - **Sandbox catalogue**: the PRO-1742 browse-only mirror, `fundable: false`, on
-  the explicit `?cluster=mainnet-beta` opt-in. Ondo has no devnet deployment
+  the explicit `?cluster=mainnet` opt-in. Ondo has no devnet deployment
   (verified on-chain 2026-09-02; Ondo's staging also runs on mainnet).
 - **Deposits**: production projects only, derived from `ONDO_DEPLOYMENTS`
   having no devnet entry (`EARN_PROVIDER_DEPLOYED_CLUSTERS.ondo`). Mainnet is

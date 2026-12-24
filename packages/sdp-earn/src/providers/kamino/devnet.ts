@@ -18,7 +18,7 @@ import {
  * ── Why this file exists ────────────────────────────────────────────────────
  * An earlier revision recorded "K-Vaults are mainnet only; there is no devnet
  * deployment" as fact, and built the whole client around it: sandbox was served
- * the mainnet shelf stamped `hostCluster: "mainnet-beta"`, permanently
+ * the mainnet shelf stamped `hostCluster: "mainnet"`, permanently
  * un-fundable. That was WRONG. Measured 2026-08-14:
  *
  * - Kamino runs a devnet kvault program at a DIFFERENT address than mainnet's

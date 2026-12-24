@@ -61,7 +61,7 @@ describe("Earn composition refresh", () => {
   it("bounds concurrency, makes one read per claimed vault and retains failures without blocking other vaults", async () => {
     const claims = Array.from({ length: 14 }, (_, index) => ({
       provider_reference: `vault-${index}`,
-      host_cluster: "mainnet-beta" as const,
+      host_cluster: "mainnet" as const,
       last_attempt_slot: 1,
     }));
     const repo: EarnCompositionsRepository = {
@@ -83,11 +83,11 @@ describe("Earn composition refresh", () => {
       provider: "kamino",
       declaredSupport: { sourceKinds: ["defi"], depositTokens: ["USDC"] },
       listStrategies: async () => [],
-      compositionClusters: ["mainnet-beta"],
+      compositionClusters: ["mainnet"],
       readStrategyComposition: read,
     };
     await refreshProviderCompositions(repo, client, ["sandbox"]);
-    expect(repo.claim).toHaveBeenCalledWith("kamino", ["sandbox"], ["mainnet-beta"]);
+    expect(repo.claim).toHaveBeenCalledWith("kamino", ["sandbox"], ["mainnet"]);
     expect(read).toHaveBeenCalledTimes(14);
     expect(maximum).toBe(6);
     expect(repo.save).toHaveBeenCalledTimes(13);

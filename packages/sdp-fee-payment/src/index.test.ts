@@ -79,7 +79,7 @@ describe("assertKoraConfigured", () => {
     assert.doesNotThrow(() => assertKoraConfigured(mainnet));
     assert.throws(
       () => assertKoraConfigured(mainnet, { requireCloudRunAudience: true }),
-      /Kora for mainnet-beta has no Cloud Run audience: set KORA_MAINNET_CLOUD_RUN_AUDIENCE/
+      /Kora for mainnet has no Cloud Run audience: set KORA_MAINNET_CLOUD_RUN_AUDIENCE/
     );
     assert.throws(
       () =>

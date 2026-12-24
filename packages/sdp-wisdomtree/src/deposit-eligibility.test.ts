@@ -52,7 +52,7 @@ async function fundAccountAddress(wallet: string) {
 }
 
 async function fixture() {
-  const hook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"];
+  const hook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"];
   if (hook === undefined) throw new Error("Expected the WisdomTree mainnet deployment");
   const config = {
     owner: hook,

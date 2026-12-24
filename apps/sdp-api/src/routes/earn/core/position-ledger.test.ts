@@ -11,7 +11,7 @@ import {
   settledPrincipalOf,
 } from "./position-ledger";
 
-const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const mint = WELL_KNOWN_TOKENS.USDC.mints.mainnet.address;
 const settled: PositionLedgerTotals = {
   events: [
     {

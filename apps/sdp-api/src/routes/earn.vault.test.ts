@@ -84,7 +84,7 @@ const PROD_CACHED_API_KEY: SeededApiKey = {
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const SHARE_MINT = "So11111111111111111111111111111111111111112";
 
-const USDY_MINT = required(ONDO_DEPLOYMENTS["mainnet-beta"]).usdyMint;
+const USDY_MINT = required(ONDO_DEPLOYMENTS["mainnet"]).usdyMint;
 assert(!(USDY_MINT === ""));
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
@@ -354,14 +354,14 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     await seedAuth();
     await seedConnectionWallet();
     const strategy = await seedStrategy({
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       // Above the mainnet deposit TVL floor, so this test exercises the
       // cluster rule rather than the TVL refusal.
       riskMetadata: { tvlUsd: 50_000_000 },
     });
     const res = await post("deposit", deposit(strategy.id));
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain("mainnet-beta");
+    expect(await res.text()).toContain("mainnet");
     expect(build).not.toHaveBeenCalled();
   });
 
@@ -383,7 +383,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       providerWalletId: "wallet_unavailable",
     });
     const strategy = await seedStrategy({
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       environment: "production",
       // Above the mainnet deposit TVL floor, so admission reaches the
       // provider-availability check this test is about.
@@ -416,7 +416,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       const strategy = await seedStrategy({
         provider: "ondo",
         providerReference: USDY_MINT,
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
       });
       env.JUPITER_SWAP_API_KEY = configured ? "jup_test_key" : undefined;
@@ -452,7 +452,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       const strategy = await seedStrategy({
         provider,
         providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
         // Above the mainnet deposit TVL floor, so preparation reaches the
         // provider builder this test is about.
@@ -538,7 +538,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     const strategy = await seedStrategy({
       provider: "kamino",
       providerReference: KAMINO_PROD_VAULT,
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       environment: "production",
       // Above the mainnet deposit TVL floor, so admission reaches the
       // jurisdiction gate this test is about.
@@ -578,7 +578,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       const strategy = await seedStrategy({
         provider: "veda",
         providerReference: vault,
-        hostCluster: "mainnet-beta",
+        hostCluster: "mainnet",
         environment: "production",
         // Above the mainnet deposit TVL floor, so admission reaches the
         // jurisdiction gate this test is about.
@@ -618,7 +618,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     const strategy = await seedStrategy({
       provider: "kamino",
       providerReference: KAMINO_PROD_VAULT,
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       environment: "production",
       // Above the mainnet deposit TVL floor, so admission reaches the
       // jurisdiction gate this test is about.

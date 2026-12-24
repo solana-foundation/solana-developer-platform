@@ -3,36 +3,36 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { payoutSwapInput } from "./prepare";
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
+const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
 
 describe("suggestedEarnPayoutMint", () => {
   it("suggests the one stablecoin every deposit was swapped from", () => {
-    expect(suggestedEarnPayoutMint([USDT, USDT], USDC, "mainnet-beta")).toBe(USDT);
+    expect(suggestedEarnPayoutMint([USDT, USDT], USDC, "mainnet")).toBe(USDT);
   });
 
   it("suggests nothing without deposits", () => {
-    expect(suggestedEarnPayoutMint([], USDC, "mainnet-beta")).toBeNull();
+    expect(suggestedEarnPayoutMint([], USDC, "mainnet")).toBeNull();
   });
 
   it("suggests nothing when a deposit used the deposit token", () => {
-    expect(suggestedEarnPayoutMint([USDC], USDC, "mainnet-beta")).toBeNull();
-    expect(suggestedEarnPayoutMint([USDT, USDC], USDC, "mainnet-beta")).toBeNull();
+    expect(suggestedEarnPayoutMint([USDC], USDC, "mainnet")).toBeNull();
+    expect(suggestedEarnPayoutMint([USDT, USDC], USDC, "mainnet")).toBeNull();
   });
 
   it("suggests nothing when deposits used different tokens", () => {
-    expect(suggestedEarnPayoutMint([USDT, PYUSD], USDC, "mainnet-beta")).toBeNull();
+    expect(suggestedEarnPayoutMint([USDT, PYUSD], USDC, "mainnet")).toBeNull();
   });
 
   it("suggests nothing when a deposit's funding token is unknown", () => {
-    expect(suggestedEarnPayoutMint([USDT, null], USDC, "mainnet-beta")).toBeNull();
-    expect(suggestedEarnPayoutMint([null], USDC, "mainnet-beta")).toBeNull();
+    expect(suggestedEarnPayoutMint([USDT, null], USDC, "mainnet")).toBeNull();
+    expect(suggestedEarnPayoutMint([null], USDC, "mainnet")).toBeNull();
   });
 
   it("suggests only supported swap stablecoins on a cluster that swaps", () => {
     expect(
-      suggestedEarnPayoutMint(["So11111111111111111111111111111111111111112"], USDC, "mainnet-beta")
+      suggestedEarnPayoutMint(["So11111111111111111111111111111111111111112"], USDC, "mainnet")
     ).toBeNull();
     expect(suggestedEarnPayoutMint([USDT], USDC, "devnet")).toBeNull();
   });

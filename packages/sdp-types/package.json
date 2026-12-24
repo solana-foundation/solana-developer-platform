@@ -289,6 +289,11 @@
       "import": "./src/well-known-programs.ts",
       "default": "./src/well-known-programs.ts"
     },
+    "./solana-cluster-schema": {
+      "types": "./src/solana-cluster-schema.ts",
+      "import": "./src/solana-cluster-schema.ts",
+      "default": "./src/solana-cluster-schema.ts"
+    },
     "./well-known-tokens": {
       "types": "./src/well-known-tokens.ts",
       "import": "./src/well-known-tokens.ts",

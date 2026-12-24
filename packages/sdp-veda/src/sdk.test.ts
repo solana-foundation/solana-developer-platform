@@ -117,7 +117,7 @@ import {
 } from "./sdk";
 
 const USDC_DEVNET = wellKnownMint("USDC", "devnet") as string;
-const USDC_MAINNET = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC_MAINNET = wellKnownMint("USDC", "mainnet") as string;
 const SHARE_MINT = "So11111111111111111111111111111111111111112";
 const VAULT = address("7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx");
 const OWNER = address("11111111111111111111111111111112");
@@ -663,8 +663,8 @@ describe("asset resolution is cluster-exact", () => {
         VEDA_MAINNET_VAULTS.map((entry) => ({ mint: entry.assetMint, allowDeposits: false }))
       );
       const position = await readVedaPosition(
-        { ...runtime, cluster: "mainnet-beta" },
-        toClusterConfig("mainnet-beta", DEPLOYMENT),
+        { ...runtime, cluster: "mainnet" },
+        toClusterConfig("mainnet", DEPLOYMENT),
         { vault: address(vault.vaultStateAddress), owner: OWNER }
       );
       expect(position.tokenMint).toBe(vault.assetMint);
@@ -683,8 +683,8 @@ describe("asset resolution is cluster-exact", () => {
       );
       await expect(
         readVedaPosition(
-          { ...runtime, cluster: "mainnet-beta" },
-          toClusterConfig("mainnet-beta", DEPLOYMENT),
+          { ...runtime, cluster: "mainnet" },
+          toClusterConfig("mainnet", DEPLOYMENT),
           { vault: address(vault.vaultStateAddress), owner: OWNER }
         )
       ).rejects.toMatchObject({ code: "UNSUPPORTED_VAULT" });

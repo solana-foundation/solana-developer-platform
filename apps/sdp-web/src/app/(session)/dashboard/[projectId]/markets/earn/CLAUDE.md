@@ -684,7 +684,7 @@ Strategy visibility, executability and wallet funding are separate decisions.
 Discovery returns the Earn shelf (`@sdp/types/earn-shelf`); the dashboard never asks for
 catalogue-only rows. Every surface lists the project's own shelf. The Strategies tab
 alone adds another cluster: a sandbox project shows the mainnet shelf as a preview
-(`cluster=mainnet-beta`) below its devnet shelf, and the dashboard curates
+(`cluster=mainnet`) below its devnet shelf, and the dashboard curates
 neither shelf. Show returned rows even when deposits are unavailable
 (another cluster or adapter). The Strategies tab's rows carry their reason.
 The Embed picker lists fundable strategies first, then the remaining ones.

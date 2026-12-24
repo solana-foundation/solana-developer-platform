@@ -4,7 +4,7 @@ import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens"
 import { runInClusterScope } from "./scope";
 import { type FetchedTransaction, tokenBalanceEvidence } from "./solana";
 
-const mint = wellKnownMint("USDC", "mainnet-beta");
+const mint = wellKnownMint("USDC", "mainnet");
 assert.ok(mint);
 const match = { mint, owner: "receiver" };
 const balance = {
@@ -33,7 +33,7 @@ test("requires a cluster scope before validating token decimals", () => {
 });
 
 test("checks the same mint address against each environment's own decimals", () => {
-  const mint = wellKnownMint("USDS", "mainnet-beta");
+  const mint = wellKnownMint("USDS", "mainnet");
   assert.ok(mint);
   const pre = { ...balance, mint, decimals: 9 };
   const tx = {

@@ -460,7 +460,7 @@ describe("createDvpTrade", () => {
       .mockResolvedValueOnce({ decimals: 6, symbol: null, name: null });
     const input = {
       ...tradeInput(),
-      mintB: address(WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address),
+      mintB: address(WELL_KNOWN_TOKENS.USDG.mints["mainnet"].address),
     };
     const trade = await createTradeInSandbox(input);
     const rows = await rowsInDb();

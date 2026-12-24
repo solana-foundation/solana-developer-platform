@@ -6,7 +6,7 @@ import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/he
 import { cleanupAbandonedWalletBuilds } from "./vault-queued-withdrawal-reconciliation.service";
 
 /** The confirmed height each cluster's endpoint reports, so a cleanup shows whose height it got. */
-const HEIGHTS = { devnet: 111, "mainnet-beta": 222 } as const;
+const HEIGHTS = { devnet: 111, mainnet: 222 } as const;
 
 describe("queued withdrawal build cleanup", () => {
   const rpc = installClusterRpcResponder();
