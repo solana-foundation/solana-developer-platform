@@ -157,8 +157,9 @@ export function EarnSummary({
  * A summary's stat line: each figure at 16px over its 13px words, on one baseline as Payments
  * sets its counts, a middle dot between them and an (i) after one that says what it means.
  * Each figure brings the dot before it and the row starts one dot to the left, so a dot that
- * would open a line is clipped. `EarnSummary` closes with it, and the Markets overview's hero
- * with its facts.
+ * would open a line is clipped. A figure that fills the line, as earnings in several currencies
+ * do on a phone, drops its words under it. `EarnSummary` closes with it, and the Markets
+ * overview's hero with its facts.
  *
  * @param props - The line's props.
  * @param props.stats - The figures, in order.
@@ -177,15 +178,17 @@ export function EarnSummaryStatLine({
       <div className="-ml-6.5 flex min-h-6 flex-wrap gap-y-1">
         {stats.map((stat) => (
           <div className="flex items-center" key={stat.id}>
-            <span aria-hidden="true" className="w-6.5 text-center text-tertiary">
+            <span aria-hidden="true" className="w-6.5 shrink-0 text-center text-tertiary">
               ·
             </span>
-            <div className="flex h-6 items-baseline gap-1">
-              <div className="whitespace-nowrap text-field font-medium text-primary tabular-nums">
+            <div className="flex min-h-6 flex-wrap items-baseline gap-x-1">
+              <div className="text-field font-medium text-primary tabular-nums">
                 {stat.refreshing ? <BalanceRefreshing className="h-4 w-12" /> : stat.value}
               </div>
-              <span>{stat.label}</span>
-              {stat.hint ? <InfoHint className="self-center" text={stat.hint} /> : null}
+              <span className="flex items-center gap-1">
+                {stat.label}
+                {stat.hint ? <InfoHint text={stat.hint} /> : null}
+              </span>
             </div>
           </div>
         ))}
