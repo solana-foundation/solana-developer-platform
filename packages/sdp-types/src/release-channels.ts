@@ -21,6 +21,11 @@ import {
   isByokCustodyProvider,
 } from "./custody";
 import { RAMP_PROVIDERS, type RampProviderId } from "./provider-access";
+import {
+  isModuleInPrivatePreviewGate,
+  isModuleInReleaseChannelGate,
+  isModuleOpenToOrganizationGate,
+} from "./release-channel-gate";
 
 export const SDP_MODULES = [
   "custody",
@@ -195,11 +200,14 @@ export function isCustodyProviderPublished(
 }
 
 /**
- * @param rampProviderMaturity - `SDP_RAMP_PROVIDER_MATURITY`; tests pass their own table.
+ * Whether the custody/Ramps provider aggregation puts the aggregate module in a
+ * release channel: a module with no maturity of its own runs when at least one
+ * of its providers does. The verified core in `./release-channel-gate` routes
+ * `"custody"` and `"ramps"` here.
  */
-export function isModuleInReleaseChannel(
+function isAggregateModuleInReleaseChannel(
   releaseChannel: SdpReleaseChannel,
-  module: SdpModule,
+  module: "custody" | "ramps",
   rampProviderMaturity: SdpRampProviderMaturity
 ): boolean {
   if (module === "custody") {
@@ -212,18 +220,42 @@ export function isModuleInReleaseChannel(
       )
     );
   }
-  if (module === "ramps") {
-    return RAMP_PROVIDERS.some((provider) =>
-      isRampProviderInReleaseChannel(releaseChannel, provider, rampProviderMaturity)
+  return RAMP_PROVIDERS.some((provider) =>
+    isRampProviderInReleaseChannel(releaseChannel, provider, rampProviderMaturity)
+  );
+}
+
+/** The provider aggregation the verified gate core consults for `"custody"` and `"ramps"`. */
+function aggregateInChannel(
+  releaseChannel: SdpReleaseChannel,
+  rampProviderMaturity: SdpRampProviderMaturity
+): (module: string) => boolean {
+  return (module: string) =>
+    isAggregateModuleInReleaseChannel(
+      releaseChannel,
+      module as "custody" | "ramps",
+      rampProviderMaturity
     );
-  }
-  if (module === "markets") {
-    return (
-      isModuleInReleaseChannel(releaseChannel, "earn", rampProviderMaturity) ||
-      isModuleInReleaseChannel(releaseChannel, "dvp", rampProviderMaturity)
-    );
-  }
-  return isMaturityInReleaseChannel(SDP_MODULE_MATURITY[module], releaseChannel);
+}
+
+/**
+ * @param rampProviderMaturity - `SDP_RAMP_PROVIDER_MATURITY`; tests pass their own table.
+ *
+ * The verified implementation lives in `./release-channel-gate`
+ * (`isModuleInReleaseChannelGate`); this passes it the real tables.
+ */
+export function isModuleInReleaseChannel(
+  releaseChannel: SdpReleaseChannel,
+  module: SdpModule,
+  rampProviderMaturity: SdpRampProviderMaturity
+): boolean {
+  return isModuleInReleaseChannelGate(
+    SDP_MODULE_MATURITY,
+    SDP_RELEASE_CHANNEL_NAMES,
+    aggregateInChannel(releaseChannel, rampProviderMaturity),
+    releaseChannel,
+    module
+  );
 }
 
 /**
@@ -246,6 +278,9 @@ export const SDP_PREVIEWABLE_MODULES: readonly SdpPreviewableModule[] =
  * `experimental` deployment, where the module already runs for everyone. Markets is in preview
  * when Earn or DvP is.
  *
+ * The verified implementation lives in `./release-channel-gate`
+ * (`isModuleInPrivatePreviewGate`); this passes it the real table.
+ *
  * @param releaseChannel - The deployment's release channel.
  * @param module - The module.
  * @returns True when the deployment serves the module to allowlisted organizations only.
@@ -254,15 +289,7 @@ export function isModuleInPrivatePreview(
   releaseChannel: SdpReleaseChannel,
   module: SdpModule
 ): boolean {
-  if (releaseChannel !== "stable") return false;
-  if (module === "markets") {
-    return (
-      isModuleInPrivatePreview(releaseChannel, "earn") ||
-      isModuleInPrivatePreview(releaseChannel, "dvp")
-    );
-  }
-  if (!isSdpPreviewableModule(module)) return false;
-  return SDP_MODULE_MATURITY[module] === "beta";
+  return isModuleInPrivatePreviewGate(SDP_MODULE_MATURITY, releaseChannel, module);
 }
 
 /**
@@ -270,6 +297,9 @@ export function isModuleInPrivatePreview(
  * everyone, or it is in private preview there and `previewModules` (the organization's
  * allowlist, from authentication) names it. No allowlist grants nothing, so a request no
  * organization authenticated is never admitted to a preview.
+ *
+ * The verified implementation lives in `./release-channel-gate`
+ * (`isModuleOpenToOrganizationGate`); this passes it the real tables.
  *
  * @param releaseChannel - The deployment's release channel.
  * @param module - The module.
@@ -283,18 +313,13 @@ export function isModuleOpenToOrganization(
   previewModules: readonly SdpPreviewableModule[] | undefined,
   rampProviderMaturity: SdpRampProviderMaturity
 ): boolean {
-  if (isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity)) return true;
-  if (!previewModules || previewModules.length === 0) return false;
-  if (module === "markets") {
-    return (
-      isModuleOpenToOrganization(releaseChannel, "earn", previewModules, rampProviderMaturity) ||
-      isModuleOpenToOrganization(releaseChannel, "dvp", previewModules, rampProviderMaturity)
-    );
-  }
-  return (
-    isModuleInPrivatePreview(releaseChannel, module) &&
-    isSdpPreviewableModule(module) &&
-    previewModules.includes(module)
+  return isModuleOpenToOrganizationGate(
+    SDP_MODULE_MATURITY,
+    SDP_RELEASE_CHANNEL_NAMES,
+    aggregateInChannel(releaseChannel, rampProviderMaturity),
+    releaseChannel,
+    module,
+    previewModules
   );
 }
 
