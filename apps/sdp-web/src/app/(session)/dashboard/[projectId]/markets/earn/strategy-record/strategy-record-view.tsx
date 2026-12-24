@@ -94,6 +94,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useStepFade } from "@/lib/use-step-fade";
 import {
   findRecordStrategy,
+  mapFigure,
   type RecordFigure,
   type StrategyRecordFacts,
   type StrategyRecordHoldings,
@@ -1276,11 +1277,13 @@ const HERO_FIGURE =
   "flex min-h-11 items-center text-amount font-medium text-primary tabular-nums wrap-anywhere";
 const POSITION_AMOUNT = "min-w-0 tabular-nums wrap-anywhere";
 
-/** Why an amount reads no figure: a value with no unit to count it in cannot be read. */
-function unitlessFigure(
-  figure: RecordFigure<string>
-): Exclude<RecordFigure<string>, { kind: "value" }> {
-  return figure.kind === "value" ? { kind: "unread" } : figure;
+/** An amount as it reads, or why the record states none: one with no unit to count it in is unread. */
+function amountFigure(
+  figure: RecordFigure<string>,
+  unit: StrategyRecordPosition["unit"],
+  locale: string
+): RecordFigure<string> {
+  return mapFigure(figure, (value) => unit && formatEarnAmount(value, unit, locale));
 }
 
 /** Position where the project holds the strategy, its skeleton while that reads, else the APY. */
@@ -1312,26 +1315,22 @@ function StrategyRecordHoldingsBlock({
 }
 
 /** What the position is worth, at the hero's size. */
-function PositionValueFigure({
-  value: figure,
-  unit,
-}: Pick<StrategyRecordPosition, "value" | "unit">) {
+function PositionValueFigure({ value, unit }: Pick<StrategyRecordPosition, "value" | "unit">) {
   const locale = useLocale();
-  if (figure.kind !== "value" || unit === undefined) {
-    return (
-      <div className="flex h-11 items-center text-quote">
-        <MissingFigure figure={unitlessFigure(figure)} refreshingClassName="h-9 w-56 max-w-full" />
-      </div>
-    );
-  }
-  return <p className={HERO_FIGURE}>{formatEarnAmount(figure.value, unit, locale)}</p>;
+  const amount = amountFigure(value, unit, locale);
+  if (amount.kind === "value") return <p className={HERO_FIGURE}>{amount.value}</p>;
+  return (
+    <div className="flex h-11 items-center text-quote">
+      <MissingFigure figure={amount} refreshingClassName="h-9 w-56 max-w-full" />
+    </div>
+  );
 }
 
 /** Earned to date, with its exact figure behind the (i), as every Earn summary states it. */
 function EarnedFact({ position }: { position: StrategyRecordPosition }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { earned: figure, deposited, value } = position;
+  const { earned: figure, deposited, unit, value } = position;
   const label = t("DashboardMarkets.strategyRecord.netEarnings");
   if (figure.kind === "pending" && deposited.kind === "value" && value.kind === "value") {
     return (
@@ -1347,21 +1346,20 @@ function EarnedFact({ position }: { position: StrategyRecordPosition }) {
       </RecordFact>
     );
   }
-  const earnings =
-    figure.kind === "value" ? formatEarnings(figure.value, position.unit, locale) : undefined;
+  const earnings = mapFigure(figure, (earned) => formatEarnings(earned, unit, locale));
   return (
     <RecordFact
       hint={
-        earnings
-          ? t("DashboardMarkets.overview.earnedCaption", { amount: earnings.exact })
+        earnings.kind === "value"
+          ? t("DashboardMarkets.overview.earnedCaption", { amount: earnings.value.exact })
           : undefined
       }
       label={label}
     >
-      {earnings ? (
-        <span className={POSITION_AMOUNT}>{earnings.display}</span>
+      {earnings.kind === "value" ? (
+        <span className={POSITION_AMOUNT}>{earnings.value.display}</span>
       ) : (
-        <MissingFigure figure={unitlessFigure(figure)} />
+        <MissingFigure figure={earnings} />
       )}
     </RecordFact>
   );
@@ -1369,15 +1367,15 @@ function EarnedFact({ position }: { position: StrategyRecordPosition }) {
 
 /** Net principal, with a minus once payouts exceed deposits. */
 function DepositedFact({ position }: { position: StrategyRecordPosition }) {
-  const { deposited: figure, unit } = position;
   const t = useTranslations();
   const locale = useLocale();
+  const amount = amountFigure(position.deposited, position.unit, locale);
   return (
     <RecordFact label={t("DashboardMarkets.strategyRecord.deposited")}>
-      {figure.kind === "value" && unit !== undefined ? (
-        <span className={POSITION_AMOUNT}>{formatEarnAmount(figure.value, unit, locale)}</span>
+      {amount.kind === "value" ? (
+        <span className={POSITION_AMOUNT}>{amount.value}</span>
       ) : (
-        <MissingFigure figure={unitlessFigure(figure)} />
+        <MissingFigure figure={amount} />
       )}
     </RecordFact>
   );
@@ -1467,11 +1465,10 @@ function StrategyRecordApyBlock({
 
 function WalletValue({ value, unit }: Pick<StrategyRecordPosition, "value" | "unit">) {
   const locale = useLocale();
-  if (value.kind === "pending") return <RowBalanceRefreshing className="h-3.5 w-20" />;
-  if (value.kind !== "value" || unit === undefined) {
-    return <MissingFigure figure={unitlessFigure(value)} />;
-  }
-  return formatEarnAmount(value.value, unit, locale);
+  const amount = amountFigure(value, unit, locale);
+  if (amount.kind === "value") return amount.value;
+  if (amount.kind === "pending") return <RowBalanceRefreshing className="h-3.5 w-20" />;
+  return <MissingFigure figure={amount} />;
 }
 
 /** Each wallet's part of the position, largest first, when more than one holds it. */

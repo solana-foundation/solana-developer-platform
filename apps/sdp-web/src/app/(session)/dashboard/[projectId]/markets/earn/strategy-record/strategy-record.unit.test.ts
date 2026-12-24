@@ -12,6 +12,7 @@ import {
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   findRecordStrategy,
+  mapFigure,
   type StrategyRecordPositionInput,
   type StrategyRecordReads,
   strategyRecordDeployment,
@@ -156,6 +157,22 @@ describe("findRecordStrategy", () => {
       kind: "failed",
     });
     expect(findRecordStrategy("strategy-gone", missing)).toEqual({ kind: "not_found" });
+  });
+});
+
+describe("mapFigure", () => {
+  it("writes a value, and keeps the reason a figure is missing", () => {
+    expect(mapFigure({ kind: "value", value: "5" }, (value) => `$${value}`)).toEqual({
+      kind: "value",
+      value: "$5",
+    });
+    for (const kind of ["pending", "unread", "settling", "unpublished"] as const) {
+      expect(mapFigure({ kind }, () => "written")).toEqual({ kind });
+    }
+  });
+
+  it("reads a value it can't write as unread", () => {
+    expect(mapFigure({ kind: "value", value: "5" }, () => undefined)).toEqual({ kind: "unread" });
   });
 });
 

@@ -81,6 +81,23 @@ function figure<Value>(value: Value): RecordFigure<Value> {
   return { kind: "value", value };
 }
 
+/**
+ * A figure as the view writes it, or why there is none.
+ *
+ * @param from - The figure.
+ * @param write - Writes its value, or returns undefined where it can't, as for an amount with no
+ *   unit to count it in: that figure is unread.
+ * @returns The written figure, or the reason it is missing.
+ */
+export function mapFigure<Value, Written>(
+  from: RecordFigure<Value>,
+  write: (value: Value) => Written | undefined
+): RecordFigure<Written> {
+  if (from.kind !== "value") return from;
+  const written = write(from.value);
+  return written === undefined ? UNREAD : figure(written);
+}
+
 /** Where the strategy a record's URL names stands among the shelves the project reads. */
 export type StrategyRecordLookup =
   | { readonly kind: "loading" }
