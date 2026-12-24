@@ -1,14 +1,12 @@
 "use client";
 
+import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { cn } from "@sdp/ui/cn";
 import { useInView, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { usePublicTranslations } from "@/i18n/provider";
 import styles from "./integration.module.css";
-
-const ENVIRONMENTS = ["sandbox", "production"] as const;
-type Environment = (typeof ENVIRONMENTS)[number];
 
 /** What an integration keeps when it goes live, and what it swaps. */
 const SAME_PARTS = ["routes", "flows", "data"] as const;
@@ -23,13 +21,13 @@ function Swap({
   render,
   className,
 }: {
-  current: Environment;
-  render: (environment: Environment) => ReactNode;
+  current: SdpEnvironment;
+  render: (environment: SdpEnvironment) => ReactNode;
   className: string;
 }) {
   return (
     <div className={cn(styles.swap, className)}>
-      {ENVIRONMENTS.map((environment) => (
+      {SDP_ENVIRONMENTS.map((environment) => (
         <div key={environment} data-current={environment === current}>
           {render(environment)}
         </div>
@@ -48,7 +46,7 @@ export function EnvironmentCard({ title }: { title: ReactNode }) {
   const card = useRef<HTMLElement>(null);
   const onScreen = useInView(card, { once: true, amount: 0.6 });
   const reducedMotion = useReducedMotion();
-  const [current, setCurrent] = useState<Environment>("sandbox");
+  const [current, setCurrent] = useState<SdpEnvironment>("sandbox");
   const [picked, setPicked] = useState(false);
 
   useEffect(() => {
@@ -67,7 +65,7 @@ export function EnvironmentCard({ title }: { title: ReactNode }) {
           role="group"
           aria-label={t("EarnLanding.integration.environment")}
         >
-          {ENVIRONMENTS.map((environment) => (
+          {SDP_ENVIRONMENTS.map((environment) => (
             <button
               key={environment}
               type="button"

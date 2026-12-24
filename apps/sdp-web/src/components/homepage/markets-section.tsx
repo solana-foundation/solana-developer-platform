@@ -3,12 +3,12 @@ import { getTranslations } from "@/i18n/server";
 import { ComingSoon } from "./coming-soon";
 import { FormHeadline } from "./form-headline";
 import shared from "./homepage.module.css";
-import { SECTION_LINKS } from "./homepage-links";
 import styles from "./markets/markets.module.css";
 import { MarketsChart } from "./markets/markets-chart";
 import { MoreLink } from "./more-link";
 import { isComingSoon } from "./release-gate";
 import { Rise } from "./rise";
+import { SECTION_LINKS } from "./section-links";
 
 /**
  * Markets: the headline with its paragraph and sandbox link, then the yield chart across the whole

@@ -37,18 +37,6 @@ export function homepageSectionHref(page: SitePage, section: string): string {
   return page === "home" ? `#${section}` : `/#${section}`;
 }
 
-/**
- * Where each section's "more" link opens. Fixed product routes, whatever the signup state: a
- * signed-out visitor is sent through sign-in by the dashboard's own guard.
- */
-export const SECTION_LINKS = {
-  issuance: dashboardPageHref("/dashboard/issuance"),
-  markets: dashboardPageHref("/dashboard/markets"),
-  // TODO: no page, redirect or rewrite serves /policies yet, so this link ends on a missing page
-  // after sign-in. Point it at the policy documentation or create the page.
-  policies: "/policies",
-} as const satisfies Record<string, string>;
-
 /** The waitlist form; signups go here while open signup is off. */
 export const waitlistHref = "https://solanafoundation.typeform.com/to/PLfMTDQs";
 

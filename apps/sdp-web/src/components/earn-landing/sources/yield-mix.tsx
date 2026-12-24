@@ -4,7 +4,7 @@ import { useInView } from "motion/react";
 import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { useLocale, usePublicTranslations } from "@/i18n/provider";
-import { formatNumber, formatPercent } from "@/lib/number-format";
+import { formatDollars, formatPercent } from "@/lib/number-format";
 import { EXAMPLE_BALANCE, mixRate, yearlyYield } from "./example-yield";
 import styles from "./sources.module.css";
 
@@ -28,8 +28,9 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
   const columns = useRef<HTMLDivElement>(null);
   const shown = useInView(columns, { once: true, amount: 0.35 });
 
-  const dollars = (amount: number) => `$${formatNumber(locale, amount)}`;
+  const dollars = (amount: number) => formatDollars(locale, amount);
   const percent = (value: number) => formatPercent(locale, value, Number.isInteger(value) ? 0 : 1);
+  const mix = { tokenizedAssets: percent(share), lending: percent(100 - share) };
   const year = yearlyYield(share);
   const rate = percent(mixRate(share));
 
@@ -51,14 +52,14 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
           <div>
             <span className={styles.label}>{t("EarnLanding.sources.mix.tokenizedAssets")}</span>
             <p>
-              <b className={page.itemTitle}>{`${share}%`}</b>
+              <b className={page.itemTitle}>{mix.tokenizedAssets}</b>
               <span className={page.text}>{dollars((EXAMPLE_BALANCE * share) / 100)}</span>
             </p>
           </div>
           <div className={styles.right}>
             <span className={styles.label}>{t("EarnLanding.sources.mix.lending")}</span>
             <p>
-              <b className={page.itemTitle}>{`${100 - share}%`}</b>
+              <b className={page.itemTitle}>{mix.lending}</b>
               <span className={page.text}>{dollars((EXAMPLE_BALANCE * (100 - share)) / 100)}</span>
             </p>
           </div>
@@ -72,11 +73,7 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
           value={share}
           onChange={(event) => setShare(event.target.valueAsNumber)}
           aria-label={t("EarnLanding.sources.mix.label")}
-          aria-valuetext={t("EarnLanding.sources.mix.value", {
-            tokenizedAssets: `${share}%`,
-            lending: `${100 - share}%`,
-            year: dollars(year),
-          })}
+          aria-valuetext={t("EarnLanding.sources.mix.value", { ...mix, year: dollars(year) })}
         />
       </div>
       <div ref={columns} className={styles.columns} data-shown={shown} aria-hidden="true">

@@ -4,6 +4,7 @@ import {
   type SignupLink,
   waitlistHref,
 } from "@/components/homepage/homepage-links";
+import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 
 /**
  * The Earn page's way into the sandbox: the hosted one where the sandbox has its own host, the
@@ -16,7 +17,8 @@ import {
 export function earnSandboxLink(links: HomepageLinks, label: string): SignupLink {
   if (links.sandbox.href === waitlistHref) return links.sandbox;
   if (links.signedIn && !links.sandbox.external) {
-    return { href: dashboardPageHref("/dashboard/markets/earn"), label, external: false };
+    const href = dashboardPageHref(DASHBOARD_MARKETS_SUBNAV_HREFS.earn);
+    return { href, label, external: false };
   }
   return { ...links.sandbox, label };
 }

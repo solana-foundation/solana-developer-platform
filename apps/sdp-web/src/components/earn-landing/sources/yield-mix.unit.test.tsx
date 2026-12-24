@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getMessages } from "@/i18n/messages";
+import { I18nProvider } from "@/i18n/provider";
 import { EnglishI18n } from "@/test/i18n";
 import { stubIntersectionObserver } from "@/test/visibility";
 import { mixRate, yearlyYield } from "./example-yield";
@@ -35,6 +37,17 @@ describe("YieldMix", () => {
     expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(
       "40% tokenized assets, 60% curated lending, about $176,000 a year"
     );
+  });
+
+  it("writes the amounts as the reader's locale does", () => {
+    render(
+      <I18nProvider locale="fr" messages={getMessages("en")}>
+        <YieldMix title="Sources">strategies</YieldMix>
+      </I18nProvider>
+    );
+
+    expect(screen.getByText("1 100 000 $")).toBeTruthy();
+    expect(screen.getAllByText("+176 000 $").length).toBeGreaterThan(0);
   });
 
   it("follows the slider, down to the strategies the mix leaves out", () => {
