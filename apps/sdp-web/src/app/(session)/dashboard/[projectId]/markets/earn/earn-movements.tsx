@@ -69,23 +69,20 @@ import {
   readEarnActivityParams,
 } from "./earn-movement-list";
 import {
-  deliveredAmount,
   EARN_MOVEMENT_WORDS,
   type EarnMovement,
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
   isEarnMovement,
-  movementSettlement,
   movementTokenAmount,
-  returnedShares,
+  recordedMovementId,
 } from "./earn-movement-status";
 import { EarnRowAmount, EarnRowIdentity } from "./earn-page-blocks";
-import { earnInFlightReasonKey } from "./earn-pending-exit";
 import type { EarnAmountDisplay } from "./earn-row-amount";
+import { preloadEarnReviewWhenIdle } from "./earn-section-preload";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
-import { earnCancelledNote } from "./earn-withdrawal-route-copy";
 import { HOLDINGS_MOVEMENT_COLUMNS, HOLDINGS_MOVEMENTS_BODY } from "./holdings/holdings-layout";
 import {
   canReviewInTreasury,
@@ -113,36 +110,13 @@ interface EarnActivityRow {
   record: { id: string; name: string } | undefined;
   amount: EarnAmountDisplay;
   status: { label: string; tone: StatusTone };
-  reason: string | undefined;
   wallet: string;
   /** The wallet's page or its customer, where a read names either. */
   walletTarget?: IdentityTarget;
   address?: string;
 }
 
-/**
- * Where work in flight is (its cancellation's, while one runs), why it failed, or what it settled
- * where the amount can't say.
- */
-function movementReason(
-  operation: EarnMovement,
-  operations: readonly Operation[] | undefined,
-  t: ReturnType<typeof useTranslations>
-): string | undefined {
-  if (operation.error) return operation.error.message;
-  if (!isEarnOperationTerminal(operation)) {
-    const reason = earnInFlightReasonKey(operation, operations);
-    return reason && t(reason);
-  }
-  if (deliveredAmount(operation) || returnedShares(operation) !== undefined) return undefined;
-  const settlement = movementSettlement(operation);
-  if (settlement === "returned") return earnCancelledNote(operation, t);
-  return settlement === "delivered" ? t("DashboardEarn.outcome.amountUnknown") : undefined;
-}
-
 interface EarnActivityReads<Strategy extends EarnStrategy> {
-  /** The shared feed, which holds the operation cancelling a listed withdrawal. */
-  operations: readonly Operation[] | undefined;
   strategies: readonly Strategy[] | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
@@ -152,15 +126,11 @@ interface EarnActivityReads<Strategy extends EarnStrategy> {
 
 function earnActivityRow<Strategy extends EarnStrategy>(
   operation: EarnActivityRow["operation"],
-  { operations, strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
+  { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
   const strategy = earnMovementStrategy(operation, strategies, positions);
-  const word = earnMovementStatus(operation);
-  const status = {
-    label: t(`DashboardEarn.movementStatus.${word.word}` as const),
-    tone: word.tone,
-  };
+  const { word, tone } = earnMovementStatus(operation);
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
   const asset = mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint);
   const direction = t(DIRECTION_LABELS[operation.kind]);
@@ -181,8 +151,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     name: holding.name,
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
     amount: earnMovementAmount(operation, { markMint: asset?.mint, locale, t }),
-    status,
-    reason: movementReason(operation, operations, t),
+    status: { label: t(`DashboardEarn.movementStatus.${word}` as const), tone },
     wallet,
     walletTarget,
     address,
@@ -324,25 +293,23 @@ const earnRowTargetSchema = z.discriminatedUnion("kind", [
 type EarnRowTarget = z.infer<typeof earnRowTargetSchema>;
 
 /**
- * A row still moving opens its review, where it is acted on; one that has ended opens its
- * transaction's page, as every activity list does (a queued withdrawal's is its recorded
- * payout), or its strategy's record before SDP has recorded the movement; anything else is a
- * plain row.
+ * A movement that failed opens its review, the one place that says why, whoever's it is. So does
+ * one SDP refused and ended as cancelled, and custody work under way, for what it waits on. Any
+ * other recorded movement opens its transaction, and one SDP recorded nothing for its strategy.
  */
 function earnRowTarget(
-  row: EarnActivityRow,
-  scope: ReturnType<typeof useActivityScope>
+  { operation, record }: EarnActivityRow,
+  scope: ActivityScope
 ): EarnRowTarget | null {
-  const { operation } = row;
-  if (!isEarnOperationTerminal(operation) && canReviewInTreasury(operation, scope))
+  const { error, status } = operation;
+  const endedOnReason = status === "failed" || (status === "cancelled" && error !== null);
+  const underWay = !isEarnOperationTerminal(operation);
+  if (endedOnReason || (underWay && canReviewInTreasury(operation, scope))) {
     return { kind: "review" };
-  if (operation.resourceRef?.kind === "earn.movement") {
-    return { kind: "transaction", movementId: operation.resourceRef.id };
   }
-  if (operation.result?.movementId) {
-    return { kind: "transaction", movementId: operation.result.movementId };
-  }
-  return row.record ? { kind: "strategy", record: row.record } : null;
+  const movementId = recordedMovementId(operation);
+  if (movementId !== undefined) return { kind: "transaction", movementId };
+  return record ? { kind: "strategy", record } : null;
 }
 
 /** The row's movement cell, as the button or link its target calls for. */
@@ -407,11 +374,8 @@ function EarnActivityRowOpener({
 }
 
 /**
- * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
- * it started, in UTC as its header says. A row still moving opens its review, where it is acted
- * on; one that has ended opens its transaction's page, as every activity list does, or its
- * strategy's record before SDP has recorded the movement, and stays a plain row when it has
- * neither.
+ * One movement with its amount, status, wallet and start time in UTC.
+ * The row opens the review or record selected by `earnRowTarget`.
  */
 function EarnActivityRowView({
   linked,
@@ -460,7 +424,7 @@ function EarnActivityRowView({
         <span className="block min-w-0" ref={anchorRef}>
           <EarnActivityRowOpener onReview={onReview} row={row} target={target} />
           <span
-            className={cn("block truncate text-tertiary @3xl:hidden", row.asset && "pl-9")}
+            className={cn("block truncate text-tertiary @4xl:hidden", row.asset && "pl-9")}
             title={row.name}
           >
             {strategy}
@@ -486,28 +450,15 @@ function EarnActivityRowView({
         )}
       >
         <EarnRowAmount amount={row.amount} />
-        {/* On a phone the status column drops out, so its word and reason read here. The
-              reason reads whole: a phone has no pointer to hover its title. */}
-        <span className="block @2xl:hidden">
-          <StatusText className="block whitespace-normal" tone={row.status.tone}>
-            {row.status.label}
-          </StatusText>
-          {row.reason ? (
-            <span className="block whitespace-normal text-pretty break-words text-tertiary">
-              {row.reason}
-            </span>
-          ) : null}
-        </span>
+        {/* The status column drops out of a narrow list, so the word joins the amount there. */}
+        <StatusText className="block whitespace-normal @2xl:hidden" tone={row.status.tone}>
+          {row.status.label}
+        </StatusText>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
         <StatusText className="block whitespace-normal" tone={row.status.tone}>
           {row.status.label}
         </StatusText>
-        {row.reason ? (
-          <span className="line-clamp-2 text-pretty text-tertiary" title={row.reason}>
-            {row.reason}
-          </span>
-        ) : null}
       </TableCell>
       <TableCell
         className={cn(
@@ -536,7 +487,7 @@ function EarnActivityRowView({
           "text-secondary tabular-nums"
         )}
       >
-        <time className="whitespace-normal" dateTime={operation.createdAt}>
+        <time className="block text-balance whitespace-normal" dateTime={operation.createdAt}>
           {time}
         </time>
       </TableCell>
@@ -819,7 +770,7 @@ export interface EarnMovementsProps {
    * clears its Filter, turns to the row's page and marks it.
    */
   link: EarnActivityLink;
-  /** Opens a movement still under way in the review dialog. */
+  /** Opens the review of custody work under way, or of a failure (`earnRowTarget`). */
   onReview: (operation: Operation) => void;
   positions?: readonly EarnVaultPosition[];
   /** The project's own shelf: the strategies the Filter offers. */
@@ -904,16 +855,11 @@ function useEarnActivityRows(
       history.operations ?? [],
       linked
     );
-    return loaded.filter(isEarnMovement).map((operation) =>
-      earnActivityRow(operation, {
-        operations: feed.operations,
-        strategies,
-        positions,
-        walletById,
-        locale,
-        t,
-      })
-    );
+    return loaded
+      .filter(isEarnMovement)
+      .map((operation) =>
+        earnActivityRow(operation, { strategies, positions, walletById, locale, t })
+      );
   }, [
     scope,
     feed.ended,
@@ -958,6 +904,7 @@ function useEarnActivityRows(
  */
 export function EarnMovements(props: EarnMovementsProps) {
   const scope = useActivityScope();
+  useEffect(preloadEarnReviewWhenIdle, []);
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <ActivityScopePicker

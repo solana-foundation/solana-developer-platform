@@ -38,7 +38,6 @@ import {
   earnMovementStatus,
   earnTopUpPosition,
   isWithdrawalPosition,
-  requestPastWaiting,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
@@ -51,7 +50,6 @@ import {
 import {
   canCancelWithdrawal,
   cancellableWithdrawal,
-  earnInFlightReasonKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
@@ -225,17 +223,17 @@ function HoldingsSummary({
   );
 }
 
-/** How a position reads: its newest movement under way, with why or how much, or Active. */
+/** How a position reads: its newest movement under way, or Active. */
 interface PositionStatusText {
   word: string;
   tone: StatusTone;
-  reason?: string;
+  /** What its provider holds and has not paid. */
+  amount?: string;
 }
 
 function positionStatusText(
   movement: EarnMovement | undefined,
   { pendingExit, tokenMint }: EarnCustodyPosition,
-  operations: readonly Operation[] | undefined,
   locale: string,
   t: ReturnType<typeof useTranslations>
 ): PositionStatusText {
@@ -244,20 +242,15 @@ function positionStatusText(
   }
   const { word, tone } = earnMovementStatus(movement);
   const text = { word: t(`DashboardEarn.movementStatus.${word}` as const), tone };
-  const isPending = word === "withdrawalPending" || word === "withdrawalExpired";
-  // Pending says what it waits on already, so the line under it says how much. While SDP checks
-  // how its request closed there may be nothing left to pay, so it says that instead.
-  if (isPending && pendingExit != null && requestPastWaiting(movement) !== "checking") {
-    return {
-      ...text,
-      reason:
-        pendingExit.tokenValue === undefined
-          ? t("DashboardMarkets.treasury.positionPendingUnpriced")
-          : formatEarnAmount(pendingExit.tokenValue, { mint: tokenMint }, locale),
-    };
-  }
-  const reason = earnInFlightReasonKey(movement, operations);
-  return { ...text, reason: reason && t(reason) };
+  const unpaid = word === "withdrawalPending" || word === "withdrawalExpired";
+  if (!unpaid || pendingExit == null) return text;
+  return {
+    ...text,
+    amount:
+      pendingExit.tokenValue === undefined
+        ? t("DashboardMarkets.treasury.positionPendingUnpriced")
+        : formatEarnAmount(pendingExit.tokenValue, { mint: tokenMint }, locale),
+  };
 }
 
 function HoldingsPositionBalanceCell({
@@ -266,6 +259,7 @@ function HoldingsPositionBalanceCell({
   tokenMint,
   parIntermediate,
   status,
+  underWay,
   syncing,
   lastVerifiedAt,
 }: {
@@ -274,6 +268,8 @@ function HoldingsPositionBalanceCell({
   tokenMint: string;
   parIntermediate: EarnCustodyPosition["parIntermediate"];
   status: PositionStatusText;
+  /** A movement is under way, so on a phone its word goes ahead of the par note. */
+  underWay: boolean;
   syncing: boolean;
   lastVerifiedAt?: number;
 }) {
@@ -283,7 +279,6 @@ function HoldingsPositionBalanceCell({
   // One line under the balance qualifies it: a stale read, the par intermediate it includes, or,
   // on a phone, where the status column drops out, the position's status word, which a movement
   // under way puts ahead of the intermediate.
-  const underWay = status.reason !== undefined;
   const word = (
     <StatusText className="block whitespace-normal @2xl:hidden" tone={status.tone}>
       {status.word}
@@ -658,7 +653,7 @@ function HoldingsPositionsTable({
             const asset = earnMintAsset(position.tokenMint);
             const balance = balanceOf(position);
             const movement = inFlight.get(position.id);
-            const status = positionStatusText(movement, position, operations, locale, t);
+            const status = positionStatusText(movement, position, locale, t);
             const recordStrategyId = recordStrategyIdOf?.(position);
             const wallet = holdingsWalletName(walletById, position.custodyWalletId);
             const detail = earnDetailLine([earnProviderLabel(position.provider), asset.symbol]);
@@ -688,6 +683,7 @@ function HoldingsPositionsTable({
                   parIntermediate={position.parIntermediate}
                   status={status}
                   syncing={balance.syncing}
+                  underWay={movement !== undefined}
                 />
                 <TableCell
                   className={cn(
@@ -704,11 +700,11 @@ function HoldingsPositionsTable({
                   </DashboardIdentity>
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
-                  <StatusText className="block truncate" tone={status.tone}>
+                  <StatusText className="block whitespace-normal" tone={status.tone}>
                     {status.word}
                   </StatusText>
-                  {status.reason ? (
-                    <span className="block text-pretty text-tertiary">{status.reason}</span>
+                  {status.amount ? (
+                    <span className="block text-pretty text-tertiary">{status.amount}</span>
                   ) : null}
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>

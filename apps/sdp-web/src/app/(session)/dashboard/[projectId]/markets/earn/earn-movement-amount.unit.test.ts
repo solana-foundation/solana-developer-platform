@@ -57,15 +57,18 @@ const settled = (
   ...overrides,
 });
 
+/** A dash, which says nothing to a screen reader on its own. */
+const UNKNOWN = { figure: "—", spokenNote: "Amount unavailable." };
+
 describe("earnMovementAmount", () => {
   it("values a proven debit or payout at face value, and signs it", () => {
     expect(amountOf(deposit({ result: settled({ mint: USDC, value: "1234.567" }) }))).toEqual({
       figure: "−$1,234.56",
-      spokenToken: "USDC",
+      spokenNote: "USDC",
     });
     expect(
       amountOf(withdrawal({ result: settled({ mint: USDG, value: "105.5" }) }), { markMint: USDG })
-    ).toEqual({ figure: "+$105.50", spokenToken: "USDG" });
+    ).toEqual({ figure: "+$105.50", spokenNote: "USDG" });
   });
 
   it("values a swapped payout by what the swap delivered, never the exit before it", () => {
@@ -88,7 +91,7 @@ describe("earnMovementAmount", () => {
         }),
         { markMint: PYUSD }
       )
-    ).toEqual({ figure: "+$104.87", spokenToken: "PYUSD" });
+    ).toEqual({ figure: "+$104.87", spokenNote: "PYUSD" });
     // Until it pays, the row's mark shows the token it leaves, so the estimate names its own.
     expect(amountOf(withdrawal({ status: "settling", terms }))).toEqual({
       figure: "$104.90",
@@ -96,7 +99,7 @@ describe("earnMovementAmount", () => {
     });
     // SDP has not observed the swap's output, so nothing is known to have been paid.
     expect(amountOf(withdrawal({ terms, result: settled(exit, { settledPayout: null }) }))).toEqual(
-      { figure: "—" }
+      UNKNOWN
     );
   });
 
@@ -125,7 +128,7 @@ describe("earnMovementAmount", () => {
       const terms = { ...noTerms, estimate: { mint: SHARES, value: "240" } };
       expect(amountOf(deposit({ status, terms }))).toEqual({
         figure: "$250.00",
-        spokenToken: "USDC",
+        spokenNote: "USDC",
       });
     }
   );
@@ -134,7 +137,7 @@ describe("earnMovementAmount", () => {
     "labels a %s withdrawal's quote an estimate, whatever it asked for",
     (status) => {
       const terms = { ...noTerms, estimate: { mint: USDC, value: "99.875" } };
-      const estimate = { figure: "$99.87", note: "Estimate", spokenToken: "USDC" };
+      const estimate = { figure: "$99.87", note: "Estimate", spokenNote: "USDC" };
       const asks: Ask[] = [
         { kind: "all" },
         { kind: "shares", value: "12.5" },
@@ -166,7 +169,7 @@ describe("earnMovementAmount", () => {
           },
           ask
         );
-      const estimate = { figure: "$25.80", note: "Estimate", spokenToken: "USDC" };
+      const estimate = { figure: "$25.80", note: "Estimate", spokenNote: "USDC" };
       const asked: [Ask, ReturnType<typeof amountOf>][] = [
         [{ kind: "all" }, { figure: "All holdings", note: "Requested" }],
         [
@@ -175,7 +178,7 @@ describe("earnMovementAmount", () => {
         ],
         [
           { kind: "token", mint: USDC, value: "26" },
-          { figure: "$26.00", note: "Requested", spokenToken: "USDC" },
+          { figure: "$26.00", note: "Requested", spokenNote: "USDC" },
         ],
         [
           { kind: "token", mint: PYUSD, value: "26" },
@@ -203,7 +206,7 @@ describe("earnMovementAmount", () => {
     expect(amountOf(withdrawal({ status: "settling", terms, result }))).toEqual({
       figure: "$25.50",
       note: "Estimate",
-      spokenToken: "USDC",
+      spokenNote: "USDC",
     });
   });
 
@@ -281,9 +284,9 @@ describe("earnMovementAmount", () => {
       );
     expect(cancelled({ mint: SHARES, value: "10" })).toEqual({ figure: "10.00 shares" });
     // Where SDP can't prove what came back, it reads what was asked, as its other lists do.
-    expect(cancelled(null)).toEqual({ figure: "$100.00", spokenToken: "USDC" });
-    expect(amountOf(withdrawal({ result: settled(null) }, ask))).toEqual({ figure: "—" });
-    expect(amountOf(deposit())).toEqual({ figure: "—" });
+    expect(cancelled(null)).toEqual({ figure: "$100.00", spokenNote: "USDC" });
+    expect(amountOf(withdrawal({ result: settled(null) }, ask))).toEqual(UNKNOWN);
+    expect(amountOf(deposit())).toEqual(UNKNOWN);
   });
 
   it("reads an amount under a cent as less than one, never zero", () => {

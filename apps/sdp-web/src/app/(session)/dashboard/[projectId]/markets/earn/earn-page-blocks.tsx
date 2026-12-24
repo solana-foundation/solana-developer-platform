@@ -46,7 +46,7 @@ export function useNetEarningsStat(
  * too narrow, and one with a unit may wrap before the unit.
  *
  * @param props - The amount's props.
- * @param props.amount - The figure, its note and the token a screen reader hears.
+ * @param props.amount - The figure, its note and what only a screen reader hears.
  * @param props.className - How the two sit where a row is one line.
  * @param props.noteClassName - The note's size, where it is smaller than the figure's.
  * @returns The amount.
@@ -64,7 +64,7 @@ export function EarnRowAmount({
     <span className={cn("flex flex-col items-end", className)}>
       <span className={cn("shrink-0", amount.figure.includes(" ") && "whitespace-normal")}>
         {amount.figure}
-        {amount.spokenToken ? <span className="sr-only"> {amount.spokenToken}</span> : null}
+        {amount.spokenNote ? <span className="sr-only"> {amount.spokenNote}</span> : null}
       </span>
       {amount.note ? (
         <span className={cn("whitespace-normal text-tertiary", noteClassName)}>{amount.note}</span>

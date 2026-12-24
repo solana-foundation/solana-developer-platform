@@ -295,7 +295,7 @@ export interface StrategyRecordRequest {
   readonly walletId: string | undefined;
   /**
    * The date its line names: when payment can start (waiting), when the payment window ended
-   * (ready) or when it was asked (returned). Undefined until SDP observes the request.
+   * (ready), else when it was asked. Undefined until SDP observes the request.
    */
   readonly date: string | undefined;
 }
@@ -322,7 +322,6 @@ function providerRequestDate(
       return request?.sharesRecoverableAfter ?? undefined;
     case "checking":
     case "returning":
-      return undefined;
     case "returned":
       return operation.createdAt;
     default: {

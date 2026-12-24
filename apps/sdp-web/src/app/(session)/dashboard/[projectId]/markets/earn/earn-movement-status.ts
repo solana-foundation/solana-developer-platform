@@ -1,6 +1,8 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
+  earnTransactionFailureCodeSchema,
+  isAwaitingSubmission,
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
   isTerminalOperationStatus,
@@ -32,6 +34,7 @@ export const EARN_MOVEMENT_WORDS = [
   "expired",
   "withdrawing",
   "withdrawalPending",
+  "checkingOutcome",
   "withdrawalExpired",
   "withdrawn",
   "withdrawalFailed",
@@ -42,11 +45,8 @@ export const EARN_MOVEMENT_WORDS = [
 /** One of a movement's words (`EARN_MOVEMENT_WORDS`). */
 export type EarnMovementWord = (typeof EARN_MOVEMENT_WORDS)[number];
 
-/**
- * The code a failed operation carries when SDP proved its signed transaction never ran before
- * its blockhash expired: nothing moved, so it reads Expired rather than failed.
- */
-const TRANSACTION_EXPIRED = "TRANSACTION_EXPIRED";
+/** SDP's verdict on a signed transaction that went nowhere: it never ran, or it landed and failed. */
+const { TRANSACTION_EXPIRED, TRANSACTION_FAILED } = earnTransactionFailureCodeSchema.enum;
 
 /**
  * Whether an operation failed because its signed transaction never ran before its blockhash
@@ -58,6 +58,29 @@ const TRANSACTION_EXPIRED = "TRANSACTION_EXPIRED";
  */
 export function failedByExpiry(operation: Pick<Operation, "status" | "error">): boolean {
   return operation.status === "failed" && operation.error?.code === TRANSACTION_EXPIRED;
+}
+
+/**
+ * Whether an operation's transaction landed and failed (`TRANSACTION_FAILED`). A movement's
+ * message is then the program's own error, an instruction's index and a code, so every surface
+ * says what it means instead.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether it failed on chain.
+ */
+export function failedOnChain(operation: Pick<Operation, "status" | "error">): boolean {
+  return operation.status === "failed" && operation.error?.code === TRANSACTION_FAILED;
+}
+
+/**
+ * What is wrong with work still under way. While something is, no line promises when it pays and
+ * its toast stays open. Work that ended says why as its outcome instead.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The error, or null while nothing is wrong or once the work ended.
+ */
+export function errorUnderWay(operation: Pick<Operation, "status" | "error">): Operation["error"] {
+  return isTerminalOperationStatus(operation.status) ? null : operation.error;
 }
 
 /** A movement's word and the tone it reads in, for its `StatusText`. */
@@ -163,6 +186,15 @@ export type ProviderRequestState =
   | "checking"
   /** It is being cancelled (`isCancellingExit`). */
   | "returning";
+
+/** One label and tone per request state across Activity, Strategies and review. */
+export const REQUEST_STATE_STATUS = {
+  ready: { word: "withdrawalExpired", tone: "attention" },
+  waiting: { word: "withdrawalPending", tone: "progress" },
+  checking: { word: "checkingOutcome", tone: "progress" },
+  returning: { word: "cancelling", tone: "progress" },
+  returned: { word: "cancelled", tone: "neutral" },
+} as const satisfies Record<ProviderRequestState | "returned", EarnMovementStatusText>;
 
 /**
  * Where a withdrawal its provider holds stands: the request's own last recorded status, as the API
@@ -355,16 +387,30 @@ export function earnCustodyStrategiesInFlight(
 }
 
 /**
- * The direction a movement reads by where no read names what it moved money in: Deposit or
- * Withdraw.
+ * The direction a movement reads by, as its Activity row says it: Deposit or Withdrawal. It
+ * titles the review, and names a movement where no read has what it moved money in.
  *
  * @param operation - The operation behind the movement.
  * @returns The direction's message key.
  */
 export function earnMovementKindKey(operation: Pick<Operation, "kind">) {
   return operation.kind === "earn.deposit"
-    ? ("DashboardEarn.core.deposit" as const)
-    : ("DashboardEarn.core.withdraw" as const);
+    ? ("DashboardEarn.activity.deposit" as const)
+    : ("DashboardEarn.activity.withdrawal" as const);
+}
+
+/**
+ * The movement SDP recorded for an operation, by the id its transaction's page opens on. A queued
+ * withdrawal's is its payout, which only its result names.
+ *
+ * @param operation - The operation behind the movement.
+ * @returns The movement's id, undefined until SDP records one.
+ */
+export function recordedMovementId({
+  resourceRef,
+  result,
+}: Pick<Operation, "resourceRef" | "result">): string | undefined {
+  return resourceRef?.kind === "earn.movement" ? resourceRef.id : result?.movementId;
 }
 
 /**
@@ -442,6 +488,9 @@ export function movementRecoveryRoute(operation: Pick<Operation, "nextAction" | 
 export function earnMovementStatus(
   operation: EarnMovement<EarnMovementProgress & Pick<Operation, "error" | "result">>
 ): EarnMovementStatusText {
+  // Best effort until it is sent: one that goes out anyway reads by its status again.
+  if (operation.cancelRequestedAt !== null && isAwaitingSubmission(operation.status))
+    return REQUEST_STATE_STATUS.returning;
   const deposit = operation.kind === "earn.deposit";
   let word: EarnMovementWord;
   switch (operation.status) {
@@ -450,14 +499,12 @@ export function earnMovementStatus(
     case "submitted":
       word = deposit ? "depositing" : "withdrawing";
       break;
-    case "settling":
-      if (deposit) word = "depositPending";
-      else if (isCancellingExit(operation)) word = "cancelling";
-      else if (!isPendingExit(operation)) word = "withdrawing";
-      else if (operation.result?.withdrawalRequest?.status === "expired_cancelable")
-        return { word: "withdrawalExpired", tone: "attention" };
-      else word = "withdrawalPending";
+    case "settling": {
+      const request = providerRequestState(operation);
+      if (request) return REQUEST_STATE_STATUS[request];
+      word = deposit ? "depositPending" : "withdrawing";
       break;
+    }
     case "completed":
       word = deposit ? "deposited" : "withdrawn";
       break;

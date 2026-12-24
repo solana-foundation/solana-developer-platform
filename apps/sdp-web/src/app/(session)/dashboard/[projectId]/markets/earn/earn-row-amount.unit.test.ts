@@ -20,7 +20,7 @@ function rowAmount(
 
 describe("earnRowAmount", () => {
   it("lets dollars stand alone beside their token's mark, and says the token aloud", () => {
-    expect(rowAmount("12.5", USDC)).toEqual({ figure: "$12.50", spokenToken: "USDC" });
+    expect(rowAmount("12.5", USDC)).toEqual({ figure: "$12.50", spokenNote: "USDC" });
   });
 
   it("names the token under the dollars where the mark draws another", () => {

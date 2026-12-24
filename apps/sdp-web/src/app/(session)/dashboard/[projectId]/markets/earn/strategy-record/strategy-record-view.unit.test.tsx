@@ -563,7 +563,7 @@ describe("EarnStrategyRecord", () => {
         ],
       },
     });
-    const names = { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" };
+    const strategy = "Steakhouse USDC";
     announceEarnSubmission({
       projectId: "prj_test_sandbox",
       operation: testEarnOperation({
@@ -572,14 +572,14 @@ describe("EarnStrategyRecord", () => {
         status: "submitted",
         intent: { kind: "earn.withdraw", positionId: "position-1", amount },
       }),
-      names,
+      strategy,
       moving: true,
     });
     // A deposit into another strategy moves nothing here.
     announceEarnSubmission({
       projectId: "prj_test_sandbox",
       operation: testEarnOperation({ id: "deposit-elsewhere", status: "submitted" }),
-      names,
+      strategy,
       moving: true,
     });
     renderRecord();
@@ -678,8 +678,8 @@ describe("EarnStrategyRecord", () => {
 
     expect(headerActions().queryAllByRole("button")).toHaveLength(0);
     const waiting = request("waiting");
-    expect(waiting.textContent).toContain("Withdrawal pending");
-    expect(waiting.textContent).toContain("Awaiting payment from Kamino to Treasury.");
+    // No date is on record yet, so its line names the wallet alone.
+    expect(waiting.textContent).toBe("All holdingsWithdrawal pendingTreasury");
     expect(within(waiting).queryByRole("button")).toBeNull();
   });
 
@@ -702,7 +702,7 @@ describe("EarnStrategyRecord", () => {
 
     const waiting = request("waiting");
     expect(waiting.textContent).toContain("Withdrawal pending");
-    expect(waiting.textContent).toContain("Kamino can pay Treasury starting Nov 20, 2026.");
+    expect(waiting.textContent).toContain("Treasury · Payable after Nov 20, 2026");
     expect(within(waiting).queryByRole("button")).toBeNull();
     expect(headerActions().queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
   });
@@ -747,7 +747,7 @@ describe("EarnStrategyRecord", () => {
     ];
     renderRecord();
 
-    expect(request("ready").textContent).toContain("500.00 USDC");
+    expect(request("ready").textContent).toContain("$500.00 USDC");
     const verbs = ["Cancel withdrawal", "Withdraw more", "Deposit"];
     expect(headerActions().getAllByRole("button")).toEqual(
       verbs.map((name) => headerActions().getByRole("button", { name }))
@@ -816,7 +816,7 @@ describe("EarnStrategyRecord", () => {
     announceEarnSubmission({
       projectId: "prj_test_sandbox",
       operation: testCancellation(withdrawal),
-      names: { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" },
+      strategy: "Steakhouse USDC",
       moving: true,
     });
     renderRecord();
@@ -835,7 +835,7 @@ describe("EarnStrategyRecord", () => {
     mocks.operations = [queuedRequest("expired_cancelable")];
     renderRecord();
 
-    expect(request("ready").textContent).toContain("Cancel to restore your shares and try again.");
+    expect(request("ready").textContent).toContain("Cancel to get your shares back.");
     expect(headerActions().getByRole("button", { name: "Cancel withdrawal" })).toBeTruthy();
   });
 
@@ -847,7 +847,7 @@ describe("EarnStrategyRecord", () => {
 
     const ready = request("ready");
     expect(ready.textContent).toContain("Treasury · Expired Nov 27, 2026");
-    expect(ready.textContent).not.toContain("Cancel to restore");
+    expect(ready.textContent).not.toContain("Cancel to get");
     expect(within(ready).queryByRole("button")).toBeNull();
     expect(headerActions().queryAllByRole("button")).toHaveLength(0);
   });
@@ -859,9 +859,7 @@ describe("EarnStrategyRecord", () => {
 
     const returning = request("returning");
     expect(returning.textContent).toContain("Cancelling");
-    expect(returning.textContent).toContain(
-      "Waiting for Kamino to confirm cancellation for Treasury."
-    );
+    expect(returning.textContent).toContain("Treasury · Requested Nov 13, 2026");
     expect(within(returning).queryByRole("button")).toBeNull();
   });
 
@@ -872,10 +870,7 @@ describe("EarnStrategyRecord", () => {
 
     const checking = request("checking");
     expect(checking.textContent).toContain("Checking outcome");
-    expect(checking.textContent).toContain(
-      "Checking whether Kamino paid Treasury or cancelled the withdrawal."
-    );
-    expect(checking.textContent).not.toContain("Nothing to do");
+    expect(checking.textContent).toContain("Treasury · Requested Nov 13, 2026");
     expect(within(checking).queryByRole("button")).toBeNull();
   });
 

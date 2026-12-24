@@ -4,21 +4,24 @@ import { EARN_WIDE_ONLY_COLUMN as WIDE_ONLY } from "@/app/(session)/dashboard/[p
  * The columns of the Strategies tab's tables, shared by the tab and its route skeleton so the
  * two draw the same widths by construction, in the frame every Earn table shares
  * (`earn-table-layout.ts`, which says how the widths work). No "use client" directive, for the
- * same reason. A status that drops out on a phone reads under the row's balance instead.
+ * same reason. A status that drops out on a phone reads under the row's balance instead. An
+ * amount fills its cell from the right and a status from the left, so the padding on its other
+ * side goes to the text: the longest status ("Withdrawal pending") keeps one line, and the next
+ * column's padding still sets the two apart.
  */
 
 /** Active positions and No longer offered, in the design's order. */
 export const HOLDINGS_POSITION_COLUMNS = {
-  position: "w-[44%] @2xl:w-[28%]",
-  balance: "w-[26%] text-right @2xl:w-[16%]",
-  wallet: `${WIDE_ONLY} @2xl:w-[16%]`,
-  status: `${WIDE_ONLY} @2xl:w-[22%]`,
+  position: "w-[44%] @2xl:w-[27%]",
+  balance: "w-[26%] ps-0 text-right @2xl:w-[16%]",
+  wallet: `${WIDE_ONLY} @2xl:w-[20%]`,
+  status: `${WIDE_ONLY} pe-0 @2xl:w-[19%]`,
   actions: "w-[30%] text-right @2xl:w-[18%]",
 } as const;
 
 export const HOLDINGS_STRATEGY_COLUMNS = {
   strategy: "w-[49%] @2xl:w-[30%]",
-  position: `${WIDE_ONLY} text-right @2xl:w-[14%]`,
+  position: `${WIDE_ONLY} ps-0 text-right @2xl:w-[14%]`,
   apy: "w-[22%] text-right @2xl:w-[11%]",
   tvl: `${WIDE_ONLY} text-right @2xl:w-[11%]`,
   liquidity: `${WIDE_ONLY} @2xl:w-[14%]`,
@@ -26,16 +29,17 @@ export const HOLDINGS_STRATEGY_COLUMNS = {
 } as const;
 
 /**
- * At 768px the strategy gets its own column. Below that it stays with the
- * movement, and on phones the status also moves under the amount.
+ * At 896px the strategy gets its own column, wide enough for "Steakhouse USDC" and its arrow.
+ * Below that it stays with the movement, whose two lines leave room for the date on two, and on
+ * phones the status also moves under the amount.
  */
 export const HOLDINGS_MOVEMENT_COLUMNS = {
-  movement: "w-[58%] @2xl:w-[26%] @3xl:w-[16%]",
-  amount: "w-[42%] text-right @2xl:w-[16%] @3xl:w-[14%]",
-  status: `${WIDE_ONLY} @2xl:w-[20%] @3xl:w-[17%]`,
-  strategy: "hidden @3xl:table-cell @3xl:w-[16%]",
-  wallet: `${WIDE_ONLY} @2xl:w-[16%] @3xl:w-[17%]`,
-  created: `${WIDE_ONLY} text-right @2xl:w-[22%] @3xl:w-[20%]`,
+  movement: "w-[56%] @2xl:w-[28%] @4xl:w-[15.5%]",
+  amount: "w-[44%] ps-0 text-right @2xl:w-[15%] @4xl:w-[14%]",
+  status: `${WIDE_ONLY} pe-0 @2xl:w-[20%] @4xl:w-[15.5%]`,
+  strategy: "hidden @4xl:table-cell @4xl:w-[18%]",
+  wallet: `${WIDE_ONLY} @2xl:w-[20%] @4xl:w-[17%]`,
+  created: `${WIDE_ONLY} text-right @2xl:w-[17%] @4xl:w-[20%]`,
 } as const;
 
 /** Any holdings table's columns, as the route skeleton draws them. */

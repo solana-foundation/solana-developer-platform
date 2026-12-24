@@ -1,40 +1,36 @@
-import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
   isMovementOperationStatus,
   isTerminalOperationStatus,
   type Operation,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
+import type { MessageKey } from "@/i18n/messages";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
-import {
-  earnProviderLabel,
-  formatIntentAmount,
-  formatShareAmount,
-  formatTickerAmount,
-  tokenSymbol,
-} from "./earn-format";
+import { formatIntentAmount, formatTickerAmount, tokenSymbol } from "./earn-format";
 import {
   deliveredAmount,
   depositInputAmount,
+  type EarnMovement,
   type EarnMovementWord,
   earnMovementStatus,
+  errorUnderWay,
   failedByExpiry,
-  isCancellingExit,
-  isDelayedExit,
+  failedOnChain,
   isEarnMovement,
+  movementRecoveryRoute,
   movementSettlement,
+  providerRequestState,
   returnedShares,
 } from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
 import { withdrawalDates } from "./earn-withdraw-terms";
-import { earnCancelledNote } from "./earn-withdrawal-route-copy";
+import { earnCancelledNote, earnCancelNote } from "./earn-withdrawal-route-copy";
 
 /**
- * How submitted work reads in its toast: "Deposit of $100.00 USDC requested" while it moves,
- * "Deposit confirmed" once it lands, and how it ended otherwise. Where the work stands
- * comes from the movement's word (`earnMovementStatus`), the one Activity lists it by, so the two
- * never disagree.
+ * How submitted work reads in its toast: the word its Activity row shows (`earnMovementStatus`)
+ * over the one fact that matters then. The two never disagree, since both read the same word.
  */
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -43,289 +39,199 @@ type Translate = ReturnType<typeof useTranslations>;
 export interface EarnOutcomeContext {
   /** The strategy's name. */
   readonly strategy: string;
-  /** The strategy's provider, which counts a deposit and records a request. */
-  readonly provider: string | undefined;
-  /** The wallet the money leaves or reaches, by name. */
-  readonly wallet: string;
   readonly locale: string;
   readonly t: Translate;
 }
 
-function providerName({ provider, t }: EarnOutcomeContext): string {
-  return provider === undefined
-    ? t("DashboardEarn.core.consentProviderFallback")
-    : earnProviderLabel(provider);
-}
-
-/**
- * Why a withdrawal failed: the error's own message. A payout swap whose transaction failed on
- * chain (`TRANSACTION_FAILED`) may have failed its balance check, when the vault paid less than
- * the swap needs, so it adds the same withdrawal without the swap. Any other failure, such as a
- * signing refusal, keeps its message alone.
- */
-function withdrawalFailedNote(operation: Operation, t: Translate): string | undefined {
-  const { payout } = operation.terms;
-  const reason = operation.error?.message;
-  if (payout === undefined || operation.error?.code !== "TRANSACTION_FAILED") return reason;
-  const retry = t("DashboardEarn.outcome.payoutSwapFailedRetry", {
-    token: tokenSymbol(payout.swapInput.mint),
-  });
-  return reason ? `${reason} ${retry}` : retry;
-}
-
-/** A movement that ended without landing: failed, expired or cancelled before it moved. */
-function endedOutcome(
-  operation: Operation,
-  word: EarnMovementWord,
-  titles: { failed: string; expired: string; cancelled: string },
-  t: Translate
-): EarnSectionOutcome | undefined {
+/** A toast stands alone, so a word that names no direction takes its movement's. */
+function outcomeTitleKey(kind: Operation["kind"], word: EarnMovementWord): MessageKey {
+  const deposit = kind === "earn.deposit";
   switch (word) {
-    case "depositFailed":
-      return { tone: "failed", title: titles.failed, note: operation.error?.message };
-    case "withdrawalFailed":
-      return { tone: "failed", title: titles.failed, note: withdrawalFailedNote(operation, t) };
     case "expired":
-      return {
-        tone: "ended",
-        title: titles.expired,
-        note: t("DashboardEarn.outcome.nothingMoved"),
-      };
+      return deposit
+        ? "DashboardEarn.outcome.depositExpired"
+        : "DashboardEarn.outcome.withdrawalExpired";
+    case "cancelling":
+      return deposit
+        ? "DashboardEarn.outcome.cancellingDeposit"
+        : "DashboardEarn.outcome.cancelling";
     case "cancelled":
-      return {
-        tone: "ended",
-        title: titles.cancelled,
-        note: t("DashboardEarn.outcome.nothingMoved"),
-      };
+      return deposit
+        ? "DashboardEarn.outcome.depositCancelled"
+        : "DashboardEarn.outcome.withdrawalCancelled";
+    case "depositing":
+    case "depositPending":
+    case "deposited":
+    case "depositFailed":
+    case "withdrawing":
+    case "withdrawalPending":
+    case "checkingOutcome":
+    case "withdrawalExpired":
+    case "withdrawn":
+    case "withdrawalFailed":
+      return `DashboardEarn.movementStatus.${word}`;
     default:
-      return undefined;
+      return assertNever(word);
   }
 }
 
 /**
- * A submitted deposit: Depositing (or Swapping, then depositing) while it moves, with who counts
- * it; Deposit confirmed once SDP verifies it, naming what landed where; else how it ended.
- *
- * @param operation - The deposit, once submitted.
- * @param context - The strategy, provider and wallet it names.
- * @returns The outcome, or undefined before submission.
+ * Why an ended operation failed, that no funds moved, or what no amount can say. The API words a
+ * refusal and a failed cancellation for a reader, but a movement the chain rejected carries the
+ * program's own error, so that one reads in our words. It still paid the network fee, so it never
+ * says nothing moved. A payout swap may have failed its balance check, when the vault paid less
+ * than the swap needs, so it offers the withdrawal without one. SDP can also refuse a movement its
+ * owner already signed, which ends cancelled and keeps the refusal.
  */
-export function earnDepositOutcome(
+function endedNote(operation: Operation, t: Translate): string | undefined {
+  const settlement = movementSettlement(operation);
+  if (settlement === "delivered") {
+    return deliveredAmount(operation) ? undefined : t("DashboardEarn.outcome.amountUnknown");
+  }
+  if (settlement === "returned") {
+    return returnedShares(operation) === undefined ? earnCancelledNote(operation, t) : undefined;
+  }
+  const noFundsMoved = t("DashboardEarn.outcome.noFundsMoved");
+  if (failedByExpiry(operation)) return noFundsMoved;
+  if (operation.status === "cancelled") return operation.error?.message ?? noFundsMoved;
+  if (!isEarnMovement(operation) || !failedOnChain(operation)) return operation.error?.message;
+  const { payout } = operation.terms;
+  return payout === undefined
+    ? t("DashboardEarn.outcome.rejectedOnChain")
+    : t("DashboardEarn.outcome.payoutRejectedOnChain", {
+        token: tokenSymbol(payout.swapInput.mint),
+      });
+}
+
+/** When its provider can pay it, in UTC, once SDP states it or the route's wait implies it. */
+function payableNote(operation: Operation, locale: string, t: Translate): string | undefined {
+  const option = preparedWithdrawalOption(operation);
+  const iso = option && withdrawalDates(operation, option, null).paymentCanStartAt;
+  const date = iso && formatDateTime(locale, "UTC", iso);
+  if (!date) return undefined;
+  return t("DashboardEarn.outcome.paymentCanStart", {
+    date: t("DashboardEarn.core.dateUtc", { date }),
+  });
+}
+
+/**
+ * The line under an operation's word, the same in its review and its toast: when its provider can
+ * pay it, what an expired request needs, what a cancellation gives back where no amount says so,
+ * or how it ended.
+ *
+ * @param operation - The operation, a movement or the one cancelling it.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The line, undefined where the word and the amounts say it all.
+ */
+export function earnStatusNote(
   operation: Operation,
-  context: EarnOutcomeContext
-): EarnSectionOutcome | undefined {
-  const input = depositInputAmount(operation);
-  if (!isEarnMovement(operation) || !input) return undefined;
-  const { locale, t } = context;
-  const { word } = earnMovementStatus(operation);
-  const swap = operation.terms.swap;
-  if (word === "depositing" || word === "depositPending") {
-    const paid = formatTickerAmount(input, locale);
-    return {
-      tone: "pending",
-      title: swap
-        ? t("DashboardEarn.outcome.swapping", { amount: paid })
-        : t("DashboardEarn.outcome.depositing", { amount: paid }),
-      note: t("DashboardEarn.outcome.depositingNote", { provider: providerName(context) }),
-    };
+  locale: string,
+  t: Translate
+): string | undefined {
+  if (isTerminalOperationStatus(operation.status)) return endedNote(operation, t);
+  if (movementRecoveryRoute(operation) !== undefined) {
+    return operation.terms.estimate === null ? earnCancelNote(operation, t) : undefined;
   }
-  if (movementSettlement(operation) === "delivered") {
-    const landed = deliveredAmount(operation);
-    const title = t("DashboardEarn.outcome.depositConfirmed");
-    if (!landed) return { tone: "landed", title, note: t("DashboardEarn.outcome.amountUnknown") };
-    const amount = formatTickerAmount(landed, locale);
-    return {
-      tone: "landed",
-      title,
-      note: swap
-        ? t("DashboardEarn.outcome.swapConfirmedNote", { amount, strategy: context.strategy })
-        : t("DashboardEarn.outcome.depositConfirmedNote", {
-            amount,
-            strategy: context.strategy,
-            wallet: context.wallet,
-          }),
-    };
+  const request = providerRequestState(operation);
+  switch (request) {
+    case "waiting":
+      return errorUnderWay(operation) ? undefined : payableNote(operation, locale, t);
+    case "ready":
+      return t("DashboardEarn.queuedWithdraw.recoveryReady");
+    case "checking":
+    case "returning":
+    case undefined:
+      return undefined;
+    default:
+      return assertNever(request);
   }
-  return endedOutcome(
-    operation,
-    word,
-    {
-      failed: t("DashboardEarn.outcome.depositFailed"),
-      expired: t("DashboardEarn.outcome.depositExpired"),
-      cancelled: t("DashboardEarn.outcome.depositCancelled"),
-    },
-    t
+}
+
+/** What it moves into or out of its strategy: what was asked, then what SDP proves landed. */
+function movedNote(operation: EarnMovement, { strategy, locale, t }: EarnOutcomeContext): string {
+  const moved = deliveredAmount(operation) ?? depositInputAmount(operation);
+  const amount = moved
+    ? formatTickerAmount(moved, locale)
+    : formatIntentAmount(operation.intent, locale, t);
+  return t(
+    operation.kind === "earn.deposit"
+      ? "DashboardEarn.outcome.depositNote"
+      : "DashboardEarn.outcome.withdrawalNote",
+    { amount, strategy }
   );
 }
 
-/** A par redemption can use wYLDS even when the owner asked for all holdings. */
-function requestedHolding(operation: Operation, { locale, t }: EarnOutcomeContext): string {
-  const { intent } = operation;
-  const option = preparedWithdrawalOption(operation);
-  if (
-    (option && earnWithdrawalRouteOf(option)?.id === "operator_redemption") ||
-    (intent.kind === "earn.withdraw" && intent.amount.kind === "intermediate")
-  ) {
-    return t("DashboardEarn.parRedemption.pendingBody");
-  }
-  const shares = operation.terms.inputAmount?.value;
-  return shares === undefined
-    ? t("DashboardEarn.outcome.requestedPlain")
-    : t("DashboardEarn.outcome.requestedNote", { amount: formatShareAmount(shares, locale, t) });
-}
-
 /**
- * A recorded request: what it holds and, once SDP states it or the route's wait implies it, when
- * payment can start, in UTC.
+ * A withdrawal taken back, the same read from it or from the operation that cancelled it: what
+ * came back. Undefined unless its holdings did.
  */
-function requestedNote(operation: Operation, context: EarnOutcomeContext) {
-  const { locale, t } = context;
-  const status = operation.result?.withdrawalRequest?.status;
-  switch (status) {
-    case "closed_or_unknown":
-      return t("DashboardEarn.queuedWithdraw.closedOrUnknownBody");
-    case "expired_cancelable":
-      return t("DashboardEarn.queuedWithdraw.recoveryReady");
-    case "cancelling":
-    case "fulfilled":
-    case "cancelled":
-    case "failed":
-      // Only a terminal operation establishes the outcome of the request.
-      return t("DashboardEarn.queuedWithdraw.statusChecking");
-    case undefined:
-    case "creating":
-    case "pending":
-    case "fulfillable":
-      break;
-    default: {
-      const exhaustive: never = status;
-      throw new Error(`Unhandled withdrawal request status: ${String(exhaustive)}`);
-    }
-  }
-  const setAside = requestedHolding(operation, context);
-  const option = preparedWithdrawalOption(operation);
-  const iso = option === null ? null : withdrawalDates(operation, option, null).paymentCanStartAt;
-  const date = iso === null ? null : formatDateTime(locale, "UTC", iso);
-  if (date === null) return setAside;
-  const starts = t("DashboardEarn.outcome.paymentCanStart", {
-    date: t("DashboardEarn.core.dateUtc", { date }),
-  });
-  return `${setAside} ${starts}`;
-}
-
-/**
- * A withdrawal taken back, read from it or from the operation that cancels it: Cancelling
- * withdrawal while that runs, then Withdrawal cancelled with what came back, or why it was not.
- */
-function earnCancelOutcome(operation: Operation, context: EarnOutcomeContext): EarnSectionOutcome {
-  const { locale, t } = context;
-  if (movementSettlement(operation) === "returned") {
-    const shares = returnedShares(operation);
-    return {
-      tone: "landed",
-      title: t("DashboardEarn.outcome.withdrawalCancelled"),
-      note:
-        shares === undefined
-          ? earnCancelledNote(operation, t)
-          : t("DashboardEarn.outcome.sharesReturnedAmount", {
-              amount: formatShareAmount(shares, locale, t),
-              wallet: context.wallet,
-            }),
-    };
-  }
-  if (isTerminalOperationStatus(operation.status)) {
-    const title = t("DashboardEarn.outcome.withdrawalNotCancelled");
-    return operation.status === "cancelled" || failedByExpiry(operation)
-      ? { tone: "ended", title, note: t("DashboardEarn.outcome.nothingMoved") }
-      : { tone: "failed", title, note: operation.error?.message };
-  }
+function returnedOutcome(operation: Operation, t: Translate): EarnSectionOutcome | undefined {
+  if (movementSettlement(operation) !== "returned") return undefined;
   return {
-    tone: "pending",
-    title: t("DashboardEarn.outcome.cancelling"),
-    note: t("DashboardEarn.outcome.returningSharesNote", { provider: providerName(context) }),
+    tone: "landed",
+    title: t("DashboardEarn.outcome.withdrawalCancelled"),
+    note: earnCancelledNote(operation, t),
   };
 }
 
+/** The operation that cancels a withdrawal, read as the withdrawal it takes back. */
+function cancellationOutcome(operation: Operation, t: Translate): EarnSectionOutcome {
+  if (!isTerminalOperationStatus(operation.status)) {
+    return { tone: "pending", title: t("DashboardEarn.outcome.cancelling") };
+  }
+  return (
+    returnedOutcome(operation, t) ?? {
+      tone: operation.status === "cancelled" || failedByExpiry(operation) ? "ended" : "failed",
+      title: t("DashboardEarn.outcome.withdrawalNotCancelled"),
+      note: endedNote(operation, t),
+    }
+  );
+}
+
 /**
- * A submitted withdrawal, by the route it took. Instant: Withdrawing, then Withdrawal confirmed.
- * Delayed: Requesting withdrawal until its provider holds it (`isPendingExit`), then Withdrawal
- * requested with when payment can start, and Withdrawal confirmed once it pays. One taken back, or
- * the operation that cancels it: `earnCancelOutcome`. Else how it ended.
+ * A submitted deposit, withdrawal or cancellation, as its toast says it: what moves while it is
+ * under way, when its provider can pay it, then what landed, what came back or why it ended.
  *
- * @param operation - The withdrawal, once submitted.
- * @param context - The strategy, provider and wallet it names.
+ * @param operation - The operation, once submitted.
+ * @param context - The strategy it names.
  * @returns The outcome, or undefined before submission.
  */
-export function earnWithdrawOutcome(
+export function earnSubmissionOutcome(
   operation: Operation,
   context: EarnOutcomeContext
 ): EarnSectionOutcome | undefined {
-  const { intent, status } = operation;
-  if (!isMovementOperationStatus(status) || intent.kind !== "earn.withdraw") return undefined;
   const { locale, t } = context;
-  if (status === "settling" && operation.error) {
-    return {
-      tone: "pending",
-      title: t("DashboardEarn.queuedWithdraw.statusChecking"),
-      note: operation.error.message,
-    };
-  }
-  const settlement = movementSettlement(operation);
-  if (!isEarnMovement(operation) || isCancellingExit(operation) || settlement === "returned")
-    return earnCancelOutcome(operation, context);
+  if (!isMovementOperationStatus(operation.status)) return undefined;
+  if (!isEarnMovement(operation)) return cancellationOutcome(operation, t);
   const { word } = earnMovementStatus(operation);
-  if (word === "withdrawalPending" || word === "withdrawalExpired") {
-    // The request is on record: the provider pays it later, on its own schedule.
-    return {
-      tone: "landed",
-      title: t(
-        word === "withdrawalExpired"
-          ? "DashboardEarn.movementStatus.withdrawalExpired"
-          : "DashboardEarn.outcome.requested"
-      ),
-      note: requestedNote(operation, context),
-    };
+  const title = t(outcomeTitleKey(operation.kind, word));
+  const note = earnStatusNote(operation, locale, t);
+  // Its provider has it, so the toast is done, unless something is wrong with it.
+  const settled = (tone: "recorded" | "ended") => (errorUnderWay(operation) ? "pending" : tone);
+  switch (word) {
+    case "depositing":
+    case "depositPending":
+    case "withdrawing":
+      return { tone: "pending", title, note: movedNote(operation, context) };
+    case "cancelling":
+      return { tone: "pending", title };
+    case "withdrawalPending":
+    case "checkingOutcome":
+      return { tone: settled("recorded"), title, note: note ?? movedNote(operation, context) };
+    case "withdrawalExpired":
+      return { tone: settled("ended"), title, note };
+    case "deposited":
+    case "withdrawn":
+      return { tone: "landed", title, note: note ?? movedNote(operation, context) };
+    case "depositFailed":
+    case "withdrawalFailed":
+      return { tone: "failed", title, note };
+    case "expired":
+      return { tone: "ended", title, note };
+    case "cancelled":
+      return returnedOutcome(operation, t) ?? { tone: "ended", title, note };
+    default:
+      return assertNever(word);
   }
-  if (word === "withdrawing") {
-    if (isDelayedExit(operation)) {
-      return {
-        tone: "pending",
-        title: t("DashboardEarn.outcome.requesting"),
-        note: t("DashboardEarn.outcome.requestingNote", { provider: providerName(context) }),
-      };
-    }
-    return {
-      tone: "pending",
-      title:
-        intent.amount.kind === "all"
-          ? t("DashboardEarn.movementStatus.withdrawing")
-          : t("DashboardEarn.outcome.withdrawing", {
-              amount: formatIntentAmount(intent, locale, t),
-            }),
-      note: t("DashboardEarn.outcome.withdrawingNote", { wallet: context.wallet }),
-    };
-  }
-  if (settlement === "delivered") {
-    const paid = deliveredAmount(operation);
-    return {
-      tone: "landed",
-      title: t("DashboardEarn.outcome.withdrawalConfirmed"),
-      note: paid
-        ? t("DashboardEarn.outcome.withdrawalConfirmedNote", {
-            amount: formatTickerAmount(paid, locale),
-            wallet: context.wallet,
-          })
-        : t("DashboardEarn.outcome.amountUnknown"),
-    };
-  }
-  return endedOutcome(
-    operation,
-    word,
-    {
-      failed: t("DashboardEarn.outcome.withdrawalFailed"),
-      expired: t("DashboardEarn.outcome.withdrawalExpired"),
-      cancelled: t("DashboardEarn.outcome.withdrawalCancelled"),
-    },
-    t
-  );
 }

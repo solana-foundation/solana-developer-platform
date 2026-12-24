@@ -809,9 +809,9 @@ describe("strategyRecordRequests", () => {
       ["pending", "waiting", "2026-11-20T12:00:00Z"],
       ["fulfillable", "waiting", "2026-11-20T12:00:00Z"],
       ["unobserved", "waiting", undefined],
-      // A request that closed with no outcome SDP could identify promises no payment date.
-      ["unknown", "checking", undefined],
-      ["returning", "returning", undefined],
+      // Neither promises a payment, so each dates when it was asked.
+      ["unknown", "checking", "2026-11-12T00:00:00Z"],
+      ["returning", "returning", "2026-11-12T00:00:00Z"],
       ["returned", "returned", "2026-11-02T00:00:00Z"],
     ]);
   });

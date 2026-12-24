@@ -44,7 +44,7 @@ function pendingPayoutAmount(
  *
  * @param operation - The movement (`isEarnMovement`).
  * @param context - The token the row's mark shows, the viewer's locale and the translator.
- * @returns The figure and the line under it.
+ * @returns The figure, the line under it and what only a screen reader hears.
  */
 export function earnMovementAmount(
   operation: EarnMovement,
@@ -64,9 +64,14 @@ export function earnMovementAmount(
       sign: movementAmountSign(operation),
     });
   }
+  const figure = formatMovementTickerAmount(operation, locale, t);
+  // A dash says nothing aloud.
+  if (!amount && operation.status === "completed") {
+    return { figure, spokenNote: t("DashboardEarn.outcome.amountUnknown") };
+  }
   // Any token that is not a USD stablecoin, or no token amount at all: shares, or every holding.
   return {
-    figure: formatMovementTickerAmount(operation, locale, t),
+    figure,
     note: earnAmountNote(amount && t("DashboardEarn.activity.noUsdPrice"), certainty),
   };
 }

@@ -9,8 +9,8 @@ import type { EarnUnit } from "./earn-unit";
 export interface EarnAmountDisplay {
   figure: string;
   note?: string;
-  /** The figure's token for a screen reader, where the row's mark already shows it. */
-  spokenToken?: string;
+  /** For a screen reader alone: the token, where the row's mark shows it, or what a dash means. */
+  spokenNote?: string;
 }
 
 /** The row's token mark, if any, and the viewer's language. */
@@ -57,7 +57,7 @@ export function earnRowAmount(
   }
   const token = tokenSymbol(unit.mint);
   return unit.mint === markMint
-    ? { figure, note: certainty, spokenToken: token }
+    ? { figure, note: certainty, spokenNote: token }
     : { figure, note: earnAmountNote(token, certainty) };
 }
 
@@ -67,7 +67,7 @@ export function earnRowAmount(
  * @param amount - The amount as the row states it.
  * @returns The figure with its token, then the line under it: "$3,998.75 PYUSD, Estimate".
  */
-export function earnAmountLabel({ figure, note, spokenToken }: EarnAmountDisplay): string {
-  const amount = spokenToken ? `${figure} ${spokenToken}` : figure;
+export function earnAmountLabel({ figure, note, spokenNote }: EarnAmountDisplay): string {
+  const amount = spokenNote ? `${figure} ${spokenNote}` : figure;
   return note ? `${amount}, ${note}` : amount;
 }

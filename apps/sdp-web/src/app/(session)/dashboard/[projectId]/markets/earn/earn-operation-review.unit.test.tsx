@@ -569,7 +569,7 @@ describe("Earn operation review", () => {
     };
     step.terms.description = "Review the atomic swap and deposit.";
     render(<EarnOperationReview operation={step} canAct />);
-    expect(screen.getByText("stepInput")).toBeDefined();
+    expect(screen.getByText("amount")).toBeDefined();
     expect(screen.getByText("$24.80 USDC")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
     // No swap in the terms, no Swap row.
@@ -589,7 +589,7 @@ describe("Earn operation review", () => {
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("$100.00 USDC")).toBeDefined();
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
-    expect(labels.slice(0, 3)).toEqual(["stepInput", "swap", "quotedRate"]);
+    expect(labels.slice(0, 3)).toEqual(["amount", "swap", "quotedRate"]);
     expect(screen.getByText("swapPair")).toBeDefined();
     // With no share mint the estimate reads as proceeds, yet what enters the vault stays beside it.
     expect(screen.getByText("estimate")).toBeDefined();
@@ -796,7 +796,9 @@ describe("Earn operation review", () => {
       nextAction: { type: "wait", reason: "Waiting for provider cancellation" },
     });
     render(<EarnOperationReview operation={pending} canAct />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "cancel" })));
+    // Beside Close, Cancel alone could mean either.
+    expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "cancelDeposit" })));
     expect(mocks.cancel).toHaveBeenCalledWith("operation", expect.any(String));
     expect(mocks.submit).not.toHaveBeenCalled();
   });
@@ -858,7 +860,8 @@ describe("Earn operation review", () => {
     render(<EarnOperationReview operation={quoted} shareMint="shares" canAct />);
     expect(screen.getByText("estimatedShares")).toBeDefined();
     expect(screen.getByText("9.99 shareUnit")).toBeDefined();
-    expect(screen.getByText("sharesForDeposit")).toBeDefined();
+    // What it deposits is the row above, unless a swap sets another amount aside.
+    expect(screen.queryByText("sharesForDeposit")).toBeNull();
     expect(screen.getByText(/^9\.50 /).textContent).not.toContain("share");
   });
 
@@ -884,61 +887,46 @@ describe("Earn operation review", () => {
     expect(screen.queryByText("sharesForDeposit")).toBeNull();
   });
 
-  it("ends a finished operation with one exit: done when completed, close otherwise", () => {
-    const onDone = vi.fn();
+  it.each(["submitted", "settling", "completed", "failed", "cancelled"] as const)(
+    "ends in Close, whatever it says, while %s",
+    (status) => {
+      const onDone = vi.fn();
+      const reviewed = operation({ status, nextAction: null });
+      render(<EarnOperationReview operation={reviewed} onDone={onDone} canAct />);
+      fireEvent.click(screen.getByRole("button", { name: "close" }));
+      expect(onDone).toHaveBeenCalledOnce();
+      cleanup();
+      // Without a dialog to close, the review offers no exit.
+      render(<EarnOperationReview operation={reviewed} canAct />);
+      expect(screen.queryByRole("button", { name: "close" })).toBeNull();
+    }
+  );
+
+  it("leaves a preparation one way out, its own Cancel", () => {
     render(
-      <EarnOperationReview
-        operation={operation({ status: "completed", nextAction: null })}
-        onDone={onDone}
-        canAct
-      />
+      <EarnOperationReview operation={operation({ canCancel: true })} onDone={vi.fn()} canAct />
     );
-    fireEvent.click(screen.getByRole("button", { name: "done" }));
-    expect(onDone).toHaveBeenCalledOnce();
-    cleanup();
-    render(
-      <EarnOperationReview
-        operation={operation({ status: "failed", nextAction: null })}
-        onDone={onDone}
-        canAct
-      />
-    );
-    expect(screen.getByRole("button", { name: "close" })).toBeDefined();
-    cleanup();
-    render(
-      <EarnOperationReview
-        operation={operation({ status: "completed", nextAction: null })}
-        canAct
-      />
-    );
-    // Without a dialog to close, the review offers no exit; a row's (i) is not one.
-    expect(screen.queryByRole("button", { name: /^(done|close)$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "cancel" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "close" })).toBeNull();
   });
 
-  it("lets accepted work continue in activity, but not an undecided preparation", () => {
+  it("opens a finished operation's transaction once SDP records it", () => {
     const onDone = vi.fn();
-    render(
+    const failed = operation({ status: "failed", nextAction: null });
+    const view = render(<EarnOperationReview operation={failed} onDone={onDone} canAct />);
+    expect(screen.queryByRole("link", { name: "viewTransaction" })).toBeNull();
+    view.rerender(
       <EarnOperationReview
-        operation={operation({
-          status: "submitted",
-          nextAction: { type: "wait", reason: "Confirming" },
-        })}
+        operation={{ ...failed, resourceRef: { kind: "earn.movement", id: "movement-1" } }}
         onDone={onDone}
         canAct
       />
     );
-    expect(screen.getByText("continuesInActivity")).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "close" }));
+    const link = screen.getByRole("link", { name: "viewTransaction" });
+    expect(link.getAttribute("href")).toContain("movement-1");
+    link.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(link);
     expect(onDone).toHaveBeenCalledOnce();
-    cleanup();
-    render(
-      <EarnOperationReview
-        operation={operation({ nextAction: { type: "refresh" } })}
-        onDone={onDone}
-        canAct
-      />
-    );
-    expect(screen.queryByText("continuesInActivity")).toBeNull();
   });
 
   it("draws a member who cannot act the review and Close, and nothing that acts on it", () => {
@@ -951,7 +939,7 @@ describe("Earn operation review", () => {
       />
     );
     // The terms still read.
-    expect(screen.getByText("requested")).toBeDefined();
+    expect(screen.getByText("amount")).toBeDefined();
     expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
     expect(screen.queryByText("strategyProvider")).toBeNull();
@@ -973,27 +961,31 @@ describe("Earn operation review", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
-  it("animates only short SDP-side waits", () => {
-    const view = render(
+  it("says where a deposit stands in its row's word alone", () => {
+    const reason = "Confirming";
+    render(
       <EarnOperationReview
-        operation={operation({ status: "queued", nextAction: { type: "wait", reason: "Queued" } })}
+        operation={operation({ status: "settling", nextAction: { type: "wait", reason } })}
         canAct
       />
     );
-    expect(view.container.querySelector('[class*="earn-pending-halo"]')).not.toBeNull();
-    expect(screen.getByText("Queued").className).toContain("earn-pending-breathe");
-    cleanup();
-    const settling = render(
+    expect(screen.getByText("depositPending")).toBeDefined();
+    expect(screen.queryByText(reason)).toBeNull();
+  });
+
+  it("reads Cancelling once a deposit's cancellation is asked for", () => {
+    render(
       <EarnOperationReview
         operation={operation({
-          status: "settling",
-          nextAction: { type: "wait", reason: "Provider settlement" },
+          status: "awaiting_signature",
+          nextAction: { type: "wait", reason: "Waiting for provider cancellation" },
+          cancelRequestedAt: "2026-12-11T00:00:00.000Z",
         })}
         canAct
       />
     );
-    expect(settling.container.querySelector('[class*="earn-pending-halo"]')).toBeNull();
-    expect(screen.getByText("Provider settlement").className).not.toContain("earn-pending");
+    expect(screen.getByText("cancelling")).toBeDefined();
+    expect(screen.queryByText("depositing")).toBeNull();
   });
 });
 
@@ -1041,10 +1033,11 @@ describe("Earn movement review dialog", () => {
         onClose={vi.fn()}
       />
     );
-    const dialog = screen.getByRole("dialog", { name: "withdraw" });
-    expect(within(dialog).getByRole("heading", { name: "withdraw" })).toBeDefined();
+    const dialog = screen.getByRole("dialog", { name: "withdrawal" });
+    expect(within(dialog).getByRole("heading", { name: "withdrawal" })).toBeDefined();
     expect(within(dialog).getByText("Treasury vault")).toBeDefined();
-    expect(within(dialog).getByText("Waiting for the provider request")).toBeDefined();
+    expect(within(dialog).getByText("withdrawalPending")).toBeDefined();
+    expect(within(dialog).queryByText("Waiting for the provider request")).toBeNull();
     // The open review joins the shared observation batch instead of reading on its own.
     expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
   });
@@ -1068,13 +1061,57 @@ describe("Earn movement review dialog", () => {
     );
   }
 
+  it("keeps the support instruction and error on a disputed settlement", () => {
+    const reason = "Contact support to reconcile the disputed custody transaction.";
+    const message = "The custody provider refused the transaction.";
+    reviewOf(
+      escrowedWithdrawal({
+        nextAction: { type: "wait", reason },
+        error: { code: "CUSTODY_EXECUTION_REFUSED", message },
+      })
+    );
+    expect(screen.getByText(reason)).toBeDefined();
+    expect(screen.getByText(message)).toBeDefined();
+  });
+
+  it("dates when its provider can pay it, once, beside its word", () => {
+    const queued = testPendingWithdrawal({}, "solver_queue");
+    const { result } = queued;
+    if (!result) throw new Error("Missing result");
+    const withdrawalRequest = {
+      status: "pending",
+      paymentCanStartAt: "2026-11-18T00:00:00Z",
+      sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+    } as const;
+    reviewOf({ ...queued, result: { ...result, withdrawalRequest } });
+    expect(screen.getByText("paymentCanStart")).toBeDefined();
+    // Its route row names the route, not the wait again.
+    expect(screen.getByText("route").nextElementSibling?.textContent).toBe("solver_queue");
+  });
+
+  it("names no route for an instant exit under way", () => {
+    const instant = routedWithdrawal();
+    render(<EarnOperationReview operation={{ ...instant, status: "submitted" }} canAct />);
+    expect(screen.getByText("withdrawing")).toBeDefined();
+    expect(screen.queryByText("route")).toBeNull();
+  });
+
+  it("says when SDP is checking a closed withdrawal's outcome", () => {
+    const withdrawal = testUnpaidWithdrawal();
+    const request = withdrawal.result?.withdrawalRequest;
+    if (!request) throw new Error("Missing withdrawal request");
+    request.status = "closed_or_unknown";
+    reviewOf({ ...withdrawal, canCancel: false });
+    expect(screen.getByText("checkingOutcome")).toBeDefined();
+    expect(screen.queryByText("withdrawalPending")).toBeNull();
+  });
+
   it.each([
     ["a redemption", testPendingWithdrawal()],
     ["a request that ended unpaid", testUnpaidWithdrawal()],
   ])("links %s to where it is cancelled, and closes on the way", (_, withdrawal) => {
     const onClose = vi.fn();
     reviewOf(withdrawal, { onClose });
-    expect(screen.getByText("continuesInActivity")).toBeDefined();
     const cancel = screen.getByRole("link", { name: "cancelWithdrawal" });
     expect(cancel.getAttribute("href")).toContain("/earn/strategy?cancel=withdrawal-1");
     // The dialog cancels nothing itself: that is reviewed on the strategy's page.
@@ -1100,22 +1137,20 @@ describe("Earn movement review dialog", () => {
   ])("offers no Cancel withdrawal %s", (_, withdrawal, canAct) => {
     reviewOf(withdrawal, { canAct });
     expect(screen.queryByRole("link", { name: "cancelWithdrawal" })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: withdrawal.status === "completed" ? "done" : "close" })
-    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "close" })).toBeDefined();
   });
 
-  it("reviews a cancellation in the dashboard's words, with only what comes back", () => {
+  it("reviews a cancellation as its withdrawal, Cancelling, with only what comes back", () => {
     reviewOf(testCancellation(testUnpaidWithdrawal()));
-    const dialog = within(screen.getByRole("dialog", { name: "cancelWithdrawal" }));
-    // What cancelling does, then the shares; no route, proceeds or minimum, since it pays nothing.
-    expect(dialog.getByText("solver_queue")).toBeDefined();
+    const dialog = within(screen.getByRole("dialog", { name: "withdrawal" }));
+    expect(dialog.getByText("cancelling")).toBeDefined();
     expect(dialog.getByText("youGetBack")).toBeDefined();
     expect(dialog.getByText("95.00 shareUnit")).toBeDefined();
-    for (const label of ["route", "stepInput", "requested", "estimate", "minimum"])
+    // It pays nothing, and its shares already say what comes back.
+    for (const label of ["route", "amount", "estimate", "minimumReceived", "solver_queue"])
       expect(dialog.queryByText(label)).toBeNull();
     cleanup();
-    // A redemption's states no amount, since no one knows it ahead.
+    // A redemption's states no amount, since no one knows it ahead, so its line says it.
     reviewOf(testCancellation(testPendingWithdrawal()));
     expect(screen.getByText("operator_redemption")).toBeDefined();
     expect(screen.queryByText("youGetBack")).toBeNull();

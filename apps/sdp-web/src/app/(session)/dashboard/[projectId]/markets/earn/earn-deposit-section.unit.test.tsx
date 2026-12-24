@@ -1262,7 +1262,7 @@ describe("Earn deposit review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
     // The quoted terms read beside the fields, which stay as entered.
     expect(await screen.findByText("9.50 shares")).toBeDefined();
-    expect(screen.getByText("For $10.00 USDC")).toBeDefined();
+    expect(screen.queryByText("For $10.00 USDC")).toBeNull();
     expect(screen.getByRole("button", { name: /One share can be worth/ })).toBeDefined();
     expect(screen.getByText("9.40 shares")).toBeDefined();
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
@@ -1367,7 +1367,7 @@ describe("Earn deposit outcome", () => {
     await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
   }
 
-  it("hands the accepted deposit to its toast, naming the strategy and wallet, and closes", async () => {
+  it("hands the accepted deposit to its toast, naming the strategy, and closes", async () => {
     const user = userEvent.setup();
     await submitDeposit(
       user,
@@ -1375,11 +1375,7 @@ describe("Earn deposit outcome", () => {
     );
     const submission = handedOff();
     expect(submission.operation.id).toBe("operation");
-    expect(submission.names).toEqual({
-      strategy: "Steakhouse USDC",
-      provider: steakhouse.provider,
-      wallet: "Treasury",
-    });
+    expect(submission.strategy).toBe("Steakhouse USDC");
     expect(submission.projectId).toBe("prj_test_sandbox");
     // SDP is confirming it, so the toast loads and the record's Deposit spins.
     expect(submission.moving).toBe(true);

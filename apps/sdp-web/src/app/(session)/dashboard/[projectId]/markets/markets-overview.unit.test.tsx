@@ -455,9 +455,9 @@ describe("MarketsOverview", () => {
         .map((cell) => cell.textContent);
     // Status, the strategy (the status again under it on a phone), and the amount as Activity
     // states it: signed only for a proven wallet transfer, its token spoken after the dollars.
-    // The completed deposit has no settlement data.
+    // The completed deposit has no settlement data, so its dash says why aloud.
     expect(rows.map(cells)).toEqual([
-      ["Deposited", "Steakhouse USDCDeposited", "—"],
+      ["Deposited", "Steakhouse USDCDeposited", "— Amount unavailable."],
       ["Deposit failed", "Gauntlet USDCDeposit failed", "$150.00 USDC"],
       ["Withdrawn", "Kamino steakhouseWithdrawn", "+$249.99 USDC"],
       [
@@ -471,7 +471,7 @@ describe("MarketsOverview", () => {
     expect(
       rows.map((row) => within(row).getByRole("link").querySelector(".sr-only")?.textContent)
     ).toEqual([
-      ", Deposited, Steakhouse USDC, —",
+      ", Deposited, Steakhouse USDC, — Amount unavailable.",
       ", Deposit failed, Gauntlet USDC, $150.00 USDC",
       ", Withdrawn, Kamino steakhouse, +$249.99 USDC",
       ", Withdrawal pending, Kamino gauntlet, Set when paid, All holdings requested",

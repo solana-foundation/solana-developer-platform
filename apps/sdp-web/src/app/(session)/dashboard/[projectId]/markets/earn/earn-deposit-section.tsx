@@ -109,18 +109,7 @@ export function EarnDepositSection({
   const form = useEarnDepositForm(strategy, section);
   const { step } = section;
   const asking = step === "details" || step === "review";
-  useEarnSubmissionHandoff(
-    section,
-    {
-      strategy: strategy.name,
-      provider: strategy.provider,
-      wallet: walletDisplayName(
-        form.selectedWalletRow,
-        t("DashboardMarkets.treasury.unnamedWallet")
-      ),
-    },
-    onClose
-  );
+  useEarnSubmissionHandoff(section, strategy.name, onClose);
   return (
     <form noValidate onSubmit={form.prepare}>
       <EarnActionSection
