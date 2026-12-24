@@ -34,6 +34,7 @@ import {
   earnMovementStatus,
   formatMovementTickerAmount,
   isEarnMovement,
+  recordedMovementId,
 } from "./earn-movement-status";
 import { EarnSummary } from "./earn-page-blocks";
 import { earnQueryKeys } from "./earn-query-key";
@@ -145,8 +146,7 @@ function CustomerOperations({
               </div>
             );
           }
-          const movement =
-            op.resourceRef?.kind === "earn.movement" ? op.resourceRef.id : op.result?.movementId;
+          const movement = recordedMovementId(op);
           const amount = deliveredAmount(op);
           const status = earnMovementStatus(op);
           const positionId =

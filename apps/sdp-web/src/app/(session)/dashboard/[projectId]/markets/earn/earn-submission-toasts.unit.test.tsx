@@ -24,7 +24,7 @@ function follow(): void {
       status: "submitted",
       nextAction: { type: "wait", reason: "Confirming" },
     }),
-    names: { strategy: "USDC Prime", provider: "Kamino", wallet: "Treasury" },
+    strategy: "USDC Prime",
     moving: true,
   });
 }
@@ -67,7 +67,7 @@ describe("EarnSubmissionToasts", () => {
     follow();
     const shell = await renderShell();
     expect(toast.loading).toHaveBeenCalledWith(
-      "Deposit of 250.00 USDC requested",
+      "Depositing",
       expect.objectContaining({ id: TOAST_ID })
     );
 

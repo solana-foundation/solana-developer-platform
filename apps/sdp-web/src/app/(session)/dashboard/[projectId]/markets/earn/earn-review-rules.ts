@@ -1,6 +1,7 @@
 import { divideDecimalAmounts } from "@sdp/payments/decimal";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
+import { movementRecoveryRoute } from "./earn-movement-status";
 
 /**
  * A review's rules, apart from the review that draws them (`earn-operation-review.tsx`): which
@@ -25,9 +26,10 @@ export function quotedSwapRate(input: string, quotedOutput: string): string | un
 /**
  * The terms' description, unless it only repeats the prepared route's name: the Route row names
  * the route and a queue's terms, so the description shows only when it says more, such as an
- * older queue's label.
+ * older queue's label. A cancellation's status says what comes back instead (`earnStatusNote`).
  */
 export function reviewDescription(operation: Operation): string | undefined {
+  if (movementRecoveryRoute(operation) !== undefined) return undefined;
   const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;
   const routeName =
     prepared === null ? undefined : (earnWithdrawalRouteOf(prepared)?.label ?? prepared.label);
