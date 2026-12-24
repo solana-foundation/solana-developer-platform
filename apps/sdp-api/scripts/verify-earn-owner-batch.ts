@@ -122,7 +122,7 @@ async function compare(
   snapshot: EarnVaultPositionSnapshot | undefined
 ): Promise<string> {
   if (single?.status !== "fulfilled" || single.value === undefined) {
-    return snapshot ? "single-unreadable" : "unreadable";
+    return snapshot ? "SINGLE-UNREADABLE" : "UNREADABLE";
   }
   if (!snapshot) return "BATCH-FAILED";
   const { tokenValue: singleValue, ...singleFields } = single.value;

@@ -408,9 +408,9 @@ field but the value (which must be present in both or neither; set
 `JUPITER_SWAP_API_KEY` to read a swap-quoted value), and prints each read's
 request count. `--reference` checks a
 strategy off the shelf, `--owners a,b` names the wallets, and `--cluster devnet`
-checks the sandbox shelf. It exits nonzero on a mismatch or a shelf provider
-with no multi-owner read. A holder reported as `outside-associated-account`
-keeps shares in another token account of the share mint; the multi-owner read
+checks the sandbox shelf. It exits nonzero on a mismatch, a holder
+either read could not answer, or a shelf provider with no multi-owner read. A
+holder reported as `outside-associated-account` keeps shares in another token account of the share mint; the multi-owner read
 leaves those out by design, and the script lists that owner's token accounts to
 confirm the two reads differ by exactly that balance. Any other difference is a
 `MISMATCH`. Put both request counts in the PR, and pin the
