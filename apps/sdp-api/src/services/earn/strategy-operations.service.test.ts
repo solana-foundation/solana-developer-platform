@@ -2755,6 +2755,46 @@ describe("projected errors and statuses", () => {
     });
   });
 
+  it("says when the provider has not reported a settling order, unless a hold explains the wait", async () => {
+    movementOperation("confirmed");
+    const settling = {
+      environment: scope.environment,
+      project_id: scope.projectId,
+      position_id: "position",
+      status: "confirmed" as const,
+      signature: transactionSignature,
+      token_amount_settled: null,
+      chain_finalized_at: "2026-12-20T00:00:00.000Z",
+    };
+    const observedAt = "2026-12-21T00:00:00.000Z";
+    const providerReport = { status: "unreported", changedAt: observedAt };
+    mocks.movement.mockResolvedValue({ ...settling, provider_data: { providerReport } });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      status: "settling",
+      nextAction: { type: "wait", reason: "Waiting for the provider to report this order" },
+      error: null,
+      result: { settledAmount: null, settlementOutcome: null },
+    });
+    mocks.movement.mockResolvedValue({
+      ...settling,
+      provider_data: {
+        providerReport,
+        providerSettlementHold: { reason: "identity_mismatch", message: "Conflict", observedAt },
+      },
+    });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      nextAction: { type: "wait", reason: "Provider settlement requires investigation" },
+      error: { code: "PROVIDER_SETTLEMENT_MISMATCH" },
+    });
+    mocks.movement.mockResolvedValue({
+      ...settling,
+      provider_data: { providerReport: { ...providerReport, status: "expected" } },
+    });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      nextAction: { type: "wait", reason: "Waiting for provider settlement" },
+    });
+  });
+
   it.each(["finalized", "confirmed"] as const)(
     "drops an earlier recovery error once a %s movement is observed",
     async (status) => {

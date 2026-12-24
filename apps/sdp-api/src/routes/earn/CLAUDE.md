@@ -434,6 +434,17 @@ metadata with no owner credit is a conflict, while omitted token metadata or
 owner fields remains unknown. Health counts held movements separately from
 provider polling and delivery lag.
 
+An open order's report status is `expected` or `unreported`
+(`EARN_PROVIDER_REPORT_STATUSES`), and follows the provider's latest answer. One
+`not_visible` 404 more than a day after source finality turns it `unreported`,
+even if an earlier lookup found the order, and any other answer turns it back.
+While `unreported`, its wait reason says so, its checks drop from
+every minute to hourly, and health counts it in `provider_unreported` instead of
+delivery lag. The status never decides settlement. Two answers stay `expected`,
+and so overdue: a 403, which is SDP's own access failing, and Plume's 404, which
+only means Plume hasn't indexed the transaction yet. A failed login or an outage
+answers nothing about the order, so the status stays as it was.
+
 ## Replacement boundary
 
 Earn is prelaunch. Do not restore removed product endpoints, create historical
@@ -541,7 +552,8 @@ receipts cannot establish which landed first, the deposit or the payout.
 A prepared owner build blocks balance inference until its scan resolves. A
 matched receipt, unknown basis, missing payout, settling movement or open
 queue withholds earnings. A change during or within `LIVE_READ_LEDGER_MARGIN_MS`
-of a read withholds valuation. Never treat an unpriced outflow as a loss or a
+of a read withholds valuation. A provider order's hold and report status count
+as changes; polling doesn't. Never treat an unpriced outflow as a loss or a
 positive balance change as profit. Balance observations cannot detect offsetting
 moves between reads. This is proportional attribution, not transaction history.
 

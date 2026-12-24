@@ -1,21 +1,19 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import type { EarnMovementDirection } from "@sdp/types/earn";
-import {
-  GENESIS_HASH_BY_CLUSTER,
-  SPL_TOKEN_PROGRAMS,
-  wellKnownMint,
-} from "@sdp/types/well-known-tokens";
-import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
+import { GENESIS_HASH_BY_CLUSTER, SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
-import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { insertNetworkFee } from "@/db/repositories/earn-network-fees.repository";
-import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { getLogger } from "@/runtime/logger";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { seedEarnAttempt } from "@/test/helpers/earn";
+import {
+  WISDOMTREE_ORDER_FUND as fund,
+  seedOpenWisdomTreeOrder,
+  WISDOMTREE_ORDER_USDC as usdc,
+} from "@/test/helpers/earn-provider-orders";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -66,91 +64,14 @@ afterEach(() => {
 });
 
 async function scenario(direction: EarnMovementDirection) {
-  const fund = WISDOMTREE_FUNDS[0];
-  const usdc = wellKnownMint("USDC", "mainnet-beta");
-  if (fund === undefined || usdc === undefined) throw new Error("Expected mainnet fund and USDC");
-  const ledger = createPostgresEarnMovementsRepository(getDb(env));
   const purchase = direction === "deposit";
-  const builds = createPostgresEarnWalletTransactionsRepository(getDb(env));
-  const build = async (buildDirection: EarnMovementDirection, positionId?: string) => {
-    return builds.create({
-      id: `wt-build-${crypto.randomUUID()}`,
-      organizationId: ORG,
-      projectId: PROJECT,
-      environment: "production",
-      provider: "wisdomtree",
-      direction: buildDirection,
-      ownerAddress: OWNER,
-      vaultAddress: fund.mint,
-      tokenMint: usdc,
-      shareMint: fund.mint,
-      label: fund.name,
-      positionId,
-      denomination: buildDirection === "deposit" ? usdc : fund.mint,
-      amountRequested: buildDirection === "deposit" ? "100" : "2.5",
-      createsShareAccount: false,
-      unsignedTransaction: "AQID",
-      lastValidBlockHeight: "100",
-    });
-  };
-  const depositBuild = await build("deposit");
-  const deposit = await ledger.createSignedWalletDepositIntent({
+  const { movementId, read } = await seedOpenWisdomTreeOrder({
     organizationId: ORG,
     projectId: PROJECT,
-    environment: "production",
-    provider: "wisdomtree",
-    vaultAddress: fund.mint,
     ownerAddress: OWNER,
-    walletTransactionId: depositBuild.id,
-    shareMint: fund.mint,
-    tokenMint: usdc,
-    label: fund.name,
-    requestedAmount: "100",
-    signature: purchase ? SOURCE : INITIAL,
-    signedTransaction: "AQID",
-    lastValidBlockHeight: "100",
-    requestId: crypto.randomUUID(),
-    idempotencyFingerprint: crypto.randomUUID(),
-  });
-  let movement = deposit.movement;
-  if (!purchase) {
-    await ledger.advanceVaultMovement({
-      movementId: movement.id,
-      organizationId: ORG,
-      toStatus: "failed",
-      failureReason: "Independent existing holding",
-    });
-    const withdrawalBuild = await build("withdrawal", deposit.position.id);
-    const withdrawal = await ledger.createSignedWalletWithdrawalIntent({
-      organizationId: ORG,
-      projectId: PROJECT,
-      environment: "production",
-      provider: "wisdomtree",
-      positionId: deposit.position.id,
-      vaultAddress: fund.mint,
-      ownerAddress: OWNER,
-      walletTransactionId: withdrawalBuild.id,
-      shareMint: fund.mint,
-      requestedShares: "2.5",
-      signature: SOURCE,
-      signedTransaction: "BAUG",
-      lastValidBlockHeight: "100",
-      requestId: crypto.randomUUID(),
-      idempotencyFingerprint: crypto.randomUUID(),
-    });
-    movement = withdrawal.movement;
-  }
-  const observedAt = new Date().toISOString();
-  await ledger.advanceVaultMovement({
-    movementId: movement.id,
-    organizationId: ORG,
-    toStatus: "confirmed",
-    confirmedAt: observedAt,
-  });
-  await ledger.recordVaultMovementChainFinalization({
-    movementId: movement.id,
-    organizationId: ORG,
-    observedAt,
+    direction,
+    source: SOURCE,
+    amount: purchase ? "100" : "2.5",
   });
 
   sequence += 1;
@@ -302,11 +223,10 @@ async function scenario(direction: EarnMovementDirection) {
     runInClusterScope({ projectId: null, environment: "production" }, () =>
       reconcileEarnProviderOrders(runtimeEnv)
     );
-  const read = () => ledger.getMovementById({ organizationId: ORG, movementId: movement.id });
   const allowRetry = () =>
     getDb(env)
       .prepare("UPDATE earn_movements SET reconciliation_attempted_at = NULL WHERE id = ?")
-      .bind(movement.id)
+      .bind(movementId)
       .run();
   return {
     poll,
@@ -383,7 +303,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
     flow.deliverWithoutOwner();
     await flow.poll();
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
-    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    expect((await flow.read()).provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
     flow.deliver();
     await flow.poll();
@@ -395,7 +315,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
     await expect(flow.poll()).rejects.toThrow("Earn provider settlement reconciliation failed");
     expect(flow.rpcReads).toEqual(["destination", "destination"]);
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
-    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    expect((await flow.read()).provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
     flow.deliver();
     await flow.poll();
@@ -444,7 +364,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
       expect.any(String)
     );
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
-    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    expect((await flow.read()).provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
     flow.showSource();
     await flow.poll();
@@ -455,7 +375,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
     const flow = await scenario("deposit");
     flow.withoutBalances();
     await flow.poll();
-    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    expect((await flow.read()).provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
     flow.restoreBalances();
     await flow.poll();
@@ -469,7 +389,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
       if (field === "identity") flow.providerIdentity(false);
       else flow.providerOutput("3");
       await flow.poll();
-      expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+      expect((await flow.read()).provider_data.providerSettlementHold).toBeUndefined();
       expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
       await flow.allowRetry();
       flow.providerIdentity(true);
@@ -497,9 +417,9 @@ describe("WisdomTree through shared provider reconciliation", () => {
       await flow.poll();
       const settled = await flow.read();
       expect(settled).toMatchObject({ status: "finalized" });
-      expect(settled?.settled_at).not.toBeNull();
-      if (direction === "deposit") expect(settled?.shares_out).toBe("2.5");
-      else expect(settled?.token_amount_settled).toBe("2.49");
+      expect(settled.settled_at).not.toBeNull();
+      if (direction === "deposit") expect(settled.shares_out).toBe("2.5");
+      else expect(settled.token_amount_settled).toBe("2.49");
       const observations = flow.calls.filter((call) => call.path.startsWith("/api/orders/"));
       expect(observations).toEqual([
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
