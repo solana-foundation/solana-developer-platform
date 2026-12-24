@@ -691,9 +691,14 @@ describe("a withdrawal pending with its provider", () => {
   });
 
   it("withholds a strategy total across incompatible units", () => {
-    const positions = [leaving("100"), openPosition({ tokenMint: SOL_MINT, tokenValue: "2" })];
-    expect(strategyPositionValue(strategy, positions, new Set())).toEqual({
+    const other = openPosition({ tokenMint: SOL_MINT, tokenValue: "2" });
+    expect(strategyPositionValue(strategy, [leaving("100"), other], new Set())).toEqual({
       kind: "unread",
+      count: 2,
+    });
+    // A payout still to come is the reason to give first.
+    expect(strategyPositionValue(strategy, [leaving(), other], new Set())).toEqual({
+      kind: "awaitsPayout",
       count: 2,
     });
   });

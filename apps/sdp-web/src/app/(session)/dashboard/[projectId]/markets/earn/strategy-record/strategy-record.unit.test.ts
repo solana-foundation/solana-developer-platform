@@ -26,6 +26,7 @@ import {
 } from "./strategy-record";
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDY = requiredWellKnownMint("USDY", "mainnet-beta");
 const KEY = JSON.stringify(["kamino", "vault-steakhouse"]);
 
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
@@ -220,7 +221,7 @@ describe("strategyRecordHoldings", () => {
         wallets: [{ unit: "USD", value: { kind: "value", value: "2407.84" } }],
       },
     });
-    expect(mixed(requiredWellKnownMint("USDY", "mainnet-beta"))).toMatchObject({
+    expect(mixed(USDY)).toMatchObject({
       position: {
         value: { kind: "unread" },
         earned: { kind: "unread" },
@@ -341,6 +342,46 @@ describe("strategyRecordHoldings", () => {
     expect(lasting).toMatchObject({
       position: { earned: { kind: "unread" }, deposited: { kind: "unread" } },
     });
+  });
+
+  it.each([
+    [
+      "nothing records the shares held",
+      { positions: [], unrecordedShareMints: new Set(["share-steakhouse"]) },
+    ],
+    [
+      "the tokens held share no unit",
+      { positions: [position(), position({ id: "second", tokenMint: USDY })] },
+    ],
+  ])("says what earned and net principal wait for while %s", (_state, held) => {
+    const ledger = (overrides: Partial<StrategyRecordReads> = {}) =>
+      strategyRecordHoldings(strategy(), reads({ ...held, ...overrides }));
+    const both = (kind: string) => ({ position: { earned: { kind }, deposited: { kind } } });
+    const certified = summary([{ costBasis: "1840", earned: "5.99" }]);
+    expect(ledger({ summary: undefined, lastCertifiedSummary: certified })).toMatchObject(
+      both("pending")
+    );
+    expect(ledger({ operations: undefined, feedPending: true })).toMatchObject(both("pending"));
+    expect(ledger({ settlingStrategyKeys: new Set([KEY]) })).toMatchObject(both("settling"));
+    expect(ledger()).toMatchObject(both("unread"));
+  });
+
+  it("waits for a payout still to come before it says the tokens held share no unit", () => {
+    const held = (tokenValue?: string) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({
+          positions: [
+            position({ pendingExit: { tokenValue } }),
+            position({ id: "second", tokenMint: USDY }),
+          ],
+        })
+      );
+    const both = (kind: string) => ({
+      position: { value: { kind }, wallets: [{ value: { kind } }] },
+    });
+    expect(held()).toMatchObject(both("settling"));
+    expect(held("100")).toMatchObject(both("unread"));
   });
 
   it("reads net principal from the open positions while a targeted read withholds the summary", () => {
@@ -477,10 +518,7 @@ describe("strategyRecordHoldings", () => {
   });
 
   it("waits as one while balances settle, even where the tokens held share no unit", () => {
-    const positions = [
-      position(),
-      position({ id: "second", tokenMint: requiredWellKnownMint("USDY", "mainnet-beta") }),
-    ];
+    const positions = [position(), position({ id: "second", tokenMint: USDY })];
     const pending = { kind: "pending" };
     expect(
       strategyRecordHoldings(strategy(), reads({ positions, refreshing: true }))

@@ -474,11 +474,12 @@ function recordWallets(
   }
   const wallets = [...byWallet].map(([walletId, held]) => {
     const unit = strategyHoldingUnit(held);
+    const total = totalEarnVaultHoldings(held);
     return {
       walletId,
       held,
       unit,
-      total: unit === undefined ? UNREAD : totalEarnVaultHoldings(held),
+      total: unit === undefined && total.kind === "known" ? UNREAD : total,
     };
   });
   const largestFirst = sortByOptionalDecimal(
@@ -566,9 +567,6 @@ function ledgerFigures(
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
   if (reads.positionsError) return { earned: UNREAD, deposited: UNREAD };
   if (reads.refreshing) return { earned: PENDING, deposited: PENDING };
-  if (unit === undefined) return { earned: UNREAD, deposited: UNREAD };
-  const total = strategyLedgerTotal(reads.summary, strategy, open);
-  const costBasis = total?.costBasis ?? withheldCostBasis(reads, open);
   const key = earnStrategyReferenceKey(strategy.provider, strategy.providerReference);
   const waiting = holdingsEarnedPending({
     summary: reads.summary,
@@ -581,6 +579,10 @@ function ledgerFigures(
   let fallback: RecordFigure<string> = UNREAD;
   if (waiting || reads.feedPending) fallback = PENDING;
   else if (reads.settlingStrategyKeys.has(key)) fallback = SETTLING;
+  // With nothing recorded yet, or tokens that share no unit, only the wait can be stated.
+  if (unit === undefined) return { earned: fallback, deposited: fallback };
+  const total = strategyLedgerTotal(reads.summary, strategy, open);
+  const costBasis = total?.costBasis ?? withheldCostBasis(reads, open);
   return {
     earned: total?.earned != null ? figure(total.earned) : fallback,
     deposited: costBasis != null ? figure(costBasis) : fallback,

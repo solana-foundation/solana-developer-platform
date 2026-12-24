@@ -559,10 +559,10 @@ export function strategyPositionValue(
   const count = active.length;
   if (unrecorded) return { kind: "unrecorded", count };
   if (count === 0) return { kind: "none", count };
-  const unit = strategyHoldingUnit(active);
-  if (unit === undefined) return { kind: "unread", count };
   const total = totalEarnVaultHoldings(active);
-  return total.kind === "known" ? { ...total, count, unit } : { ...total, count };
+  if (total.kind !== "known") return { ...total, count };
+  const unit = strategyHoldingUnit(active);
+  return unit === undefined ? { kind: "unread", count } : { ...total, count, unit };
 }
 
 type OpenPositionsByPublicKey = Map<string, HoldingsAllocationPosition[]>;
