@@ -20,6 +20,7 @@
 
 /* ── the drawing: coins, Solana Earn and markets, one under another, lines across the gaps ── */
 .drawing {
+  --lit: 0;
   --gap: 8px;
   --fall: clamp(40px, 4vw, 56px);
 
@@ -36,7 +37,7 @@
 .coins,
 .hub,
 .markets {
-  opacity: 0.4;
+  opacity: calc(0.4 + 0.6 * var(--lit));
   transition: opacity 400ms;
 }
 
@@ -88,16 +89,41 @@
 }
 
 .hub {
+  position: relative;
+  isolation: isolate;
   display: grid;
   justify-items: center;
   gap: 10px;
   padding: clamp(28px, 2.8vw, 42px) clamp(40px, 4.4vw, 68px);
   border-radius: 999px;
   background: #ffffff03;
+}
+
+.hub::before,
+.hub::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transition: opacity 400ms;
+}
+
+.hub::before {
   box-shadow:
     inset 0 0 8px 1px #9945ff66,
     inset 0 0 20px #9945ff66,
     inset 0 0 30px #9945ff33;
+  opacity: calc(1 - var(--lit));
+}
+
+.hub::after {
+  box-shadow:
+    inset 0 0 8px 2px #9945ffa6,
+    inset 0 0 22px #9945ff80,
+    inset 0 0 34px #9945ff4d,
+    0 0 60px #9945ff33;
+  opacity: var(--lit);
 }
 
 .hub span {
@@ -105,28 +131,17 @@
   color: var(--sub-n);
 }
 
-/* the part a reason is about is lit, the rest stays dim */
-.drawing[data-lit="coins"] .coins,
+/* the part a reason is about is lit, and its lines; the rest stays dim. What lights up in another
+   color is drawn dim and lit, one over the other, so a turn only fades. */
+.drawing[data-lit="coins"] :is(.coins, .toHub),
 .drawing[data-lit="hub"] .hub,
-.drawing[data-lit="markets"] .markets {
-  opacity: 1;
-}
-
-.drawing[data-lit="hub"] .hub {
-  box-shadow:
-    inset 0 0 8px 2px #9945ffa6,
-    inset 0 0 22px #9945ff80,
-    inset 0 0 34px #9945ff4d,
-    0 0 60px #9945ff33;
+.drawing[data-lit="markets"] :is(.markets, .toMarkets, .toMarketsColumn) {
+  --lit: 1;
 }
 
 /* half a gap wider at each side, so even shares of it are the boxes' middles; as tall as the row,
    without giving the row its height */
 .flow {
-  --lit: 0;
-  --dot: #4e4d54;
-  --glow: none;
-
   position: relative;
   width: calc(100% + var(--gap));
   height: 0;
@@ -155,17 +170,6 @@
   opacity: var(--lit);
 }
 
-.drawing[data-lit="hub"] .flow {
-  --dot: #9c9ba1;
-}
-
-.drawing[data-lit="coins"] .toHub,
-.drawing[data-lit="markets"] :is(.toMarkets, .toMarketsColumn) {
-  --lit: 1;
-  --dot: #c287ff;
-  --glow: drop-shadow(0 0 5px #b570ffb3);
-}
-
 .toMarketsColumn {
   display: none;
 }
@@ -179,17 +183,44 @@
   stroke-linecap: round;
 }
 
-/* centred on the point flow-dot.tsx moves it to */
-.dot {
+/* centred on the point flow-dot.tsx moves it to, its two brighter colors over it */
+.dot,
+.dot::before,
+.dot::after {
   position: absolute;
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.dot {
   top: -3.5px;
   left: -3.5px;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
-  background: var(--dot);
-  filter: var(--glow);
-  opacity: 0;
+  background: #4e4d54;
+}
+
+.dot::before,
+.dot::after {
+  content: "";
+  inset: 0;
+  transition: opacity 400ms;
+}
+
+/* while Solana Earn is lit */
+.dot::before {
+  background: #9c9ba1;
+}
+
+.drawing[data-lit="hub"] .dot::before {
+  opacity: 1;
+}
+
+/* while its own line is */
+.dot::after {
+  background: #c287ff;
+  filter: drop-shadow(0 0 5px #b570ffb3);
+  opacity: var(--lit);
 }
 
 /* ── the reasons ── */

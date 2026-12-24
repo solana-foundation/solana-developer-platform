@@ -158,7 +158,8 @@ A public page is a visitor's first load, so it carries only what it uses:
   error boundary, and outside `(session)` the only one replaces the whole page.
 - A loop, and a scene whose parts take turns (`useTurns`), stops while it is off screen
   (`LoopGate`, `useLoops`) and animates only `transform` and `opacity`, which the browser does
-  without painting. To light a part up, fade in a second drawing of it instead of its color.
+  without painting. To light a part up, fade in a second drawing of it instead of its color. The
+  homepage's own scenes are older and still repaint while they are on screen.
 
 The production build loads CSS modules in another order than the dev server, so
 of two rules with equal specificity in different modules, one can win on dev and
