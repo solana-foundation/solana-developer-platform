@@ -65,7 +65,7 @@ export function EarnFormField({
       {showHint || reserveHint ? (
         <p
           id={hintId}
-          className={cn("min-h-5 text-meta", invalid ? "text-error" : "text-tertiary")}
+          className={cn("min-h-5 text-meta tabular-nums", invalid ? "text-error" : "text-tertiary")}
           aria-hidden={showHint ? undefined : true}
         >
           {showHint ? hint : " "}

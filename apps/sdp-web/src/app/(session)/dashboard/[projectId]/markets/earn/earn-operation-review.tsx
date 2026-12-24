@@ -476,7 +476,7 @@ function EarnSettlement({ operation }: { operation: Operation }) {
       : formatShareAmount(shares, locale, t, "review");
   if (amount === undefined) return null;
   return (
-    <DetailList variant="summary">
+    <DetailList className="tabular-nums" variant="summary">
       <DetailRow
         fit="figure"
         label={t(
@@ -509,7 +509,7 @@ function EarnOperationTerms({
   const cancels = movementRecoveryRoute(operation) !== undefined;
   const input = operation.terms.inputAmount;
   return (
-    <DetailList variant="summary">
+    <DetailList className="tabular-nums" variant="summary">
       {cancels ? null : (
         <DetailRow
           fit="figure"
@@ -643,8 +643,8 @@ function EarnEstimateFigure({
   if (deposit === undefined) return amount;
   return (
     <>
-      <span className="block tabular-nums">{amount}</span>
-      <span className="block text-meta text-secondary tabular-nums">
+      <span className="block">{amount}</span>
+      <span className="block text-meta text-secondary">
         {t("DashboardEarn.core.sharesForDeposit", {
           amount: formatTickerAmount(deposit, locale, "review"),
         })}
@@ -938,7 +938,7 @@ function EarnNetworkFee({
   if (networkFee !== undefined && payer !== undefined) {
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
-        <span className="block whitespace-nowrap tabular-nums">
+        <span className="block whitespace-nowrap">
           {formatFeeTokenQuantity(networkFee, locale)}
         </span>
         <span className="block wrap-anywhere whitespace-normal text-meta text-secondary">
