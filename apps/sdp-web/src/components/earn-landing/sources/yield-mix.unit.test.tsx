@@ -48,6 +48,7 @@ describe("YieldMix", () => {
 
     expect(screen.getByText("1 100 000 $")).toBeTruthy();
     expect(screen.getAllByText("+176 000 $").length).toBeGreaterThan(0);
+    expect(screen.getByText("2,75 M $ idle")).toBeTruthy();
   });
 
   it("follows the slider, down to the strategies the mix leaves out", () => {

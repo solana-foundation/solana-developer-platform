@@ -140,9 +140,10 @@ one bar, one footer and one palette. The Earn page exists only where the release
 channel runs Earn, so promoting Earn to `stable` publishes it at
 platform.solana.com/earn, turns the bar's and the footer's Markets link into it
 and names it as the page search engines list (`release-gate.ts`). It names only
-strategies and providers on the Earn shelf, in its pictures too: strategies come
-from `earn-landing/strategies.ts`, whose test looks each one up on the shelf, and
-the page's own test fails on an off-shelf provider's name.
+strategies, providers and stablecoins on the Earn shelf, in its pictures too: all
+three come from `earn-landing/strategies.ts`, whose test looks each strategy up on
+the shelf with the coin it takes, and the page's own test fails on an off-shelf
+provider's name.
 
 A public page is a visitor's first load, so it carries only what it uses:
 

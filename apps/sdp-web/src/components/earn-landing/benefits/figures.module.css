@@ -131,13 +131,13 @@
   background: linear-gradient(90deg, #0f0f1300, #0f0f131f 60%);
 }
 
-.exits li:has([data-instant="false"]) b::after {
+.exits li:has([data-out="nextDay"]) b::after {
   background: none;
 }
 
 /*
- * The line itself: grey from end to end with a dot at each time it passes, violet up to what can
- * leave at once, then dashed to the time the rest is out (--out).
+ * The line itself: grey from end to end with a dot at each time it passes, violet up to the time
+ * the money is out (--out).
  */
 .track {
   --first: 18.75%;
@@ -146,7 +146,6 @@
   --out: var(--first);
   --dot: #c6c6ca;
   --first-dot: var(--dot);
-  --second-dot: var(--dot);
   --lead-in: #0f0f131f;
 
   position: relative;
@@ -157,7 +156,7 @@
   align-self: stretch;
   background:
     radial-gradient(circle at var(--first) 50%, var(--first-dot) 0 2.5px, #c6c6ca00 3.2px),
-    radial-gradient(circle at var(--second) 50%, var(--second-dot) 0 2.5px, #c6c6ca00 3.2px),
+    radial-gradient(circle at var(--second) 50%, var(--dot) 0 2.5px, #c6c6ca00 3.2px),
     radial-gradient(circle at var(--third) 50%, var(--dot) 0 2.5px, #c6c6ca00 3.2px),
     linear-gradient(
       90deg,
@@ -169,52 +168,30 @@
     0 50% / 100% 1px no-repeat;
 }
 
+.track::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 0;
+  width: var(--out);
+  height: 2px;
+  background: linear-gradient(90deg, #a75aff00, #a75aff);
+  transition: clip-path 900ms var(--e) 200ms;
+}
+
+/* nothing leaves at once: dashes from under the name to the next day */
 .track[data-out="nextDay"] {
   --out: var(--second);
-}
-
-.track[data-out="twoDays"] {
-  --out: var(--third);
-  --second-dot: #c6c6ca00;
-}
-
-.track[data-instant="false"] {
   --first-dot: #c6c6ca00;
   --lead-in: #0f0f1300;
 }
 
-.track::before,
-.track::after {
-  content: "";
-  position: absolute;
-  top: calc(50% - 1px);
-  height: 2px;
-  transition: clip-path 900ms var(--e) 200ms;
-}
-
-.track[data-instant="true"]::before {
-  left: 0;
-  width: var(--first);
-  background: linear-gradient(90deg, #a75aff00, #a75aff);
-}
-
-.track::after {
-  left: var(--first);
-  width: calc(var(--out) - var(--first));
-  background: linear-gradient(90deg, #0f0f1333, #a75aff);
-  -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, #0000 6px 11px);
-  mask: repeating-linear-gradient(90deg, #000 0 6px, #0000 6px 11px);
-}
-
-.track[data-instant="true"]::after {
-  transition-delay: 700ms;
-}
-
-/* nothing leaves at once: the dashes start under the name instead */
-.track[data-instant="false"]::after {
+.track[data-out="nextDay"]::before {
   left: calc(-1 * var(--reach, 48px));
   width: calc(var(--out) + var(--reach, 48px));
   background: linear-gradient(90deg, #0f0f1300, #0f0f1333 45%, #a75aff);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, #0000 6px 11px);
+  mask: repeating-linear-gradient(90deg, #000 0 6px, #0000 6px 11px);
 }
 
 .track span {
@@ -223,7 +200,6 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  grid-row: 1;
   height: 30px;
   padding: 0 13px;
   border-radius: 15px;
@@ -236,7 +212,6 @@
 .now {
   --wait: 300ms;
 
-  grid-column: 1;
   background: var(--violet-fill);
   color: #0f0e13;
 }
@@ -247,12 +222,6 @@
   grid-column: 2;
   background: #fff;
   box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.track[data-out="twoDays"] .later {
-  --wait: 1300ms;
-
-  grid-column: 3;
 }
 
 .later::before {
@@ -270,8 +239,7 @@
     opacity: 0;
   }
 
-  [data-shown="false"] .track::before,
-  [data-shown="false"] .track::after {
+  [data-shown="false"] .track::before {
     clip-path: inset(0 100% 0 0);
   }
 
@@ -296,7 +264,7 @@
 /* ── one wallet to many ── */
 .wallets {
   display: grid;
-  grid-template-columns: minmax(0, 152px) minmax(0, 1fr) minmax(0, 152px);
+  grid-template-columns: minmax(152px, max-content) minmax(0, 1fr) minmax(0, 152px);
   align-content: center;
   padding-bottom: var(--room);
 }
@@ -519,7 +487,7 @@
   }
 
   .wallets {
-    grid-template-columns: minmax(0, 120px) minmax(0, 1fr) minmax(0, 104px);
+    grid-template-columns: minmax(120px, max-content) minmax(0, 1fr) minmax(0, 104px);
   }
 
   .wallets .box {

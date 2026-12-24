@@ -210,6 +210,11 @@
   transition: opacity 500ms 500ms;
 }
 
+/* today's figure has a word after it, which may go under it */
+.today b {
+  white-space: normal;
+}
+
 .last p {
   background: #9945ff1f;
   box-shadow:

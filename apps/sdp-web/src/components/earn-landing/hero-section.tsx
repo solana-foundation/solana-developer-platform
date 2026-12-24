@@ -9,6 +9,7 @@ import { ConsoleScreen } from "./hero/console-screen";
 import styles from "./hero/hero.module.css";
 import { PartnerLogos } from "./hero/partner-logos";
 import { earnSandboxLink } from "./sandbox-link";
+import { COINS } from "./strategies";
 
 /** The first screen: what Solana Earn is, three facts, the ways in, and the product itself. */
 export async function HeroSection({ links }: { links: HomepageLinks }) {
@@ -32,7 +33,7 @@ export async function HeroSection({ links }: { links: HomepageLinks }) {
                 <ul className={styles.facts}>
                   <li>
                     <span>{t("EarnLanding.hero.facts.stablecoins.label")}</span>
-                    <b>{t("EarnLanding.hero.facts.stablecoins.value")}</b>
+                    <b className={styles.coins}>{COINS.join(", ")}</b>
                   </li>
                   <li>
                     <span>{t("EarnLanding.hero.facts.custody.label")}</span>

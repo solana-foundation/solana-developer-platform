@@ -4,7 +4,7 @@ import { useInView } from "motion/react";
 import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { useLocale, usePublicTranslations } from "@/i18n/provider";
-import { formatDollars, formatPercent } from "@/lib/number-format";
+import { formatCompactDollars, formatDollars, formatPercent } from "@/lib/number-format";
 import { EXAMPLE_BALANCE, mixRate, yearlyYield } from "./example-yield";
 import styles from "./sources.module.css";
 
@@ -30,6 +30,7 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
 
   const dollars = (amount: number) => formatDollars(locale, amount);
   const percent = (value: number) => formatPercent(locale, value, Number.isInteger(value) ? 0 : 1);
+  const balance = formatCompactDollars(locale, EXAMPLE_BALANCE, 2);
   const mix = { tokenizedAssets: percent(share), lending: percent(100 - share) };
   const year = yearlyYield(share);
   const rate = percent(mixRate(share));
@@ -42,7 +43,7 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
         <div className={styles.year}>
           <b>{`+${dollars(year)}`}</b>
           <span className={styles.label}>
-            {t("EarnLanding.sources.year")}{" "}
+            {t("EarnLanding.sources.year", { balance })}{" "}
             <i>{share === 0 ? t("EarnLanding.sources.rateUpTo", { rate }) : `~${rate}`}</i>
           </span>
         </div>
@@ -77,8 +78,8 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
         />
       </div>
       <div ref={columns} className={styles.columns} data-shown={shown} aria-hidden="true">
-        <Column label={t("EarnLanding.sources.columns.today")} height={0}>
-          {t("EarnLanding.sources.columns.idle")}
+        <Column label={t("EarnLanding.sources.columns.today")} height={0} className={styles.today}>
+          {t("EarnLanding.sources.columns.idle", { balance })}
         </Column>
         {MONTHS.map((months) => {
           const earned = (year * months) / 12;

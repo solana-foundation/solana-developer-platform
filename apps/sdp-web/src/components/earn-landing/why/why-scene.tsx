@@ -3,18 +3,20 @@
 import Image from "next/image";
 import { type CSSProperties, useRef } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
+import { COINS } from "@/components/earn-landing/strategies";
 import { useTurns } from "@/components/earn-landing/use-turns";
 import { useLoops } from "@/components/homepage/start/loop-gate";
 import { usePublicTranslations } from "@/i18n/provider";
 import { FlowLines } from "./flow-lines";
 import styles from "./why.module.css";
 
-const COINS = [
+/** Four of the stablecoins, each with its mark if it has one. */
+const DRAWN_COINS: readonly { name: (typeof COINS)[number]; src: string | null }[] = [
   { name: "USDC", src: "/earn-landing/coins/usdc.svg" },
   { name: "USDT", src: "/earn-landing/coins/usdt.svg" },
   { name: "PYUSD", src: "/earn-landing/coins/pyusd.svg" },
   { name: "OUSD", src: null },
-] as const;
+];
 
 const MARKETS = ["tokenizedAssets", "lending", "vaults", "custom"] as const;
 
@@ -48,7 +50,7 @@ export function WhyScene() {
     <div className={styles.row}>
       <div ref={drawing} className={styles.drawing} data-lit={REASONS[current]}>
         <ul className={styles.coins}>
-          {COINS.map(({ name, src }) => (
+          {DRAWN_COINS.map(({ name, src }) => (
             <li key={name}>
               {src ? (
                 <Image src={src} alt="" width={24} height={24} unoptimized />
@@ -109,7 +111,9 @@ export function WhyScene() {
               }}
             >
               <b className={page.itemTitle}>{t(`EarnLanding.why.reasons.${reason}.title`)}</b>
-              <span className={page.text}>{t(`EarnLanding.why.reasons.${reason}.body`)}</span>
+              <span className={page.text}>
+                {t(`EarnLanding.why.reasons.${reason}.body`, { coins: COINS.join(", ") })}
+              </span>
             </button>
           </li>
         ))}

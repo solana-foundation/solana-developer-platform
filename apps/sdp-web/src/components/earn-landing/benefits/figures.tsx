@@ -1,15 +1,15 @@
 import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
-import { STRATEGIES, type Strategy } from "@/components/earn-landing/strategies";
-import { getTranslations } from "@/i18n/server";
+import { EXAMPLE_BALANCE } from "@/components/earn-landing/sources/example-yield";
+import { type Provider, STRATEGIES } from "@/components/earn-landing/strategies";
+import { getRequestLocale, getTranslations } from "@/i18n/server";
+import { formatDollars } from "@/lib/number-format";
 import styles from "./figures.module.css";
 
 /*
  * The five drawings of the benefits' grid: examples of the product, hidden from assistive tech,
  * which has the words over them. Names and amounts are the example's own.
  */
-
-type Provider = Strategy["provider"];
 
 const MARKS: Partial<Record<Provider, string>> = {
   Jupiter: "/earn-landing/providers/jupiter.png",
@@ -28,11 +28,11 @@ function ProviderMark({ provider }: { provider: Provider }) {
 
 const EXIT_TIMES = ["instant", "nextDay", "twoDays"] as const;
 
-/** Each strategy's way out: what can leave at once, and when the rest, or all of it, can. */
+/** Each strategy's one way out: up to an amount at once, or all of it the next day. */
 const EXITS = [
-  { ...STRATEGIES.jupiterUsdt, instant: "$4.2M", later: null },
-  { ...STRATEGIES.steakhouseUsdg, instant: "$250K", later: { at: "twoDays", amount: "rest" } },
-  { ...STRATEGIES.primeOusd, instant: null, later: { at: "nextDay", amount: "full" } },
+  { ...STRATEGIES.jupiterUsdt, instant: "$4.2M" },
+  { ...STRATEGIES.steakhouseUsdg, instant: "$250K" },
+  { ...STRATEGIES.primeOusd, instant: null },
 ] as const;
 
 /** How fast three strategies pay out: a line from each one to the day its money is out. */
@@ -47,27 +47,20 @@ export async function ExitFigure() {
         ))}
       </div>
       <ul>
-        {EXITS.map(({ name, provider, instant, later }) => (
+        {EXITS.map(({ name, provider, instant }) => (
           <li key={name}>
             <b>
               <ProviderMark provider={provider} />
               {name}
             </b>
-            <div
-              className={styles.track}
-              data-instant={instant !== null}
-              data-out={later?.at ?? "instant"}
-            >
+            <div className={styles.track} data-out={instant ? "instant" : "nextDay"}>
               {instant ? (
                 <span className={styles.now}>
                   {t("EarnLanding.benefits.exit.upTo", { amount: instant })}
                 </span>
-              ) : null}
-              {later ? (
-                <span className={styles.later}>
-                  {t(`EarnLanding.benefits.exit.${later.amount}`)}
-                </span>
-              ) : null}
+              ) : (
+                <span className={styles.later}>{t("EarnLanding.benefits.exit.full")}</span>
+              )}
             </div>
           </li>
         ))}
@@ -76,21 +69,17 @@ export async function ExitFigure() {
   );
 }
 
-const CUSTOMERS = [
-  { number: "1", balance: "$4,120.00" },
-  { number: "2", balance: "$1,805.50" },
-  { number: "3", balance: "$9,671.00" },
-] as const;
+const CUSTOMER_BALANCES = [4120, 1805.5, 9671];
 
 /** One treasury wallet at the left, every customer's at the right, SDP between them. */
 export async function WalletsFigure() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
 
   return (
     <div className={cn(styles.figure, styles.wallets)} aria-hidden="true">
       <div className={cn(styles.box, styles.treasury)}>
         <span>{t("EarnLanding.benefits.wallets.treasury")}</span>
-        <b>{"$2,750,000"}</b>
+        <b>{formatDollars(locale, EXAMPLE_BALANCE)}</b>
       </div>
       <div className={styles.link}>
         <svg
@@ -112,10 +101,10 @@ export async function WalletsFigure() {
         </span>
       </div>
       <div className={styles.customers}>
-        {CUSTOMERS.map(({ number, balance }) => (
-          <div key={number} className={styles.box}>
-            <span>{t("EarnLanding.benefits.wallets.customer", { number })}</span>
-            <b>{balance}</b>
+        {CUSTOMER_BALANCES.map((balance, index) => (
+          <div key={balance} className={styles.box}>
+            <span>{t("EarnLanding.benefits.wallets.customer", { number: index + 1 })}</span>
+            <b>{formatDollars(locale, balance, 2)}</b>
           </div>
         ))}
       </div>

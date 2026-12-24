@@ -6,6 +6,7 @@ import { EARN_PROVIDERS } from "@sdp/types/provider-access";
 import { prerender } from "react-dom/static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTACT_CARD_ID } from "@/components/earn-landing/contact/contact-context";
+import * as contactProvider from "@/components/earn-landing/contact/contact-provider";
 import * as contactRequest from "@/components/earn-landing/contact/contact-request";
 import * as releaseGate from "@/components/homepage/release-gate";
 import * as i18nServer from "@/i18n/server";
@@ -14,6 +15,7 @@ import { LAYOUT_SHARE_IMAGES, layoutMetadata } from "@/test/layout-metadata";
 import EarnPage, { generateMetadata } from "./page";
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: null }) }));
+vi.mock("next/headers", () => import("@/test/next-headers"));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/flags", () => ({
   betaLabel: async () => false,
@@ -81,9 +83,11 @@ describe("EarnPage", () => {
     { reachable: true, cards: 1, links: 2 },
   ])("offers a way to the team only if requests reach them ($reachable)", async (contact) => {
     vi.spyOn(contactRequest, "takesContactRequests").mockReturnValue(contact.reachable);
+    const provider = vi.spyOn(contactProvider, "ContactProvider");
     const doc = await renderPage();
     expect(doc.querySelectorAll(`#${CONTACT_CARD_ID}`)).toHaveLength(contact.cards);
     expect(doc.querySelectorAll(`a[href="#${CONTACT_CARD_ID}"]`)).toHaveLength(contact.links);
+    expect(provider.mock.calls.length > 0).toBe(contact.reachable);
   });
 
   it("ships every picture it shows", async () => {

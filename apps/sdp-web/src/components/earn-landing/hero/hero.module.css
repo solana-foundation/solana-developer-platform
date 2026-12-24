@@ -126,9 +126,12 @@
   animation-delay: 340ms;
 }
 
+/* each name over its value: a name that takes two lines keeps all the values level */
 .facts {
-  display: flex;
-  gap: clamp(40px, 4.4vw, 72px);
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+  gap: 4px 12px;
   max-width: 27em;
   margin: clamp(24px, 2.2vw, 32px) 0 0;
   padding: clamp(18px, 1.6vw, 24px) 0 0;
@@ -139,10 +142,12 @@
 
 .facts li {
   display: grid;
-  gap: 4px;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
 }
 
 .facts span {
+  align-self: end;
   font: 400 16px / 20px var(--font);
   letter-spacing: -0.005em;
   color: var(--sub);
@@ -152,6 +157,14 @@
   font: 400 round(clamp(24px, 1.85vw, 30px), 1px) / 1.1 var(--font);
   letter-spacing: -0.025em;
   white-space: nowrap;
+}
+
+/* the coins' names, too many for that size: two small lines in its place */
+.facts .coins {
+  max-width: 8.75em;
+  font: 400 16px / 18px var(--font);
+  letter-spacing: -0.01em;
+  white-space: normal;
 }
 
 .cta {
@@ -499,14 +512,9 @@
     display: none;
   }
 
-  .facts {
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .facts span {
+  .facts span,
+  .facts .coins {
     font-size: 15px;
-    white-space: nowrap;
   }
 
   .cta {

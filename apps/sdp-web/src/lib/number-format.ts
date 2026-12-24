@@ -7,12 +7,18 @@ const formatters = new Map<string, Intl.NumberFormat>();
 
 type Style = "decimal" | "percent" | "currency";
 
-function formatter(locale: string, style: Style, fractionDigits: number) {
-  const key = `${locale}|${style}|${fractionDigits}`;
+function formatter(
+  locale: string,
+  style: Style,
+  fractionDigits: number,
+  notation: "standard" | "compact" = "standard"
+) {
+  const key = `${locale}|${style}|${fractionDigits}|${notation}`;
   let found = formatters.get(key);
   if (!found) {
     found = new Intl.NumberFormat(locale, {
       style,
+      notation,
       currency: "USD",
       currencyDisplay: "narrowSymbol",
       minimumFractionDigits: fractionDigits,
@@ -31,6 +37,11 @@ export function formatNumber(locale: string, value: number, fractionDigits = 0):
 /** US dollars with exactly `fractionDigits` decimals: a bare $, on the side the locale puts it. */
 export function formatDollars(locale: string, amount: number, fractionDigits = 0): string {
   return formatter(locale, "currency", fractionDigits).format(amount);
+}
+
+/** US dollars in the locale's short form ($2.75M), with exactly `fractionDigits` decimals. */
+export function formatCompactDollars(locale: string, amount: number, fractionDigits = 0): string {
+  return formatter(locale, "currency", fractionDigits, "compact").format(amount);
 }
 
 /** A rate given in percent (4.5 for 4.5%), with exactly `fractionDigits` decimals. */

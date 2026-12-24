@@ -3,6 +3,7 @@ import type { Metadata, ResolvingMetadata } from "next";
 import { notFound } from "next/navigation";
 import { BenefitsSection } from "@/components/earn-landing/benefits-section";
 import { ContactProvider } from "@/components/earn-landing/contact/contact-provider";
+import { takesContactRequests } from "@/components/earn-landing/contact/contact-request";
 import styles from "@/components/earn-landing/earn-landing.module.css";
 import { HeroSection } from "@/components/earn-landing/hero-section";
 import { IntegrationSection } from "@/components/earn-landing/integration-section";
@@ -43,17 +44,21 @@ export default async function EarnPage() {
   const [t, { links, brandBadge }] = await Promise.all([getTranslations(), loadSite()]);
   const sandbox = earnSandboxLink(links, t("EarnLanding.sandbox"));
 
+  const sections = (
+    <>
+      <HeroSection links={links} />
+      <WhySection />
+      <UseCasesSection links={links} />
+      <BenefitsSection />
+      <SourcesSection links={links} />
+      <IntegrationSection />
+      <StickyLink link={sandbox} />
+    </>
+  );
+
   return (
     <SiteFrame page="earn" links={links} brandBadge={brandBadge} className={styles.page}>
-      <ContactProvider>
-        <HeroSection links={links} />
-        <WhySection />
-        <UseCasesSection links={links} />
-        <BenefitsSection />
-        <SourcesSection links={links} />
-        <IntegrationSection />
-        <StickyLink link={sandbox} />
-      </ContactProvider>
+      {takesContactRequests() ? <ContactProvider>{sections}</ContactProvider> : sections}
       <Close
         look="earn"
         title={{

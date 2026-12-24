@@ -1,7 +1,7 @@
 /** Who runs a strategy, what it earns from, and what the page calls it. */
 export type Strategy = {
   name: string;
-  provider: "Hastra" | "Jupiter" | "Kamino" | "Veda";
+  provider: string;
   /** The dashboard's `rwa` and `defi`, in the page's words. */
   kind: "tokenizedAssets" | "lending";
 };
@@ -22,3 +22,9 @@ export const STRATEGIES = {
   jupiterUsdt: { name: "Jupiter Lend USDT", provider: "Jupiter", kind: "lending" },
   jupiterUsdc: { name: "Jupiter Lend USDC", provider: "Jupiter", kind: "lending" },
 } as const satisfies Record<string, Strategy>;
+
+/** Who runs them, read off the list: a provider whose last strategy goes leaves with it. */
+export type Provider = (typeof STRATEGIES)[keyof typeof STRATEGIES]["provider"];
+
+/** The stablecoins they take, in the order the page names them. The same test checks each one. */
+export const COINS = ["USDC", "USDT", "USDG", "PYUSD", "OUSD"] as const;

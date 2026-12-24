@@ -58,8 +58,7 @@
       "lede": "Your idle stablecoins can earn in tokenized assets, lending markets and vaults, with enterprise controls built in. Connect Solana Earn once, and your own wallets sign every move.",
       "facts": {
         "stablecoins": {
-          "label": "Stablecoins",
-          "value": "Any"
+          "label": "Stablecoins"
         },
         "custody": {
           "label": "Custody",
@@ -90,7 +89,7 @@
       "reasons": {
         "coins": {
           "title": "Earn on idle balances",
-          "body": "The stablecoins you already hold start earning. USDC, USDT, PYUSD, OUSD or any other goes in the same way."
+          "body": "The stablecoins you already hold start earning, all in the same way: {coins}."
         },
         "hub": {
           "title": "Your wallets, your rules",
@@ -217,7 +216,6 @@
           "twoDays": "T+2 days"
         },
         "upTo": "Up to {amount}",
-        "rest": "The rest",
         "full": "In full"
       },
       "wallets": {
@@ -248,7 +246,7 @@
     },
     "sources": {
       "title": "Tokenized assets, onchain lending, or both",
-      "year": "a year on an example $2.75M, at",
+      "year": "a year on an example {balance}, at",
       "rateUpTo": "up to {rate}",
       "mix": {
         "tokenizedAssets": "Tokenized assets",
@@ -258,7 +256,7 @@
       },
       "columns": {
         "today": "Today",
-        "idle": "$2.75M idle",
+        "idle": "{balance} idle",
         "month": "Month {months}"
       },
       "note": "The mix is an example, not a forecast. Rates change with the market.",
