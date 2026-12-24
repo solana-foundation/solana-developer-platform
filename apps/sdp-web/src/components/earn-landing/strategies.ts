@@ -28,3 +28,8 @@ export type Provider = (typeof STRATEGIES)[keyof typeof STRATEGIES]["provider"];
 
 /** The stablecoins they take, in the order the page names them. The same test checks each one. */
 export const COINS = ["USDC", "USDT", "USDG", "PYUSD", "OUSD"] as const;
+
+/** All of them in a row, joined as the reader's language joins a list. */
+export function listCoins(locale: string): string {
+  return new Intl.ListFormat(locale).format(COINS);
+}

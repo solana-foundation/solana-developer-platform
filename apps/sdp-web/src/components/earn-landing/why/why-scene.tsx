@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { type CSSProperties, useRef } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
-import { COINS } from "@/components/earn-landing/strategies";
+import { type COINS, listCoins } from "@/components/earn-landing/strategies";
 import { useTurns } from "@/components/earn-landing/use-turns";
 import { useLoops } from "@/components/homepage/start/loop-gate";
 import { useLocale, usePublicTranslations } from "@/i18n/provider";
@@ -38,7 +38,7 @@ const SECOND_HALF_MS = 1700;
  */
 export function WhyScene() {
   const t = usePublicTranslations();
-  const coins = new Intl.ListFormat(useLocale()).format(COINS);
+  const coins = listCoins(useLocale());
   const drawing = useRef<HTMLDivElement>(null);
   const running = useLoops(drawing) === "on";
   const { current, playing, pick } = useTurns(drawing, {
