@@ -388,6 +388,10 @@ holdings a failed request carried. The provider supplies four steps:
 4. `read`: decode those accounts into a position, with amounts in exact base
    units. An account that does not exist is a zero balance, not a failure.
 
+An SDK that answers its own reads from a per-operation store also passes
+`scope`, which wraps each request's `fetch` and `read` steps so one request's
+holdings never read another request's answer.
+
 `toOwnerPositionsRead` turns the settled results into `{ snapshots, failures }`
 and throws the provider's unreadable error when nothing was read.
 
