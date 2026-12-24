@@ -6,7 +6,7 @@ import page from "@/components/earn-landing/earn-landing.module.css";
 import { COINS } from "@/components/earn-landing/strategies";
 import { useTurns } from "@/components/earn-landing/use-turns";
 import { useLoops } from "@/components/homepage/start/loop-gate";
-import { usePublicTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 import { FlowLines } from "./flow-lines";
 import styles from "./why.module.css";
 
@@ -38,6 +38,7 @@ const SECOND_HALF_MS = 1700;
  */
 export function WhyScene() {
   const t = usePublicTranslations();
+  const coins = new Intl.ListFormat(useLocale()).format(COINS);
   const drawing = useRef<HTMLDivElement>(null);
   const running = useLoops(drawing) === "on";
   const { current, playing, pick } = useTurns(drawing, {
@@ -112,7 +113,7 @@ export function WhyScene() {
             >
               <b className={page.itemTitle}>{t(`EarnLanding.why.reasons.${reason}.title`)}</b>
               <span className={page.text}>
-                {t(`EarnLanding.why.reasons.${reason}.body`, { coins: COINS.join(", ") })}
+                {t(`EarnLanding.why.reasons.${reason}.body`, { coins })}
               </span>
             </button>
           </li>

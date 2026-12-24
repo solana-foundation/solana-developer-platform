@@ -90,6 +90,12 @@ describe("EarnPage", () => {
     expect(provider.mock.calls.length > 0).toBe(contact.reachable);
   });
 
+  it("lists the stablecoins as the reader's language does", async () => {
+    vi.spyOn(i18nServer, "getRequestLocale").mockResolvedValue("es");
+    const facts = (await renderPage()).querySelector("#earn ul");
+    expect(facts?.textContent).toContain("USDC, USDT, USDG, PYUSD y OUSD");
+  });
+
   it("ships every picture it shows", async () => {
     const markup = (await renderPage()).documentElement.outerHTML;
     const pictures = new Set(markup.match(/\/earn-landing\/[\w./-]+/g));
