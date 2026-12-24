@@ -9,7 +9,7 @@ import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { formatBasisPoints } from "./earn-format";
+import { dollarSign, formatBasisPoints } from "./earn-format";
 import {
   bpsToPercentText,
   type EarnSlippageChoice,
@@ -80,7 +80,7 @@ export function EarnFormField({
  * line under it always keeps its height: what is available arrives with the wallet's balances.
  *
  * @param props.unit - What the amount is counted in, such as the token's symbol.
- * @param props.mint - The unit's token, if it is one: a USD stablecoin puts a $ before the digits.
+ * @param props.mint - The unit's token, if it is one: a USD stablecoin puts the dollar sign first.
  * @param props.onMax - Fills in the whole balance; Max is left out without it.
  * @param props.hint - What is available, or why the amount cannot go through.
  * @param props.invalid - The hint is the amount's error.
@@ -109,6 +109,7 @@ export function EarnAmountField({
   disabled: boolean;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const hintId = `${id}-hint`;
   return (
     <EarnFormField id={id} label={label} hint={hint} hintId={hintId} invalid={invalid} reserveHint>
@@ -125,7 +126,7 @@ export function EarnAmountField({
         onChange={(event) => onChange(event.target.value)}
         leadingAddon={
           mint !== undefined && isWellKnownUsdStableMint(mint) ? (
-            <span aria-hidden="true">$</span>
+            <span aria-hidden="true">{dollarSign(locale)}</span>
           ) : undefined
         }
         action={

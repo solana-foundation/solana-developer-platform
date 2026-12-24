@@ -43,10 +43,10 @@ import { strategyDetailsCopy } from "./strategy-details-copy";
  * provider will then refuse.
  *
  * Every formatter takes the caller's `locale`, matching `formatProviderApy` —
- * digit grouping and the decimal separator are locale facts, not en-US
- * constants. A USD stablecoin reads in dollars, by its mint and at face value
- * (`formatEarnAmount`); any other token keeps its own units, since SDP records
- * no price for it. Digits follow the dashboard-wide rules in
+ * digit grouping, the decimal separator and the dollar sign's place are locale
+ * facts, not en-US constants. A USD stablecoin reads in dollars, by its mint and
+ * at face value (`formatEarnAmount`); any other token keeps its own units, since
+ * SDP records no price for it. Digits follow the dashboard-wide rules in
  * `@/lib/token-amount-format` (`AmountPrecision`).
  */
 
@@ -187,11 +187,28 @@ export function compositionFreshness(
   return { state: "fresh" };
 }
 
+/** Dollars, for the formatters that write a currency as the viewer's locale does. */
+const US_DOLLARS = { currency: "USD" } as const;
+
+/**
+ * The dollar sign as the viewer's locale writes it, for a field that takes the digits alone.
+ *
+ * @param locale - The viewer's locale.
+ * @returns The sign: "$" in English, "US$" in Spanish.
+ */
+export function dollarSign(locale: string): string {
+  const parts = new Intl.NumberFormat(locale, { style: "currency", ...US_DOLLARS }).formatToParts(
+    0
+  );
+  return parts.find(({ type }) => type === "currency")?.value ?? "$";
+}
+
 /**
  * A dollar figure, to the cent unless its precision says otherwise: provider USD fields (TVL,
- * fees, ceilings) and totals summed across USD-stable tokens. Truncates like the rest of this
- * module so a balance never rounds UP; a value above zero but under a cent renders "<$0.01"
- * instead of the "$0.00" truncation would print, so a real fee or balance never reads as nothing.
+ * fees, ceilings) and totals summed across USD-stable tokens. The locale places the sign, as in
+ * Payments ("$1,250.00", "1250,00 US$"). Truncates like the rest of this module so a balance never
+ * rounds UP; a value above zero but under a cent renders "<$0.01" instead of the "$0.00" truncation
+ * would print, so a real fee or balance never reads as nothing.
  */
 export function formatUsd(
   value: string | undefined,
@@ -199,8 +216,7 @@ export function formatUsd(
   precision: AmountPrecision = "display"
 ): string {
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  const amount = AMOUNT_FORMATS[precision](value, locale);
-  return amount.startsWith("<") ? `<$${amount.slice(1)}` : `$${amount}`;
+  return AMOUNT_FORMATS[precision](value, locale, US_DOLLARS);
 }
 
 /**
@@ -244,7 +260,7 @@ export function formatCompactUsd(value: string | undefined, locale: string): str
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
   return new Intl.NumberFormat(locale, {
     style: "currency",
-    currency: "USD",
+    ...US_DOLLARS,
     notation: "compact",
     maximumSignificantDigits: 3,
     roundingMode: "trunc",

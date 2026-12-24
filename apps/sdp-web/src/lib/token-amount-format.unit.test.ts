@@ -65,6 +65,24 @@ describe("formatReviewTokenAmount", () => {
   });
 });
 
+describe("an amount in a currency", () => {
+  const usd = { currency: "USD" };
+
+  it("sets the sign where the locale does, by the same digit rules", () => {
+    expect(formatListTokenAmount("24180.999", "en-US", usd)).toBe("$24,180.99");
+    expect(formatListTokenAmount("24180.999", "es", usd)).toBe("24.180,99\u00a0US$");
+    expect(formatListTokenAmount("24180.999", "pt", usd)).toBe("US$\u00a024.180,99");
+    expect(formatReviewTokenAmount("10.009665", "es", usd)).toBe("10,0096\u00a0US$");
+    expect(formatExactAmount("10.009665", "es", usd)).toBe("10,009665\u00a0US$");
+  });
+
+  it("leads with dust and a sign, and marks a missing amount alone", () => {
+    expect(formatListTokenAmount("0.004", "es", usd)).toBe("<0,01\u00a0US$");
+    expect(formatListTokenAmount("-0.004", "en-US", usd)).toBe("-<$0.01");
+    expect(formatListTokenAmount(undefined, "es", usd)).toBe("—");
+  });
+});
+
 describe("formatExactAmount", () => {
   it("keeps every digit of fiat and fees, with at least two places", () => {
     expect(formatExactAmount("12.349", "en-US", "KWD")).toBe("12.349 KWD");

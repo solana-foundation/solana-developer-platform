@@ -50,7 +50,8 @@ export function earnRowAmount(
   if (value === undefined || unit === undefined || !isIntlDecimalLiteral(value)) {
     return { figure: "—" };
   }
-  const figure = `${sign}${formatEarnAmount(value, unit, locale)}`;
+  // Where the locale sets the dollar sign apart, a narrow cell may wrap it as it wraps a ticker.
+  const figure = `${sign}${formatEarnAmount(value, unit, locale)}`.replace("\u00a0", " ");
   if (unit === "USD") return { figure, note: certainty };
   if (!isWellKnownUsdStableMint(unit.mint)) {
     return { figure, note: earnAmountNote(t("DashboardEarn.activity.noUsdPrice"), certainty) };

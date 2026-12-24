@@ -23,6 +23,17 @@ describe("earnRowAmount", () => {
     expect(rowAmount("12.5", USDC)).toEqual({ figure: "$12.50", spokenNote: "USDC" });
   });
 
+  it.each([
+    ["en", ["−$1,234.50"]],
+    ["es", ["−1234,50", "US$"]],
+    ["fr", ["−1\u202f234,50", "$US"]],
+    ["pt", ["−US$", "1.234,50"]],
+    ["vi", ["−1.234,50", "US$"]],
+  ])("lets dollars in %s wrap only at a sign set apart from the digits", (locale, parts) => {
+    const context = { markMint: USDC.mint, locale, t: translateEnglish };
+    expect(earnRowAmount("1234.5", USDC, context, { sign: "−" }).figure.split(" ")).toEqual(parts);
+  });
+
   it("names the token under the dollars where the mark draws another", () => {
     expect(rowAmount("12.5", USDG)).toEqual({ figure: "$12.50", note: "USDG" });
   });

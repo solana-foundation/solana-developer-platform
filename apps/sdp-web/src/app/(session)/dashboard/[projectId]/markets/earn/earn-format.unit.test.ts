@@ -1,9 +1,12 @@
 import type { EarnStrategy } from "@sdp/types/earn";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
+import { formatCurrencyAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { supportedLocales } from "@/i18n/config";
 import type { TranslationValues } from "@/i18n/translate";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
+  dollarSign,
   earnProviderLabel,
   earnStrategyLiquidityLabel,
   formatAllocationWeight,
@@ -87,7 +90,7 @@ describe("Earn display formatting", () => {
     expect(formatUsd("1.999", "en-US")).toBe("$1.99");
     expect(formatUsd("0", "en-US")).toBe("$0.00");
     expect(formatUsd("0.004", "en-US")).toBe("<$0.01");
-    expect(formatUsd("0.0000001", "de-DE")).toBe("<$0,01");
+    expect(formatUsd("0.0000001", "de-DE")).toBe("<0,01\u00a0$");
     expect(formatUsd("0.01", "en-US")).toBe("$0.01");
   });
 
@@ -104,7 +107,9 @@ describe("Earn display formatting", () => {
     expect(formatTickerAmount({ mint: USDC_MINT, value: "24180" }, "en-US")).toBe(
       "$24,180.00 USDC"
     );
-    expect(formatTickerAmount({ mint: USDC_MINT, value: "0.000001" }, "de-DE")).toBe("<$0,01 USDC");
+    expect(formatTickerAmount({ mint: USDC_MINT, value: "0.000001" }, "de-DE")).toBe(
+      "<0,01\u00a0$ USDC"
+    );
     expect(formatTickerAmount({ mint: USDY_MINT, value: "12" }, "en-US")).toBe("12.00 USDY");
   });
 
@@ -147,8 +152,13 @@ describe("Earn display formatting", () => {
     expect(formatFeeTokenQuantity({ mint: SOL_MINT, value: "abc" }, "en-US")).toBe("— SOL");
   });
 
-  it("groups digits per the caller's locale", () => {
-    expect(formatUsd("1234567.89", "de-DE")).toBe("$1.234.567,89");
+  it.each(supportedLocales)("writes dollars in %s as Payments does", (locale) => {
+    expect(formatUsd("1234567.89", locale)).toBe(formatCurrencyAmount("1234567.89", locale));
+    expect(formatUsd("1234567.89", locale)).toContain(dollarSign(locale));
+  });
+
+  it("takes the dollar sign from the caller's locale", () => {
+    expect(supportedLocales.map(dollarSign)).toEqual(["$", "US$", "$US", "US$", "US$"]);
   });
 
   it("renders an em dash for missing or malformed values", () => {
@@ -237,8 +247,8 @@ describe("formatEarnings", () => {
 
   it("follows the viewer's locale, and a token with no dollar value keeps its units", () => {
     expect(formatEarnings("-0.000000001", { mint: USDC_MINT }, "fr")).toEqual({
-      display: "≈$0,00",
-      exact: "−$0,000000001",
+      display: "≈0,00\u00a0$US",
+      exact: "−0,000000001\u00a0$US",
     });
     expect(formatEarnings("0.004", { mint: USDY_MINT }, "en-US")).toEqual({
       display: "≈0.00 USDY",

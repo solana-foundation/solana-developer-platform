@@ -771,7 +771,8 @@ Every Earn surface states money in dollars. A USD stablecoin counts at face
 value, by its mint (`isWellKnownUsdStableMint`, `@sdp/types/well-known-tokens`),
 never by its ticker. Any other token keeps its own units, since SDP records no
 price for it. Shares stay shares, a network fee stays in SOL and an exchange
-rate stays token to token.
+rate stays token to token. The viewer's locale sets the dollar sign, as it does
+for Payments: `$24,180.00` in English, `24.180,00 US$` in Spanish.
 `earn-format.ts` writes every amount, so no surface formats its own:
 
 - `formatEarnAmount`: `$24,180.00`, `12.00 USDY`. For a figure whose token is
@@ -788,8 +789,8 @@ rate stays token to token.
 
 Total amounts with `sumByUnit` (`earn-unit.ts`): the USD stablecoins as one
 dollar total, then each other token on its own. An unread part withholds its own
-unit's total and no other. A field that counts in a USD stablecoin shows a `$`
-before the digits (`EarnAmountField`'s `mint`).
+unit's total and no other. A field that counts in a USD stablecoin shows that
+sign before the digits (`EarnAmountField`'s `mint`).
 
 Digits follow the dashboard-wide rules in `src/lib/token-amount-format.ts`,
 chosen by `AmountPrecision`. All of them cut, so a displayed figure always

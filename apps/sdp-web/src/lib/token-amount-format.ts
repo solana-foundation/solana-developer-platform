@@ -21,16 +21,29 @@ import { isDecimalString } from "@sdp/solana/amount";
  * Fiat (whose currency sets its places), exchange rates, network fees (SOL rent and transaction
  * fees, far below a hundredth) and an amount someone must send exactly keep every digit
  * (`formatExactAmount`).
+ *
+ * An amount in dollars passes `{ currency: "USD" }` as its unit: the same digits, with the sign
+ * where the viewer's locale sets it ("$12.34", "12,34 US$"), as Payments writes its totals.
  */
+
+/** What an amount counts in: a ticker or unit set after it, or a currency its locale writes. */
+type AmountUnit = string | { readonly currency: string };
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
 /** Every rule cuts and shows at least two places; only the most it shows differs. */
-function formatter(locale: string | undefined, maximumFractionDigits: number): Intl.NumberFormat {
-  const key = `${locale}|${maximumFractionDigits}`;
+function formatter(
+  locale: string | undefined,
+  maximumFractionDigits: number,
+  unit: AmountUnit | undefined
+): Intl.NumberFormat {
+  const currency = typeof unit === "object" ? unit.currency : undefined;
+  const key = `${locale}|${maximumFractionDigits}|${currency}`;
   let found = formatters.get(key);
   if (!found) {
     found = new Intl.NumberFormat(locale, {
+      style: currency === undefined ? "decimal" : "currency",
+      currency,
       maximumFractionDigits,
       minimumFractionDigits: 2,
       roundingMode: "trunc",
@@ -38,6 +51,11 @@ function formatter(locale: string | undefined, maximumFractionDigits: number): I
     formatters.set(key, found);
   }
   return found;
+}
+
+/** An amount with its ticker or unit after it. A currency is already written into the amount. */
+function withUnit(amount: string, unit: AmountUnit | undefined): string {
+  return typeof unit === "string" && unit ? `${amount} ${unit}` : amount;
 }
 
 /**
@@ -54,32 +72,29 @@ export function isIntlDecimalLiteral(value: string): value is Intl.StringNumeric
  *
  * @param value - The decimal amount, signed or not.
  * @param locale - The viewer's locale.
- * @param unit - The ticker or unit after the amount, if any.
+ * @param unit - The ticker or unit after the amount, or the currency to write it in, if any.
  * @returns The amount as it reads.
  *
  * @example
  * ```ts
  * formatListTokenAmount("159.648567", "en-US", "USDC"); // "159.64 USDC"
  * formatListTokenAmount("0.004", "en-US", "SOL"); // "<0.01 SOL"
+ * formatListTokenAmount("24180", "es", { currency: "USD" }); // "24.180,00 US$"
  * ```
  */
 export function formatListTokenAmount(
   value: string | undefined,
   locale: string | undefined,
-  unit?: string
+  unit?: AmountUnit
 ): string {
   const trimmed = value?.trim() ?? "";
   const sign = /^[-+]/.test(trimmed) ? trimmed[0] : "";
   const unsigned = sign ? trimmed.slice(1) : trimmed;
-  if (!isIntlDecimalLiteral(unsigned)) {
-    if (trimmed === "") return unit ? `— ${unit}` : "—";
-    return unit ? `${trimmed} ${unit}` : trimmed;
-  }
+  if (!isIntlDecimalLiteral(unsigned)) return withUnit(trimmed || "—", unit);
   const [whole = "", fraction = ""] = unsigned.split(".");
   const below = !/[1-9]/.test(whole) && fraction.startsWith("00") && /[1-9]/.test(fraction);
-  const amount = formatter(locale, 2).format(below ? "0.01" : unsigned);
-  const shown = `${sign}${below ? "<" : ""}${amount}`;
-  return unit ? `${shown} ${unit}` : shown;
+  const amount = formatter(locale, 2, unit).format(below ? "0.01" : unsigned);
+  return withUnit(`${sign}${below ? "<" : ""}${amount}`, unit);
 }
 
 /** Significant digits a review shows. */
@@ -92,7 +107,7 @@ const REVIEW_SIGNIFICANT_DIGITS = 6;
  *
  * @param value - The decimal amount, signed or not.
  * @param locale - The viewer's locale.
- * @param unit - The ticker or unit after the amount, if any.
+ * @param unit - The ticker or unit after the amount, or the currency to write it in, if any.
  * @returns The amount as it reads.
  *
  * @example
@@ -105,7 +120,7 @@ const REVIEW_SIGNIFICANT_DIGITS = 6;
 export function formatReviewTokenAmount(
   value: string | undefined,
   locale: string | undefined,
-  unit?: string
+  unit?: AmountUnit
 ): string {
   const trimmed = value?.trim() ?? "";
   const sign = /^[-+]/.test(trimmed) ? trimmed[0] : "";
@@ -118,9 +133,8 @@ export function formatReviewTokenAmount(
     wholeDigits > 0
       ? Math.max(2, REVIEW_SIGNIFICANT_DIGITS - wholeDigits)
       : leadingZeros + REVIEW_SIGNIFICANT_DIGITS;
-  const amount = formatter(locale, Math.min(places, 100)).format(unsigned);
-  const shown = `${sign}${amount}`;
-  return unit ? `${shown} ${unit}` : shown;
+  const amount = formatter(locale, Math.min(places, 100), unit).format(unsigned);
+  return withUnit(`${sign}${amount}`, unit);
 }
 
 /**
@@ -130,7 +144,7 @@ export function formatReviewTokenAmount(
  *
  * @param value - The decimal amount, signed or not.
  * @param locale - The viewer's locale.
- * @param unit - The currency or unit after the amount, if any.
+ * @param unit - The code or unit after the amount, or the currency to write it in, if any.
  * @returns The amount as it reads.
  *
  * @example
@@ -142,13 +156,12 @@ export function formatReviewTokenAmount(
 export function formatExactAmount(
   value: string | undefined,
   locale: string | undefined,
-  unit?: string
+  unit?: AmountUnit
 ): string {
   const trimmed = value?.trim() ?? "";
   const sign = /^[-+]/.test(trimmed) ? trimmed[0] : "";
   const unsigned = sign ? trimmed.slice(1) : trimmed;
   if (!isIntlDecimalLiteral(unsigned)) return formatListTokenAmount(value, locale, unit);
   const places = Math.min(Math.max(2, unsigned.split(".")[1]?.length ?? 0), 100);
-  const shown = `${sign}${formatter(locale, places).format(unsigned)}`;
-  return unit ? `${shown} ${unit}` : shown;
+  return withUnit(`${sign}${formatter(locale, places, unit).format(unsigned)}`, unit);
 }

@@ -42,8 +42,8 @@ export function useNetEarningsStat(
 
 /**
  * A row's amount over the line that qualifies it, both at the cell's end. A figure never breaks
- * inside its digits: one in dollars stays whole, spilling into the gap before it when a column is
- * too narrow, and one with a unit may wrap before the unit.
+ * inside its digits: one whose unit or dollar sign a space sets apart may wrap at that space, and
+ * any other stays whole, spilling into the gap before it when a column is too narrow.
  *
  * @param props - The amount's props.
  * @param props.amount - The figure, its note and what only a screen reader hears.
