@@ -704,7 +704,9 @@ function HoldingsPositionsTable({
                     {status.word}
                   </StatusText>
                   {status.amount ? (
-                    <span className="block text-pretty text-tertiary">{status.amount}</span>
+                    <span className="block text-pretty text-tertiary tabular-nums">
+                      {status.amount}
+                    </span>
                   ) : null}
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>

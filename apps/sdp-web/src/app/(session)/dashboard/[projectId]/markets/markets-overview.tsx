@@ -372,7 +372,7 @@ function RecentMovementRow({
           href={href(earnMovementRowHref(operation))}
           prefetch={false}
         >
-          <time className="whitespace-normal" dateTime={operation.createdAt}>
+          <time className="block text-balance whitespace-normal" dateTime={operation.createdAt}>
             {time}
           </time>
           <span className="sr-only">{`, ${word}, ${name}, ${earnAmountLabel(amount)}`}</span>

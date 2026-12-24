@@ -48,11 +48,12 @@ export const MARKETS_HELD_ROW = "flex h-13 min-w-0 items-center gap-4";
 
 /**
  * Recent activity's columns, in the frame every Earn table shares (`earn-table-layout.ts`). On a
- * phone the status drops out and reads under the strategy's name instead.
+ * phone the status drops out and reads under the strategy's name instead. An amount fills its cell
+ * from the right, so its left padding goes to the line under it, as in Activity.
  */
 export const MARKETS_MOVEMENT_COLUMNS = {
   time: "w-[30%] @2xl:w-[24%]",
   status: `${EARN_WIDE_ONLY_COLUMN} @2xl:w-[18%]`,
   strategy: "w-[43%] @2xl:w-[34%]",
-  amount: "w-[27%] text-right @2xl:w-[24%]",
+  amount: "w-[27%] ps-0 text-right @2xl:w-[24%]",
 } as const;
