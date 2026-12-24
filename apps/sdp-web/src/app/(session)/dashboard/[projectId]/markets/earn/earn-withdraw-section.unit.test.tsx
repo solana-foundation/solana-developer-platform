@@ -1205,7 +1205,7 @@ describe("Earn withdraw review", () => {
     expect(labels()).toEqual([
       "Estimated proceeds",
       "You accept less",
-      "Payment can start after",
+      "Payable after",
       "Can cancel after",
       "Paid to",
       "Solana network fee",
@@ -1216,7 +1216,7 @@ describe("Earn withdraw review", () => {
     expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
     // Under review, the dates count from now: 3 days, then the 5-day window to fill.
-    expect(row("Payment can start after")).toBe(utc("2026-12-13T12:00:00.000Z"));
+    expect(row("Payable after")).toBe(utc("2026-12-13T12:00:00.000Z"));
     expect(row("Can cancel after")).toBe(utc("2026-12-18T12:00:00.000Z"));
     expect(
       screen.getByText(
@@ -1236,7 +1236,7 @@ describe("Earn withdraw review", () => {
       })
     );
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
-    expect(row("Payment can start after")).toBe("Not published");
+    expect(row("Payable after")).toBe("Not published");
     expect(row("Can cancel after")).toBe("Not published");
   });
 });
@@ -1276,7 +1276,7 @@ describe("Earn withdraw outcome", () => {
     expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("names the wallet it took from when the read during it drops that position", async () => {
+  it("keeps a submission's answer when the read during it drops the position it left", async () => {
     const user = userEvent.setup();
     const submission = Promise.withResolvers<Operation>();
     mocks.withdraw.mockResolvedValue(withdrawal());
@@ -1295,10 +1295,14 @@ describe("Earn withdraw outcome", () => {
         withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
       )
     );
-    expect(handedOff().names.wallet).toBe("Reserve");
+    expect(handedOff()).toMatchObject({
+      operation: { status: "submitted" },
+      strategy: strategy.name,
+    });
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("hands an instant withdrawal to its toast, naming the strategy and wallet, and closes", async () => {
+  it("hands an instant withdrawal to its toast, naming the strategy, and closes", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
       user,
@@ -1312,11 +1316,7 @@ describe("Earn withdraw outcome", () => {
       expect.any(String)
     );
     const submission = handedOff();
-    expect(submission.names).toEqual({
-      strategy: strategy.name,
-      provider: strategy.provider,
-      wallet: "Treasury",
-    });
+    expect(submission.strategy).toBe(strategy.name);
     // SDP is confirming it, so the toast loads and the record's Withdraw spins.
     expect(submission.moving).toBe(true);
     expect(mocks.onClose).toHaveBeenCalledOnce();

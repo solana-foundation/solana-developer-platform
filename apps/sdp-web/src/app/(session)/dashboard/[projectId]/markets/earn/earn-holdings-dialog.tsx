@@ -4,17 +4,18 @@ import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { Modal } from "@sdp/ui/modal";
 import { Loader2Icon } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useCallback, useRef } from "react";
 import { useSWRConfig } from "swr";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, observeInEarnFeed } from "@/lib/earn-operations";
 import { earnCancelHref } from "@/lib/earn-routes";
+import { SplitSectionMount } from "./earn-lazy-sections";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { earnMovementHolding, earnMovementStrategy } from "./earn-movement-status";
 import { cancellationUnderWay } from "./earn-pending-exit";
 import { earnQueryKeys } from "./earn-query-key";
+import { earnReviewModal } from "./earn-section-preload";
 
 /**
  * Activity's one dialog: a movement's review, opened from its row. A deposit, a withdrawal or a
@@ -39,14 +40,6 @@ function EarnReviewModalLoading() {
     </Modal>
   );
 }
-
-const EarnOperationReviewModal = dynamic(
-  () =>
-    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-operation-review").then(
-      (module) => module.EarnOperationReviewModal
-    ),
-  { loading: EarnReviewModalLoading, ssr: false }
-);
 
 /**
  * What a review or an action section reports back: each new observation of its operation goes
@@ -104,20 +97,24 @@ export function EarnMovementReviewDialog({
   const current = operations?.find(({ id }) => id === movement.id) ?? movement;
   const { name, position, strategy } = earnMovementHolding(current, strategies, positions);
   return (
-    <EarnOperationReviewModal
-      canAct={canWrite}
-      cancelHref={earnCancelHref(
-        current.id,
-        earnMovementStrategy(current, strategies, positions)?.id
-      )}
-      name={name}
-      onClose={onClose}
-      onUpdated={onUpdated}
-      operation={cancellationUnderWay(current, operations) ?? current}
-      position={position}
-      provider={strategy?.provider ?? position?.provider}
-      rowId={movement.id}
-      shareMint={position?.shareMint ?? strategy?.shareMint}
+    <SplitSectionMount
+      fallback={<EarnReviewModalLoading />}
+      section={earnReviewModal}
+      sectionProps={{
+        canAct: canWrite,
+        cancelHref: earnCancelHref(
+          current.id,
+          earnMovementStrategy(current, strategies, positions)?.id
+        ),
+        name,
+        onClose,
+        onUpdated,
+        operation: cancellationUnderWay(current, operations) ?? current,
+        position,
+        provider: strategy?.provider ?? position?.provider,
+        rowId: movement.id,
+        shareMint: position?.shareMint ?? strategy?.shareMint,
+      }}
     />
   );
 }

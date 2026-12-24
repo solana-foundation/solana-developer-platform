@@ -791,7 +791,7 @@ describe("Activity requests", () => {
 
     await user.click(screen.getByRole("button", { name: "Review Withdrawal, Treasury vault" }));
     await advance(0);
-    expect(screen.getByRole("dialog", { name: "Withdraw" })).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Withdrawal" })).toBeDefined();
     await advance(POLL_MS);
     expect(newRequests()).toEqual(FEED_POLL);
     await advance(POLL_MS);

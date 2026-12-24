@@ -58,8 +58,9 @@ function routeTerms(option: OperationOption, locale: string, t: Translate): stri
 }
 
 /**
- * The route a prepared withdrawal takes, as one summary row: its name, when it pays, then a
- * queue's own terms. A cancellation pays nothing, so it has none.
+ * The route a withdrawal takes, as one summary row: its name, when it pays, then a queue's own
+ * terms. Once submitted, its status says when it pays, and an instant exit has no more to say. A
+ * cancellation pays nothing, so it has none.
  *
  * @param props.operation - A withdrawal operation; anything else renders nothing.
  */
@@ -69,11 +70,13 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
   if (operation.kind !== "earn.withdraw") return null;
   const prepared = preparedWithdrawalOption(operation);
   if (prepared === null || earnWithdrawalRouteOf(prepared)?.purpose === "recovery") return null;
+  const submitted = operation.status !== "prepared";
+  if (submitted && prepared.settlement === "instant") return null;
   return (
     <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
       {earnUnbrokenDetailLine([
         earnWithdrawalRouteCopy(prepared, t).title,
-        routeTiming(prepared, locale, t),
+        ...(submitted ? [] : [routeTiming(prepared, locale, t)]),
         ...routeTerms(prepared, locale, t),
       ])}
     </DetailRow>

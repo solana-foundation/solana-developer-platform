@@ -4,6 +4,7 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
 import { Callout } from "@sdp/ui/callout";
 import { DetailRow } from "@sdp/ui/detail-list";
+import { InfoHint } from "@sdp/ui/info-hint";
 import { type Ref, useEffect, useEffectEvent } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -12,7 +13,6 @@ import { EarnActionSection } from "./earn-action-section";
 import { formatReviewAmount } from "./earn-format";
 import { sendOperationAction } from "./earn-operation-keys";
 import {
-  EarnCancelNote,
   EarnFigurePending,
   EarnOperationCosts,
   EarnOperationCostsPending,
@@ -24,7 +24,7 @@ import {
   useEarnSectionOperation,
 } from "./earn-transaction-section";
 import type { EarnWithdrawStrategy } from "./earn-withdraw-summary";
-import { cancelsRedemption } from "./earn-withdrawal-route-copy";
+import { cancelsRedemption, earnCancelNote } from "./earn-withdrawal-route-copy";
 import { useAutoPrepare } from "./use-earn-prepared-operation";
 import { useEarnSubmissionHandoff } from "./use-earn-submission-handoff";
 
@@ -75,11 +75,7 @@ export function EarnCancelSection({
   const prepare = () => section.start(() => sendOperationAction(withdrawal, "cancel"));
   useAutoPrepare(prepare);
   const wallet = walletName(position.custodyWalletId);
-  useEarnSubmissionHandoff(
-    section,
-    { strategy: strategy.name, provider: strategy.provider, wallet },
-    onClose
-  );
+  useEarnSubmissionHandoff(section, strategy.name, onClose);
   const cancellable = operations.some(
     (listed) => listed.id === withdrawal.id && canCancelWithdrawal(listed)
   );
@@ -102,7 +98,7 @@ export function EarnCancelSection({
           submitLabel={title}
         />
       }
-      fields={<EarnCancelNote operation={withdrawal} />}
+      fields={<EarnCancelNote withdrawal={withdrawal} />}
       framed={framed}
       headingRef={headingRef}
       kind="cancel"
@@ -140,6 +136,22 @@ export function EarnCancelSection({
       }
       title={title}
     />
+  );
+}
+
+/** What cancelling gives back, with what wYLDS is on demand where a redemption leaves it. */
+function EarnCancelNote({ withdrawal }: { withdrawal: Operation }) {
+  const t = useTranslations();
+  return (
+    <p className="text-body text-pretty text-secondary">
+      {earnCancelNote(withdrawal, t)}
+      {cancelsRedemption(withdrawal) ? (
+        <>
+          {" "}
+          <InfoHint className="align-text-bottom" text={t("DashboardEarn.core.wYldsHelp")} />
+        </>
+      ) : null}
+    </p>
   );
 }
 

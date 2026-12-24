@@ -344,7 +344,7 @@ afterEach(() => {
 });
 
 describe("Activity rows", () => {
-  it("lists each movement: what moved, its signed dollars, its word and why, its wallet, when", () => {
+  it("lists each movement: what moved, its signed dollars, its word, its wallet, when", () => {
     feed.operations = [
       deposit("landed", "completed", {
         result: settled("delivered", { mint: USDC, value: "99.5" }),
@@ -372,7 +372,7 @@ describe("Activity rows", () => {
     expect(leaving).toContain("Treasury vault");
     expect(leaving).toContain("All holdings");
     expect(leaving).toContain("Withdrawal pending");
-    expect(leaving).toContain("Waiting for provider settlement");
+    expect(leaving).not.toContain("Waiting for provider settlement");
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
   });
 
@@ -416,7 +416,8 @@ describe("Activity rows", () => {
       within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
     expect(amount("paid")).toBe("+$6.99");
     expect(amount("unknown")).toBe("—");
-    expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
+    // A dash alone reads as nothing to a screen reader.
+    expect(within(row("unknown")).getByText("Amount unavailable.").className).toBe("sr-only");
     expect(amount("swap")).toBe("$6.99");
     expect(amount("swap-missing")).toBe("—");
   });
@@ -504,14 +505,13 @@ describe("Activity rows", () => {
   );
 
   it.each([
-    [
-      "fulfillable",
-      "$25.80Estimate25.80 USDC",
-      "Withdrawal pendingWaiting for provider settlement",
-    ],
+    ["fulfillable", "$25.80Estimate25.80 USDC", "Withdrawal pending"],
     ["expired_cancelable", "All holdingsRequested", "Withdrawal expired"],
-    ["cancelling", "All holdingsRequested", "CancellingWaiting for provider settlement"],
-    ["closed_or_unknown", "All holdingsRequested", "Withdrawal pendingChecking outcome"],
+    ["cancelling", "All holdingsRequested", "Cancelling"],
+    ["closed_or_unknown", "All holdingsRequested", "Checking outcome"],
+    ["fulfilled", "All holdingsRequested", "Checking outcome"],
+    ["cancelled", "All holdingsRequested", "Checking outcome"],
+    ["failed", "All holdingsRequested", "Checking outcome"],
   ] as const)(
     "says where a %s request stands, and estimates only a payout",
     (status, stated, standing) => {
@@ -534,7 +534,29 @@ describe("Activity rows", () => {
     }
   );
 
-  it("keeps a withdrawal one row while it is cancelled, saying where the cancellation stands", () => {
+  it("filters closed requests separately from withdrawals still waiting for payment", async () => {
+    const user = userEvent.setup();
+    feed.operations = [
+      withdrawal("checking", "settling", {
+        result: settled(null, null, {
+          withdrawalRequest: {
+            status: "closed_or_unknown",
+            paymentCanStartAt: null,
+            sharesRecoverableAfter: null,
+          },
+        }),
+      }),
+      withdrawal("waiting", "settling"),
+    ];
+    renderActivity();
+
+    await choose(user, "Checking outcome");
+    expect(rowIds()).toEqual(["checking"]);
+    await choose(user, "Withdrawal pending");
+    expect(rowIds()).toEqual(["waiting"]);
+  });
+
+  it("reads a withdrawal being cancelled as one row that says only that", () => {
     const leaving = withdrawal("leaving", "settling", {
       resourceRef: { kind: "earn.withdrawal_request", id: "request-1" },
       cancelRequestedAt: at(31),
@@ -545,17 +567,16 @@ describe("Activity rows", () => {
     ];
     renderActivity();
     expect(rowIds()).toEqual(["leaving"]);
-    expect(row("leaving").textContent).toContain("Cancelling");
-    expect(row("leaving").textContent).toContain("Waiting for a signature");
+    expect(within(row("leaving")).getAllByRole("cell")[2]?.textContent).toBe("Cancelling");
   });
 
-  it("says what a cancelled withdrawal left, never the shares it asked for", () => {
+  it("never counts the shares a cancelled withdrawal asked for as returned", () => {
     const cancelled = withdrawal("cancelled", "cancelled", { result: settled("cancelled", null) });
     cancelled.terms.inputAmount = { mint: SHARES, value: "9.999065" };
     feed.operations = [cancelled];
     renderActivity();
-    expect(row("cancelled").textContent).toContain("Your shares have been restored.");
-    expect(row("cancelled").textContent).not.toContain("9.999065");
+    expect(within(row("cancelled")).getAllByRole("cell")[2]?.textContent).toBe("Cancelled");
+    expect(row("cancelled").textContent).not.toContain("9.99");
   });
 
   it("reads each word from the status, never from which fields are present", () => {
@@ -586,30 +607,63 @@ describe("Activity rows", () => {
     expect(row("returned").textContent).toContain("10.00 shares");
     expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
-    expect(row("lapsed").textContent).toContain("The transaction expired before signing");
+    expect(row("lapsed").textContent).not.toContain("The transaction expired before signing");
     expect(row("refused").textContent).toContain("Withdrawal failed");
-    expect(row("refused").textContent).toContain("The fee sponsor rejected this transaction.");
+    expect(row("refused").textContent).not.toContain("The fee sponsor rejected this transaction.");
     expect(row("done").textContent).toContain("Withdrawn");
     // Cancelling belongs to the strategy's page, never to a row.
     expect(screen.queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
   });
 
-  it("keeps a failure's reason under Amount, where a phone reads the status", () => {
-    feed.operations = [
-      withdrawal("refused", "failed", {
-        error: { code: "SIGNING_REJECTED", message: "The fee sponsor rejected this transaction." },
-        createdAt: at(1),
-      }),
-    ];
-    renderActivity();
-
-    // jsdom draws both; below `@2xl` a browser shows only the Amount cell's copy.
-    const [, amount, status] = within(row("refused")).getAllByRole("cell");
-    for (const cell of [amount, status]) {
-      expect(cell?.textContent).toContain("Withdrawal failed");
-      expect(cell?.textContent).toContain("The fee sponsor rejected this transaction.");
-    }
+  it.each([
+    ["TRANSACTION_EXPIRED", "Expired", "The transaction expired before signing"],
+    ["SIGNING_REJECTED", "Withdrawal failed", "The fee sponsor rejected this transaction."],
+  ])("opens the review for %s before a transaction exists", (code, label, message) => {
+    const failed = withdrawal("failed", "failed", { error: { code, message } });
+    feed.operations = [failed];
+    const { onReview } = renderActivity();
+    const movement = within(row("failed"));
+    const [, amount, status] = movement.getAllByRole("cell");
+    expect(amount?.textContent).toBe(`All holdings${label}`);
+    expect(status?.textContent).toBe(label);
+    fireEvent.click(movement.getByRole("button", { name: /Review Withdrawal/ }));
+    expect(onReview).toHaveBeenCalledExactlyOnceWith(failed);
   });
+
+  it.each(["organization", "customers", "all"] as const)(
+    "opens the review of what ended on a reason in %s, recorded or not, since only it says why",
+    (scope) => {
+      window.history.replaceState(null, "", `/?tab=movements&scope=${scope}`);
+      const source: OperationSource =
+        scope === "organization" ? { walletId: "cwlt_treasury" } : { ownerAddress: OWNER };
+      const failures: Operation[] = [
+        // SDP can refuse a deposit its owner already signed, and ends it as cancelled.
+        {
+          ...depositFrom(source, "refused-signed", 3),
+          status: "cancelled",
+          error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused." },
+        },
+        {
+          ...depositFrom(source, "refused", 2),
+          status: "failed",
+          error: { code: "SIGNING_REJECTED", message: "The transaction was rejected." },
+        },
+        withdrawal("recorded", "failed", {
+          result: settled(null, null, { source, movementId: "em_failed" }),
+          error: { code: "TRANSACTION_FAILED", message: "The transaction failed." },
+          createdAt: at(1),
+        }),
+      ];
+      feed.operations = scope === "organization" ? failures : [];
+      reads.history.operations = failures;
+      const { onReview } = renderActivity();
+      expect(rowIds()).toEqual(["refused-signed", "refused", "recorded"]);
+      for (const failure of failures) {
+        fireEvent.click(within(row(failure.id)).getByRole("button", { name: /^Review / }));
+        expect(onReview).toHaveBeenLastCalledWith(failure);
+      }
+    }
+  );
 
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {
     const pending = withdrawal("pending", "settling", { canCancel: true });
@@ -631,6 +685,7 @@ describe("Activity rows", () => {
 
   it("links an ended movement to its strategy's record, and leaves one no shelf lists plain", () => {
     feed.operations = [
+      deposit("cancelled-deposit", "cancelled", { createdAt: at(3) }),
       deposit("treasury-deposit", "completed", { createdAt: at(2) }),
       deposit("retired-deposit", "completed", {
         intent: {
@@ -644,9 +699,11 @@ describe("Activity rows", () => {
     ];
     const { onReview } = renderActivity();
 
-    const link = within(row("treasury-deposit")).getByRole("link", { name: "Open Treasury USDC" });
-    expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn/treasury");
-    expect(link.dataset.earnActivityRow).toBe("treasury-deposit");
+    for (const id of ["cancelled-deposit", "treasury-deposit"]) {
+      const link = within(row(id)).getByRole("link", { name: "Open Treasury USDC" });
+      expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn/treasury");
+      expect(link.dataset.earnActivityRow).toBe(id);
+    }
     const retired = row("retired-deposit");
     expect(within(retired).queryByRole("link")).toBeNull();
     // Nothing opens the row; its wallet's address can still be copied.
@@ -771,19 +828,19 @@ describe("Activity states", () => {
   it.each([
     [
       "organization",
-      "After your organization deposits into a strategy, every deposit and withdrawal it makes appears here.",
+      "Deposits and withdrawals appear here.",
       "View strategies",
       "/dashboard/prj_test_sandbox/markets/earn",
     ],
     [
       "customers",
-      "After you prepare a deposit for a customer wallet, every deposit and withdrawal it makes appears here.",
+      "Deposits and withdrawals from customer wallets appear here.",
       "Open Embed",
       "/dashboard/prj_test_sandbox/markets/earn?tab=integration",
     ],
     [
       "all",
-      "After your organization or a customer wallet deposits into a strategy, every movement appears here.",
+      "Every deposit and withdrawal appears here.",
       "View strategies",
       "/dashboard/prj_test_sandbox/markets/earn",
     ],
@@ -931,7 +988,7 @@ describe("Activity states", () => {
       feed.operations = [deposit("other", "completed")];
       renderActivity(failed);
       expect(
-        screen.getByText("Not all activity for this filter could be read. Refresh to try again.")
+        screen.getByText("Some activity could not be loaded. Refresh to try again.")
       ).toBeDefined();
       expect(rowIds()).toEqual([]);
       expect(reads.historyFilters).toEqual([]);
@@ -1091,11 +1148,7 @@ describe("Activity filter", () => {
 
     await choose(user, "Withdrawn");
     expect(screen.getByText("No movements match")).toBeDefined();
-    expect(
-      screen.getByText(
-        "No movement read so far matches. Load more to look further back, or drop a filter."
-      )
-    ).toBeDefined();
+    expect(screen.getByText("Load more to look further back, or drop a filter.")).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(reads.history.loadMore).toHaveBeenCalledOnce();
 
@@ -1143,9 +1196,7 @@ describe("Activity filter", () => {
     const user = userEvent.setup();
 
     await pasteWallet(user, OWNER);
-    expect(
-      screen.getByText("Not an organization wallet. Switch to All to search customer wallets.")
-    ).toBeDefined();
+    expect(screen.getByText("Switch to All to search customer wallets.")).toBeDefined();
     const search = screen.getByRole("textbox", { name: "Name or address" });
     await user.clear(search);
     // Cut short, it is no wallet's address in All either.
@@ -1327,7 +1378,7 @@ describe("Activity filter", () => {
     // The feed's own row still matches, so the list says only that it may be short.
     expect(rowIds()).toEqual(["in"]);
     expect(
-      screen.getByText("Not all activity for this filter could be read. Refresh to try again.")
+      screen.getByText("Some activity could not be loaded. Refresh to try again.")
     ).toBeDefined();
   });
 });

@@ -1,6 +1,7 @@
 import type { Operation } from "@sdp/types/operations";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { useCallback, useSyncExternalStore } from "react";
+import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTimeWithZone } from "@/lib/date-format";
 
@@ -74,7 +75,9 @@ export function custodyApprovalView(
         action:
           approval.handoffUrl && isHttpsUrl(approval.handoffUrl)
             ? {
-                label: t("DashboardEarn.core.openProvider", { provider: approval.provider }),
+                label: t("DashboardEarn.core.openProvider", {
+                  provider: formatCustodyProviderName(approval.provider),
+                }),
                 href: approval.handoffUrl,
               }
             : undefined,
