@@ -1,5 +1,6 @@
 "use client";
 
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -27,6 +28,7 @@ import {
   type CustomerWalletRow,
   formatCustomerHolding,
 } from "./earn-customers-data";
+import { tokenSymbol } from "./earn-format";
 import { EARN_TABLE } from "./earn-table-layout";
 import {
   CUSTOMER_TABLE_FRAME,
@@ -145,12 +147,17 @@ export function CustomerWalletAddress({
   );
 }
 
-/** What a row holds, or `Could not read` in the quiet ink while a position in it is unread. */
+/**
+ * What a row holds, or `Could not read` in the quiet ink while a position in it is unread. A row in
+ * one strategy passes that strategy's token, which a screen reader hears after dollars all in it.
+ */
 export function CustomerHoldingValue({
   holding,
+  tokenMint,
   className,
 }: {
   holding: CustomerHolding;
+  tokenMint?: string;
   className?: string;
 }) {
   const t = useTranslations();
@@ -162,8 +169,15 @@ export function CustomerHoldingValue({
       </span>
     );
   }
+  const inOneStablecoin =
+    tokenMint !== undefined &&
+    isWellKnownUsdStableMint(tokenMint) &&
+    holding.every(({ mint }) => mint === tokenMint);
   return (
-    <span className={cn("tabular-nums", className)}>{formatCustomerHolding(holding, locale)}</span>
+    <span className={cn("tabular-nums", className)}>
+      {formatCustomerHolding(holding, locale, tokenMint)}
+      {inOneStablecoin ? <span className="sr-only"> {tokenSymbol(tokenMint)}</span> : null}
+    </span>
   );
 }
 

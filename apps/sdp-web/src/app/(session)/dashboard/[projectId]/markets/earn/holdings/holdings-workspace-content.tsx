@@ -5,7 +5,6 @@ import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
-import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
@@ -46,6 +45,7 @@ import {
   EarnRowAmount,
   EarnSummary,
   EarnVerb,
+  RowBalanceRefreshing,
   useNetEarningsStat,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import {
@@ -335,10 +335,7 @@ function HoldingsPositionBalanceCell({
       >
         <div className="min-w-0" data-earn-vault-balance-value>
           {syncing ? (
-            <>
-              <span className="sr-only">{syncingLabel}</span>
-              <SkeletonBlock className="h-3.5 w-12" />
-            </>
+            <RowBalanceRefreshing className="h-3.5 w-12" />
           ) : (
             <EarnRowAmount
               amount={earnRowAmount(

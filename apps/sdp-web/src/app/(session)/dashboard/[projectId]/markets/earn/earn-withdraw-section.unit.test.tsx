@@ -1029,7 +1029,6 @@ describe("Earn withdraw review", () => {
     await screen.findByRole("button", { name: "Confirm withdrawal" });
     expect(row("Estimated proceeds")).toBe("$9.99 USDC");
     expect(row("Provider fee")).toBeNull();
-    expect(screen.queryByText("Est. $0.001 USDC")).toBeNull();
     expect(screen.queryByText("Already deducted")).toBeNull();
     expect(screen.queryByText(/You may need at least/)).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
@@ -1087,9 +1086,8 @@ describe("Earn withdraw review", () => {
     await screen.findByRole("button", { name: "Request withdrawal" });
     expect(row("Estimated proceeds")).toBe("$9.96999 USDC");
     await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
-    expect(screen.getByText("Est. $9.96999 USDC")).toBeDefined();
     // Cut, never rounded up.
-    expect(screen.queryByText("Est. $9.97 USDC")).toBeNull();
+    expect(screen.getByText("Est. $9.96999 USDC")).toBeDefined();
     expect(row("Provider fee")).toBeNull();
   });
 

@@ -48,14 +48,17 @@ export function useNetEarningsStat(
  * @param props - The amount's props.
  * @param props.amount - The figure, its note and the token a screen reader hears.
  * @param props.className - How the two sit where a row is one line.
+ * @param props.noteClassName - The note's size, where it is smaller than the figure's.
  * @returns The amount.
  */
 export function EarnRowAmount({
   amount,
   className,
+  noteClassName,
 }: {
   amount: EarnAmountDisplay;
   className?: string;
+  noteClassName?: string;
 }) {
   return (
     <span className={cn("flex flex-col items-end", className)}>
@@ -63,7 +66,9 @@ export function EarnRowAmount({
         {amount.figure}
         {amount.spokenToken ? <span className="sr-only"> {amount.spokenToken}</span> : null}
       </span>
-      {amount.note ? <span className="whitespace-normal text-tertiary">{amount.note}</span> : null}
+      {amount.note ? (
+        <span className={cn("whitespace-normal text-tertiary", noteClassName)}>{amount.note}</span>
+      ) : null}
     </span>
   );
 }
@@ -81,9 +86,27 @@ export function EarnVerb({ full, short }: { full: string; short: string }) {
 }
 
 /**
- * A figure whose read is in flight: a placeholder the figure's own size, so the row keeps its
- * height, named for assistive tech. Affected amounts wait for a verified read rather than
- * showing the one before the movement.
+ * A row's figure whose read is in flight: a placeholder the figure's own size, so the row keeps its
+ * height, and its words for assistive tech. Affected amounts wait for a verified read rather than
+ * showing the one before the movement. It is no status region, since a list would announce every
+ * row at once.
+ *
+ * @param props - The placeholder's props.
+ * @param props.className - The figure's size.
+ * @returns The placeholder.
+ */
+export function RowBalanceRefreshing({ className }: { className: string }) {
+  const t = useTranslations();
+  return (
+    <>
+      <span className="sr-only">{t("DashboardMarkets.treasury.positionBalanceSyncing")}</span>
+      <SkeletonBlock className={className} />
+    </>
+  );
+}
+
+/**
+ * `RowBalanceRefreshing` for a page's own figure, announced as its read starts.
  *
  * @param props - The placeholder's props.
  * @param props.className - The figure's size.
@@ -91,11 +114,13 @@ export function EarnVerb({ full, short }: { full: string; short: string }) {
  */
 export function BalanceRefreshing({ className }: { className: string }) {
   const t = useTranslations();
-  const label = t("DashboardMarkets.treasury.positionBalanceSyncing");
   return (
-    <div aria-label={label} className="flex items-center" role="status">
-      <span className="sr-only">{label}</span>
-      <SkeletonBlock className={className} />
+    <div
+      aria-label={t("DashboardMarkets.treasury.positionBalanceSyncing")}
+      className="flex items-center"
+      role="status"
+    >
+      <RowBalanceRefreshing className={className} />
     </div>
   );
 }

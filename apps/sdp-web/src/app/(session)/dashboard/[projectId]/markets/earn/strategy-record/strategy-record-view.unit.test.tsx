@@ -984,7 +984,7 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
-    expect(screen.getByText("$1,214.42").textContent).toBe("$1,214.42");
+    expect(screen.getByText("$1,214.42")).toBeTruthy();
     expect(detail("Deposited").textContent).toBe("$1,210.00");
     expect(detail("Est. earnings").textContent).toBe("+$4.42");
     expect(screen.getByText("$1,203.92")).toBeTruthy();
@@ -1068,6 +1068,20 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText(/^−\$0\.50 est\. earnings since /)).toBeDefined();
     expect(screen.getByText("+$3.92 est. earnings.")).toBeDefined();
     expect(detail("Est. earnings").textContent).toBe("+$3.92");
+  });
+
+  it("words each refreshing wallet without a status region of its own", () => {
+    mocks.summary = summary({
+      balances: {
+        balancesRefreshing: true,
+        positions: [position(), position({ id: "position-2", custodyWalletId: "wallet-2" })],
+      },
+    });
+    renderRecord();
+    const wallets = screen.getByRole("heading", { name: "By wallet" }).closest("section");
+    if (!wallets) throw new Error("Expected the wallets");
+    expect(within(wallets).getAllByText("Updating balance…")).toHaveLength(2);
+    expect(within(wallets).queryByRole("status")).toBeNull();
   });
 
   it("holds the band while the feed reads again, then says a provider's settlement in words", () => {

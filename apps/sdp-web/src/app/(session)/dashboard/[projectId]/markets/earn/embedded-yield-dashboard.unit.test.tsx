@@ -248,7 +248,7 @@ describe("Earn Customers", () => {
     const plus = screen.getByRole("button", { name: /^Plus USDC/ });
     const core = screen.getByRole("button", { name: /^Core USDC/ });
     expect(plus.compareDocumentPosition(core) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(plus.textContent).toBe("Plus USDC1 wallet1 position$7.13");
+    expect(plus.textContent).toBe("Plus USDC1 wallet1 position$7.13 USDC");
     // A wallet names the strategy it holds the most in first.
     const cells = walletTable().getAllByRole("cell");
     expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
@@ -273,6 +273,16 @@ describe("Earn Customers", () => {
 
     expect(reading("Wallet holdings")).toBe("$13.04");
     expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$13.04");
+  });
+
+  it("names no token after a strategy's dollars when they add two stablecoins up", () => {
+    const summary = snapshot([
+      { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+    ]);
+    const { totalsByToken } = summary.totalsByStrategy[0];
+    totalsByToken.push({ ...totalsByToken[0], tokenMint: PYUSD, tokenValue: "7.13" });
+    renderDashboard(summary);
+    expect(screen.getByRole("button", { name: /^Core USDC/ }).textContent).toMatch(/\$13\.04$/);
   });
 
   it("states a non-dollar holding by its ticker and leaves it out of the dollar total", () => {
@@ -880,6 +890,40 @@ it.each([
   ).toContain(
     `Estimated lifetime earnings from SDP deposits are ${exact}, including closed positions.`
   );
+});
+
+it("writes an empty holding in its strategy's token, and a wallet's across them in dollars", () => {
+  const summary = closedSnapshot();
+  if (!summary.customerHistory) throw new Error("missing history");
+  summary.customerHistory.positions[1].tokenMint = EURC;
+  vi.spyOn(earnDashboardClient, "operations").mockResolvedValue({
+    operations: [],
+    nextCursor: null,
+  });
+  renderDashboard(summary);
+  fireEvent.click(screen.getByRole("radio", { name: "Closed" }));
+
+  expect(screen.getByRole("button", { name: /^Steakhouse/ }).textContent).toMatch(/\$0\.00 USDC$/);
+  const euro = expandStrategy("^Veda");
+  expect(euro.textContent).toMatch(/0\.00\u00a0EURC$/);
+  const panel = document.getElementById(euro.getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error("Missing strategy panel");
+  // The preview's column, and the line a phone reads in its place.
+  expect(within(panel).getAllByText(/0\.00 EURC/)).toHaveLength(2);
+  expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$0.00");
+
+  fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
+  const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
+  expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+    "Steakhouse1 wallet · 0 positions$0.00",
+    "Veda1 wallet · 0 positions0.00\u00a0EURC",
+  ]);
+
+  fireEvent.click(
+    walletTable().getByRole("button", { name: `customer_12345 (${SHARED_ADDRESS})` })
+  );
+  expect(reading("In strategies")).toBe("$0.00");
+  expect(screen.getByText(/^Veda/).closest("li")?.textContent).toBe("Veda · Closed0.00\u00a0EURC");
 });
 
 it("keeps partial exits, pending payouts and re-entry out of Closed", () => {

@@ -28,7 +28,7 @@ import { CustomerReference, type ReferenceState } from "./customer-reference";
 import { customerFigures, useCustomerStats } from "./customer-summary";
 import {
   buildCustomersPortfolio,
-  type CustomerHolding,
+  type CustomerStrategyRow,
   formatCustomerHolding,
 } from "./earn-customers-data";
 import { CustomerHoldingValue } from "./earn-customers-wallets";
@@ -236,18 +236,22 @@ export function CustomerDetail({
   );
   const strategies = new Map<
     string,
-    { name: string; holding: CustomerHolding; state: "active" | "closed" | "pending" }
+    Pick<CustomerStrategyRow, "name" | "tokenMint" | "holding"> & {
+      state: "active" | "closed" | "pending";
+    }
   >();
   for (const row of portfolio.strategies) {
     const wallet = row.wallets.find((item) => item.address === address);
     if (!wallet) continue;
-    strategies.set(row.id, { name: row.name, holding: wallet.holding, state: "active" });
+    const { name, tokenMint } = row;
+    strategies.set(row.id, { name, tokenMint, holding: wallet.holding, state: "active" });
   }
   for (const record of records) {
     const key = earnStrategyReferenceKey(record.provider, record.providerReference);
     if (!strategies.has(key))
       strategies.set(key, {
         name: record.label,
+        tokenMint: record.tokenMint,
         holding: [],
         state: record.pending ? "pending" : "closed",
       });
@@ -340,7 +344,7 @@ export function CustomerDetail({
                       )}{" "}
                       · {t(`DashboardMarkets.customers.${row.state}`)}
                     </span>
-                    <CustomerHoldingValue holding={row.holding} />
+                    <CustomerHoldingValue holding={row.holding} tokenMint={row.tokenMint} />
                   </li>
                 );
               })}

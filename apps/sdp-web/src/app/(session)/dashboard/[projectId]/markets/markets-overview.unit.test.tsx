@@ -322,11 +322,23 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Steakhouse USDCKamino · 6.2% APY$500.00",
-      "Gauntlet USDCKamino · 5.0% APY$250.00",
+      "Steakhouse USDCKamino · 6.2% APY$500.00 USDC",
+      "Gauntlet USDCKamino · 5.0% APY$250.00 USDC",
     ]);
+    expect(within(rows[0]).getByText("USDC").classList.contains("sr-only")).toBe(true);
     expect(hero.textContent).toContain("$500.00available");
     expect(hero.textContent).toContain("+$12.34est. earnings");
+  });
+
+  it("keeps a held token with no dollar price in its own units, as Strategies does", () => {
+    const tokenMint = requiredWellKnownMint("USDY", "mainnet-beta");
+    mocks.summary = summary({
+      balances: { positions: [position("yield", "vault_yield", { tokenMint, tokenValue: "12" })] },
+    });
+    renderOverview();
+    const row = within(within(heroSection()).getByRole("listitem"));
+    expect(row.getByText("12.00 USDY")).toBeDefined();
+    expect(row.getByText("No USD price")).toBeDefined();
   });
 
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {

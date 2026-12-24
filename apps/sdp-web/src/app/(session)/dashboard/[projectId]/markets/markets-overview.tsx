@@ -53,7 +53,6 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
   earnProviderLabel,
-  formatEarnAmount,
   formatProviderApy,
   formatUsd,
   tokenSymbol,
@@ -73,7 +72,7 @@ import {
   EarnSummaryStatLine,
   useNetEarningsStat,
 } from "./earn/earn-page-blocks";
-import { earnAmountLabel } from "./earn/earn-row-amount";
+import { earnAmountLabel, earnRowAmount } from "./earn/earn-row-amount";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
 import {
   type HoldingsAllocation,
@@ -193,9 +192,15 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
         </span>
         <span className="block truncate text-body text-secondary">{detail}</span>
       </span>
-      <span className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums wrap-anywhere">
-        {formatEarnAmount(row.value, { mint: row.tokenMint }, locale)}
-      </span>
+      <EarnRowAmount
+        amount={earnRowAmount(
+          row.value,
+          { mint: row.tokenMint },
+          { locale, markMint: row.tokenMint, t }
+        )}
+        className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums"
+        noteClassName="text-body"
+      />
     </>
   );
   if (row.strategyId === undefined) return <li className={MARKETS_HELD_ROW}>{content}</li>;

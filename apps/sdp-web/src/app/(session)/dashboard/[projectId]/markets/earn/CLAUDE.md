@@ -29,7 +29,9 @@ program creation and allocation configuration.
 Customers refreshes one project-scoped position summary from the tab row's
 read stamp, and `earn-customers-data.ts` derives the readings and both lists
 from it. A row's holding is its USD stablecoins as one dollar amount, then each
-other token's own ("$24,180.00, 12.00 USDY"). Wallet holdings and Breakdown
+other token's own ("$24,180.00, 12.00 USDY"). A row in one strategy passes its
+token: holding nothing is zero of it, and a screen reader hears it after dollars
+all in it. An empty wallet reads $0.00. Wallet holdings and Breakdown
 count the dollars alone, by one rule (`dollarTotal`), Held saying behind its (i)
 that other currencies are left out. A strategy in another currency gets no slice
 and states its amount. Only an unread dollar position withholds Held, and then
@@ -759,10 +761,11 @@ rate stays token to token.
   named beside it, or a total across several.
 - `formatTickerAmount`: `$24,180.00 USDC`. For a line where nothing else names
   the token: a review, a toast, Needs action, a customer's history.
-- `earnRowAmount`, drawn by `EarnRowAmount`: a table row beside a token mark.
-  The dollars stand alone where the mark draws their token, which only a screen
-  reader hears. Where the mark draws another, the token's name goes under them.
-  A token kept in its own units says No USD price there.
+- `earnRowAmount`, drawn by `EarnRowAmount`: a row beside a token mark, in a
+  table or the overview's hero. The dollars stand alone where the mark draws
+  their token, which only a screen reader hears. Where the mark draws another,
+  the token's name goes under them. A token kept in its own units says No USD
+  price there.
 - `formatEarnings`: signed, `≈$0.00` for a change under a cent, with its sign
   and every digit in the hint.
 

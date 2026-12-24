@@ -30,8 +30,8 @@ import {
   formatProviderApy,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
-  BalanceRefreshing,
   EarnRowAmount,
+  RowBalanceRefreshing,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { earnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
@@ -298,7 +298,7 @@ function HoldingsStrategyRowView({
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
         {holdingsLoading ? (
-          <BalanceRefreshing className="ml-auto h-3.5 w-16" />
+          <RowBalanceRefreshing className="ml-auto h-3.5 w-16" />
         ) : (
           <StrategyHolding markMint={asset?.mint} position={position} />
         )}

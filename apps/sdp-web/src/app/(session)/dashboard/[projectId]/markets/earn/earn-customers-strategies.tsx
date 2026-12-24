@@ -107,6 +107,7 @@ function StrategyWalletPreview({
                 <CustomerHoldingValue
                   className="hidden text-right @2xl:block @2xl:pe-7"
                   holding={holding}
+                  tokenMint={row.tokenMint}
                 />
                 <span className="text-meta text-secondary tabular-nums @2xl:hidden">
                   {holding === undefined ? (
@@ -115,7 +116,7 @@ function StrategyWalletPreview({
                     </span>
                   ) : (
                     t("DashboardMarkets.customers.walletValue", {
-                      value: formatCustomerHolding(holding, locale),
+                      value: formatCustomerHolding(holding, locale, row.tokenMint),
                     })
                   )}
                 </span>
@@ -202,7 +203,11 @@ function CustomerStrategy({
             />
           </span>
         </span>
-        <CustomerHoldingValue className="shrink-0 font-medium" holding={row.holding} />
+        <CustomerHoldingValue
+          className="shrink-0 font-medium"
+          holding={row.holding}
+          tokenMint={row.tokenMint}
+        />
         <ChevronDownIcon
           aria-hidden="true"
           className={cn(
@@ -251,7 +256,7 @@ export function CustomersByStrategy({
       name: row.name,
       dollars: row.dollars,
       note: earnDetailLine([counts.wallets(row.walletCount), counts.positions(row.positionCount)]),
-      absent: row.holding && formatCustomerHolding(row.holding, locale),
+      absent: row.holding && formatCustomerHolding(row.holding, locale, row.tokenMint),
     })
   );
   const byId = useMemo(

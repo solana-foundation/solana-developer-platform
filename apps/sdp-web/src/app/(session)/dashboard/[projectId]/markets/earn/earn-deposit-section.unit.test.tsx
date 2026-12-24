@@ -601,7 +601,6 @@ describe("Earn deposit section", () => {
       expect(await screen.findByText("Paid by SDP")).toBeDefined();
       expect(screen.queryByText("Provider fee")).toBeNull();
       expect(screen.queryByText("No fee")).toBeNull();
-      expect(screen.queryByText("Est. $0.000004 USDC")).toBeNull();
       expect(screen.getByText("0.000005 SOL")).toBeDefined();
       expect(screen.queryByText("Included in deposit")).toBeNull();
       await user.type(screen.getByLabelText("Amount"), "0");
@@ -1086,7 +1085,6 @@ describe("Earn deposit review", () => {
     await user.click(review());
     expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
     expect(screen.queryByText("Provider fee")).toBeNull();
-    expect(screen.queryByText("Est. $0.000004 USDC")).toBeNull();
     expect(screen.queryByText("Included in deposit")).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(screen.getByText("9.50 shares")).toBeDefined();

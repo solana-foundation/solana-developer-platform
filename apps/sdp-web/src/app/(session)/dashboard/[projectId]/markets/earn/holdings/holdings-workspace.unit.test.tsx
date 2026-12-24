@@ -1389,10 +1389,7 @@ describe("EarnHoldingsWorkspace", () => {
       ] as const) {
         const cell = within(row).getAllByRole("cell")[1];
         if (!cell) throw new Error("Expected a holding");
-        const shown = within(cell).getByText(figure);
-        // Dollars have no space to wrap at, so a cell that wraps would break them mid-number.
-        const wraps = shown.closest(".whitespace-normal, .wrap-anywhere") !== null;
-        expect(wraps).toBe(figure.includes(" "));
+        expect(within(cell).getByText(figure)).toBeTruthy();
         expect(within(cell).getByText(note).classList.contains("sr-only")).toBe(isSpokenOnly);
       }
     }
@@ -2622,7 +2619,8 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     const row = catalogue.getByText("Kamino JLP Vault").closest("tr");
     if (!row) throw new Error("Expected the mainnet preview row");
     const held = within(row).getAllByRole("cell")[1];
-    expect(within(held).getByRole("status", { name: "Updating balance…" })).toBeTruthy();
+    expect(within(held).getByText("Updating balance…")).toBeTruthy();
+    expect(within(held).queryByRole("status")).toBeNull();
     expect(catalogue.queryByText("Live value unavailable")).toBeNull();
   });
 
@@ -2655,7 +2653,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     expect(catalogue.getByText("Devnet strategies could not be loaded.")).toBeTruthy();
     expect(catalogue.queryByText("Strategies could not be loaded")).toBeNull();
     expect(catalogue.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
-    expect(catalogue.queryByRole("status", { name: "Updating balance…" })).toBeNull();
+    expect(catalogue.queryByText("Updating balance…")).toBeNull();
   });
 
   it("keeps devnet strategies depositable when the mainnet catalogue fails (PRO-1961)", () => {

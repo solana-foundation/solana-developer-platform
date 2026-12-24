@@ -1,9 +1,9 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { knownWireDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
-import { formatEarnAmounts, formatUsd } from "./earn-format";
+import { formatEarnAmounts } from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
-import { sumByUnit } from "./earn-unit";
+import { type EarnUnitTotal, sumByUnit } from "./earn-unit";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 
 /** Part of what a row holds, in its deposit token. */
@@ -238,10 +238,17 @@ export function buildCustomersPortfolio(summary: EarnCorePositionSummary) {
  *
  * @param holding - What the row holds.
  * @param locale - The viewer's locale.
- * @returns The holding as it reads, $0.00 when it holds nothing.
+ * @param tokenMint - The strategy's token, for a row in one strategy.
+ * @returns The holding as it reads. Holding nothing is zero of the strategy's token, or $0.00 for a
+ *   wallet across strategies.
  */
-export function formatCustomerHolding(holding: readonly CustomerAmount[], locale: string): string {
-  return formatEarnAmounts(sumByUnit(holding), locale) || formatUsd("0", locale);
+export function formatCustomerHolding(
+  holding: readonly CustomerAmount[],
+  locale: string,
+  tokenMint?: string
+): string {
+  const nothing: EarnUnitTotal = { unit: tokenMint ? { mint: tokenMint } : "USD", value: "0" };
+  return formatEarnAmounts(holding.length > 0 ? sumByUnit(holding) : [nothing], locale);
 }
 
 export type CustomerView = "active" | "closed" | "all";

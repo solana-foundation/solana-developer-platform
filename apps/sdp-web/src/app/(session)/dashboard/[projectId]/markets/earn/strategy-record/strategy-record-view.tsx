@@ -49,6 +49,7 @@ import {
 import {
   BalanceRefreshing,
   EarnVerb,
+  RowBalanceRefreshing,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { canCancelWithdrawal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
@@ -1275,8 +1276,8 @@ const HERO_FIGURE =
   "flex min-h-11 items-center text-amount font-medium text-primary tabular-nums wrap-anywhere";
 const POSITION_AMOUNT = "min-w-0 tabular-nums wrap-anywhere";
 
-/** Why an amount reads no figure: a value with no mint to name it cannot be read. */
-function mintlessFigure(
+/** Why an amount reads no figure: a value with no unit to count it in cannot be read. */
+function unitlessFigure(
   figure: RecordFigure<string>
 ): Exclude<RecordFigure<string>, { kind: "value" }> {
   return figure.kind === "value" ? { kind: "unread" } : figure;
@@ -1319,7 +1320,7 @@ function PositionValueFigure({
   if (figure.kind !== "value" || unit === undefined) {
     return (
       <div className="flex h-11 items-center text-quote">
-        <MissingFigure figure={mintlessFigure(figure)} refreshingClassName="h-9 w-56 max-w-full" />
+        <MissingFigure figure={unitlessFigure(figure)} refreshingClassName="h-9 w-56 max-w-full" />
       </div>
     );
   }
@@ -1360,7 +1361,7 @@ function EarnedFact({ position }: { position: StrategyRecordPosition }) {
       {earnings ? (
         <span className={POSITION_AMOUNT}>{earnings.display}</span>
       ) : (
-        <MissingFigure figure={mintlessFigure(figure)} />
+        <MissingFigure figure={unitlessFigure(figure)} />
       )}
     </RecordFact>
   );
@@ -1376,7 +1377,7 @@ function DepositedFact({ position }: { position: StrategyRecordPosition }) {
       {figure.kind === "value" && unit !== undefined ? (
         <span className={POSITION_AMOUNT}>{formatEarnAmount(figure.value, unit, locale)}</span>
       ) : (
-        <MissingFigure figure={mintlessFigure(figure)} />
+        <MissingFigure figure={unitlessFigure(figure)} />
       )}
     </RecordFact>
   );
@@ -1466,8 +1467,9 @@ function StrategyRecordApyBlock({
 
 function WalletValue({ value, unit }: Pick<StrategyRecordPosition, "value" | "unit">) {
   const locale = useLocale();
+  if (value.kind === "pending") return <RowBalanceRefreshing className="h-3.5 w-20" />;
   if (value.kind !== "value" || unit === undefined) {
-    return <MissingFigure figure={mintlessFigure(value)} />;
+    return <MissingFigure figure={unitlessFigure(value)} />;
   }
   return formatEarnAmount(value.value, unit, locale);
 }
