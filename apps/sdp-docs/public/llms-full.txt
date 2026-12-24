@@ -37350,7 +37350,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           Tolerance in basis points applied when you omit `slippageBps`. `null` sets no payout minimum unless you send `slippageBps`.
 
-      - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet-beta`
+      - **`hostCluster`** · `string` · required · one of `devnet`, `mainnet`
 
         The cluster the strategy runs on.
 

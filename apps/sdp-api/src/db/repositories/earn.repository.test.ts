@@ -261,7 +261,7 @@ describe("EarnRepository (postgres)", () => {
   });
 
   describe("stored cluster ids across the mainnet rename", () => {
-    it("stores a mainnet-beta write as mainnet (0334) and reads it back", async () => {
+    it("stores mainnet and rewrites seeded mainnet-beta rows (0334)", async () => {
       const db = getDb(env);
       const input = strategyInput({
         provider: "kamino",

@@ -1,5 +1,5 @@
 import { EARN_SWAP_SOURCE_TOKEN_SYMBOLS } from "@sdp/types/earn";
-import { LEGACY_MAINNET_CLUSTER, SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
+import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { z } from "zod";
 import { withOpenApi } from "@/openapi/schemas/base";
@@ -91,13 +91,8 @@ export const earnDiscoveryQuerySchema = earnDiscoveryQueryObject.refine(
  */
 export const earnDashboardDiscoveryQuerySchema = earnDiscoveryQueryObject
   .extend({
-    // The legacy `mainnet-beta` reads as `mainnet` for one release, while a dashboard built
-    // before the rename still sends it. It is left out of the documented values.
     cluster: z
-      .preprocess(
-        (value) => (value === LEGACY_MAINNET_CLUSTER ? "mainnet" : value),
-        z.enum(SOLANA_CLUSTERS)
-      )
+      .enum(SOLANA_CLUSTERS)
       .describe(
         "Dashboard sessions only. Reads this cluster's curated shelf instead of the project's own."
       )

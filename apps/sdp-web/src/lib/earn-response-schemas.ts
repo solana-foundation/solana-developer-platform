@@ -8,7 +8,7 @@ import type {
 import { customerHistorySchema } from "@sdp/types/earn-core";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
-import { solanaClusterSchema } from "@sdp/types/solana-cluster-schema";
+import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
 const slippage = z.object({ quoteRequired: z.literal(true), defaultToleranceBps: z.number() });
@@ -143,7 +143,7 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       status: z.enum(["active", "paused", "deprecated"]),
       depositSlippage: slippage.nullable(),
       withdrawalSlippage: withdrawalSlippage.nullable(),
-      hostCluster: solanaClusterSchema,
+      hostCluster: z.enum(SOLANA_CLUSTERS),
       fundable: z.boolean(),
       feeSponsored: z.boolean(),
       createdAt: z.string(),
