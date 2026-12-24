@@ -73,6 +73,14 @@ statuses and missing hashes stay pending. `Failed`, `Order Failed`,
 payout. The write-scoped `fetch-hash` endpoint remains an operator action if
 automatic hash population stalls.
 
+Never settle an order from a Solana credit alone. A share mint or payout names
+no source payment, so an equal purchase made outside SDP looks the same. The
+[onboarding guide](../../docs/architecture/wisdomtree-onboarding.md#orders-connect-doesnt-show)
+has the decision and its evidence. `settlement.ts` reports a 403 or 404 from the
+order lookup as a `not_visible` observation; a failed login throws instead. On a
+404 more than a day after source finality, the shared reconciler marks the order
+unreported and checks it hourly. A 403 never does that.
+
 The candidate names the owner's fund or USDC ATA and the Token-2022 or SPL
 Token program. Its reported output (`token_amount` for Purchase, `net_value`
 for Sale) is a conservative cross-check, not ledger evidence: missing values

@@ -47,6 +47,7 @@ See the [deposit checks](#deposit-boundary-and-request-budget) for the exact
 rules.
 
 [audit]: https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/
+[by-hash]: https://docs.wisdomtreeconnect.com/connect/orders/by-hash
 [freeze]: https://solana.com/developers/docs/tokens/basics/freeze-account
 [on-receipt]: https://docs.wisdomtreeconnect.com/connect/orders/on-receipt
 [webhooks]: https://docs.wisdomtreeconnect.com/guides/webhooks.md
@@ -70,15 +71,54 @@ key covers:
   A 403 or 404 leaves settlement pending. Verify both a purchase and a
   redemption.
 
-**Before launch**, decide how SDP settles a deposit from a wallet registered
-under another Connect organization. Connect shows an order only to the
-organization the paying wallet belongs to. For any other wallet SDP gets a
-404, and the operation stays `settling` even after the shares arrive. Either
-register those wallets under SDP's organization, or confirm delivery from the
-finalized WTGXX credit on Solana.
+#### Orders Connect doesn't show
 
-Also before launch:
+Connect [shows an order][by-hash] only to the organization that registered the
+paying wallet and to a Moderator-Gateway with that organization as a client.
+In production SDP is neither. WisdomTree told us the customer's business
+contracts with it directly and would be the gateway, not SDP. So SDP's own login
+gets a 404 for every customer order, and the operation stays `settling` even
+after the shares arrive. The shares still count in the position and can be
+redeemed, but its earnings stay blank until the order completes.
 
+SDP leaves these orders open because Solana alone can't prove which order a
+delivery belongs to. A WTGXX credit names the wallet and the amount, never the
+payment. An equal purchase made outside SDP looks the same, so a stuck payment
+could read as delivered. Of the 19 WTGXX purchases on mainnet through
+2026-12-17, we could trace only 12 to a payment from the receiving wallet.
+Redemption payouts carry no reference either.
+
+If Connect answers 404 more than a day after the payment finalizes, SDP marks
+the order unreported. One such answer is enough, even if Connect showed the
+order before:
+
+- The operation says it is waiting for the provider to report the order.
+- SDP checks it hourly instead of every minute: 24 Connect requests a day
+  instead of 1,440, and still no Solana reads.
+- [Worker health](../ops/earn-worker-health.md) counts it in
+  `provider_unreported`, not as an overdue delivery.
+
+The mark settles nothing. Any other answer about the order clears it, and once
+Connect shows the order, its status decides as usual. A 403 or a failed login
+never sets the mark, because that is SDP's own access failing.
+
+**Before launch:**
+
+- Give SDP a way to see each customer's orders, with that customer's agreement.
+  Until it has one, every order ends up unreported. Ask WisdomTree which of
+  these it supports:
+  - **A webhook.** The customer adds an SDP receiver to its own Connect
+    organization, and WisdomTree [signs the order events][webhooks] it sends
+    there. A settled event carries the payment and delivery hashes SDP matches
+    on. SDP would have to build the receiver.
+  - **Read access.** WisdomTree lets SDP's login read that customer's orders.
+    The lookup SDP already has would then work as it is.
+- Confirm that SDP can have an ordinary Connect login without being a gateway,
+  and that the login reports `can_trade` for WTGXX. Deposits and redemptions
+  need it to look up the payment address, and the catalogue drops a fund it
+  can't trade.
+- Check that the sdp-infra alert on `provider_unreported` is on. Someone has to
+  ask WisdomTree about each order it counts.
 - Verify the onboarding URL and wallet approval in each environment. The
   [Connect client](../../packages/sdp-earn/src/providers/wisdomtree/connect.ts)
   uses `grant_type=password` and requests `read write`, because the onboarding
@@ -109,12 +149,12 @@ The dashboard flow below requires WTGXX in the production project.
 Deposits don't need this link. It maps an SDP counterparty and its wallet to
 the Connect customer that owns them, so the
 [onboarding API](#existing-sdp-onboarding-api) can read that customer's status.
-You can prepare it before WTGXX is offered. Hosted runner setup and end-to-end
-validation are pending. The bundled API command requires an approved hosted
-runner with production SDP Postgres, the audit ledger's Redis checkpoint,
-managed mainnet RPC and the production `WISDOMTREE_API_KEY` for the assigned
-Connect Moderator. Apply the Earn onboarding migrations (`0213` and `0214`) to
-the target database.
+Like that API, it needs a Moderator login, so it can't run in production today.
+Hosted runner setup and end-to-end validation are also pending. The bundled API
+command requires an approved hosted runner with production SDP Postgres, the
+audit ledger's Redis checkpoint, managed mainnet RPC and the production
+`WISDOMTREE_API_KEY` for the assigned Connect Moderator. Apply the Earn
+onboarding migrations (`0213` and `0214`) to the target database.
 
 1. From the SDP records, take the production project ID (`$project`), its owning
    organization ID (`$org`) and the existing active business counterparty ID
@@ -161,6 +201,10 @@ returns `replayed: true`.
   before retrying. The linked records commit only with the audit entry.
 
 ## Existing SDP onboarding API
+
+SDP [won't be a Moderator](#orders-connect-doesnt-show), so this API has no
+production login to run on. Customers onboard with WisdomTree directly, as in
+the [launch flow](#launch-flow).
 
 Earn uses WisdomTree Connect **Moderator credentials**, separately for sandbox
 and production. An SDP customer is an existing project-scoped **counterparty**.

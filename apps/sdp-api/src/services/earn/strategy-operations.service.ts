@@ -2,11 +2,14 @@ import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   EARN_VAULT_WITHDRAWAL_CANCELLABLE_STATUS,
-  type EarnMovementStatus,
   type EarnVaultWithdrawalRequestStatus,
 } from "@sdp/types/earn";
 import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
-import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
+import {
+  type EarnProviderReportStatus,
+  providerReportStatusFromData,
+  providerSettlementHoldFromData,
+} from "@sdp/types/earn-provider-orders";
 import type {
   Operation,
   OperationProposalBinding,
@@ -92,11 +95,16 @@ export function isTerminalOperation(operation: Operation): boolean {
 
 const CONFIRMATION = "Waiting for transaction confirmation";
 const SETTLEMENT = "Waiting for provider settlement";
+/** What an open provider order waits for, by its report status. */
+const PROVIDER_WAITS = {
+  expected: SETTLEMENT,
+  unreported: "Waiting for the provider to report this order",
+} as const satisfies Record<EarnProviderReportStatus, string>;
 
 /** What submitted work's evidence reports, and what a caller waits for until it is final. */
 interface ObservedProgress {
   status: OperationStatus;
-  waitingFor: typeof CONFIRMATION | typeof SETTLEMENT | null;
+  waitingFor: typeof CONFIRMATION | (typeof PROVIDER_WAITS)[EarnProviderReportStatus] | null;
 }
 
 /** What a provider withdrawal request's lifecycle says about its operation. */
@@ -131,8 +139,8 @@ function queuedRequestProgress(
 }
 
 /** What an operation's vault movement says about it; operations never record custodial ones. */
-function movementProgress(movement: EarnMovementStatus, chainFinalized: boolean): ObservedProgress {
-  switch (movement) {
+function movementProgress(movement: EarnMovementRow): ObservedProgress {
+  switch (movement.status) {
     case "failed":
       return { status: "failed", waitingFor: null };
     case "finalized":
@@ -140,9 +148,12 @@ function movementProgress(movement: EarnMovementStatus, chainFinalized: boolean)
     case "requested":
     case "submitted":
     case "confirmed":
-      return chainFinalized
-        ? { status: "settling", waitingFor: SETTLEMENT }
-        : { status: "submitted", waitingFor: CONFIRMATION };
+      if (movement.chain_finalized_at === null)
+        return { status: "submitted", waitingFor: CONFIRMATION };
+      return {
+        status: "settling",
+        waitingFor: PROVIDER_WAITS[providerReportStatusFromData(movement.provider_data)],
+      };
     case "processing":
     case "pending_approval":
     case "completed":
@@ -150,7 +161,7 @@ function movementProgress(movement: EarnMovementStatus, chainFinalized: boolean)
     case "cancelled":
       throw internalError("Operation movement is not a vault transaction");
     default: {
-      const unknownStatus: never = movement;
+      const unknownStatus: never = movement.status;
       throw internalError(`Unknown movement status: ${unknownStatus}`);
     }
   }
@@ -385,7 +396,7 @@ function projectMovementOperation(
   const strategyId =
     position.strategy_id ??
     (operation.intent.kind === "earn.deposit" ? operation.intent.strategyId : undefined);
-  const progress = movementProgress(movement.status, movement.chain_finalized_at !== null);
+  const progress = movementProgress(movement);
   const { status } = progress;
   const hold = providerSettlementHoldFromData(movement.provider_data);
   const movementError: Operation["error"] =
