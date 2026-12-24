@@ -10,8 +10,10 @@ import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-propos
 import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
   JUPITER_LEND_MARKETS,
+  JUPITER_LEND_USDC,
   JUPITER_LEND_USDT,
 } from "@sdp/types/jupiter-lend-programs";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import {
   type AccountInfo,
   Connection,
@@ -738,6 +740,132 @@ describe("USDT SDK coupling", () => {
       requests = [];
       await withdrawal(owner);
       expect(requestCounts()).toEqual({ catalogue: 0, getAccountInfo: 1 });
+    });
+  });
+});
+
+describe("multi-owner position read, real SDK", () => {
+  const foreign = new PublicKey("11111111111111111111111111111118");
+  const holding = (owner: PublicKey, providerReference: string = market.assetMint) => ({
+    owner: owner.toBase58(),
+    providerReference,
+  });
+  const readForOwners = (holdings: Array<{ owner: string; providerReference: string }>) =>
+    client().readVaultPositionsForOwners(runtime, { holdings });
+
+  beforeAll(() => {
+    // This owner's jlUSDT slot holds a token account for the asset mint.
+    chain.set(ata(foreign, SHARE).toBase58(), {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccount(ASSET, foreign, 5n),
+    });
+  });
+
+  it("reads four owners of one market in one account request and one set of market reads", async () => {
+    const owners = [holder, ...others, newcomer];
+    await readForOwners(owners.map((owner) => holding(owner)));
+    expect(requestCounts()).toEqual({
+      catalogue: 1,
+      getMultipleAccounts: 1,
+      getAccountInfo: 4,
+      getTokenSupply: 2,
+    });
+    expect(requests.find((request) => request.method === "getMultipleAccounts")?.params[0]).toEqual(
+      owners.map((owner) => ata(owner, SHARE).toBase58())
+    );
+  });
+
+  it("reads each market's accounting once however many owners hold it", async () => {
+    await readForOwners([
+      holding(holder),
+      holding(holder, JUPITER_LEND_USDC.assetMint),
+      ...others.map((owner) => holding(owner)),
+      ...others.map((owner) => holding(owner, JUPITER_LEND_USDC.assetMint)),
+    ]);
+    expect(requestCounts()).toEqual({
+      catalogue: 1,
+      getMultipleAccounts: 1,
+      getAccountInfo: 8,
+      getTokenSupply: 4,
+    });
+  });
+
+  it("reads no accounting for a market whose owners all hold zero shares", async () => {
+    await readForOwners([holding(newcomer), holding(holder, JUPITER_LEND_USDC.assetMint)]);
+    expect(requestCounts()).toEqual({
+      catalogue: 1,
+      getMultipleAccounts: 1,
+      getAccountInfo: 4,
+      getTokenSupply: 2,
+    });
+    expect(requests.map((request) => request.params[0])).not.toContain(
+      lendingAccount(ASSET, SHARE).toBase58()
+    );
+  });
+
+  it("answers each owner exactly as the single-owner read does", async () => {
+    const holdings = [
+      holding(holder),
+      holding(holder, JUPITER_LEND_USDC.assetMint),
+      ...others.map((owner) => holding(owner, JUPITER_LEND_USDC.assetMint)),
+      holding(newcomer),
+    ];
+    const read = await readForOwners(holdings);
+    const single = await Promise.all(
+      holdings.map(({ owner, providerReference }) =>
+        client().readVaultPositions(runtime, { owner, providerReferences: [providerReference] })
+      )
+    );
+    expect(read).toEqual({ snapshots: single.flat(), failures: [] });
+    expect(read.snapshots.at(-1)).toEqual({
+      providerReference: market.assetMint,
+      owner: newcomer.toBase58(),
+      cluster: "mainnet-beta",
+      shares: "0",
+      withdrawableShares: "0",
+      tokenValue: "0",
+      tokenMint: market.assetMint,
+      shareMint: market.shareMint,
+    });
+  });
+
+  it("rejects only an unknown market or an unreadable share account", async () => {
+    const read = await readForOwners([
+      holding(holder),
+      holding(holder, SOL_MINT),
+      holding(foreign),
+      holding(newcomer, JUPITER_LEND_USDC.assetMint),
+    ]);
+    expect(
+      read.snapshots.map(({ owner, providerReference, shares }) => [
+        owner,
+        providerReference,
+        shares,
+      ])
+    ).toEqual([
+      [holder.toBase58(), market.assetMint, "1234.56789"],
+      [newcomer.toBase58(), JUPITER_LEND_USDC.assetMint, "0"],
+    ]);
+    expect(read.failures).toEqual([
+      {
+        owner: holder.toBase58(),
+        providerReference: SOL_MINT,
+        cause: expect.objectContaining({ code: "BAD_REQUEST" }),
+      },
+      {
+        owner: foreign.toBase58(),
+        providerReference: market.assetMint,
+        cause: expect.objectContaining({ code: "VAULT_UNREADABLE" }),
+      },
+    ]);
+  });
+
+  it("throws VAULT_UNREADABLE when no holding can be read", async () => {
+    await expect(
+      readForOwners([holding(foreign), holding(holder, SOL_MINT)])
+    ).rejects.toMatchObject({
+      code: "VAULT_UNREADABLE",
+      message: "Could not read any of 2 requested Jupiter Lend positions",
     });
   });
 });
