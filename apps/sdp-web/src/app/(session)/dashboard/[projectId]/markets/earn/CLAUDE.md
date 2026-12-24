@@ -30,20 +30,20 @@ Customers refreshes one project-scoped position summary from the tab row's read
 stamp, and `earn-customers-data.ts` derives the readings and both lists from it.
 A row's holding is its USD stablecoins as one dollar amount, then each other
 token's own ("$24,180.00, 12.00 USDY"). A row in one strategy draws its token's
-mark and passes the token: holding nothing is zero of it, and a screen reader
-hears it after dollars all in it. An empty wallet reads $0.00. Wallet holdings
-and Breakdown count the dollars alone, by one rule (`dollarTotal`), Held saying
-behind its (i) that other currencies are left out. A strategy in another
-currency gets no slice and states its amount. Only an unread dollar position
-withholds Held, and then Breakdown draws no ring, since a share of what was read
-is a share of a short total: every strategy states its amount. Rows sort largest
-first, unread last: by the dollar part, then by what they hold in other
-currencies, and a wallet lists its strategies by its own holding in each the
-same way. By wallet groups `totalsByStrategy[].positions` by `ownerAddress`; its
-strategy filter keeps a wallet that holds the strategy at all. Unread positions
-still count, and a total that includes one reads Could not read, never a short
-sum. An open strategy lists its five largest wallets: Show all filters By wallet
-to it, and Open the strategy links to its record.
+mark, so its amount follows `earnRowAmount`, and holding nothing is zero of that
+token. An empty wallet reads $0.00. Wallet holdings and Breakdown count the
+dollars alone, by one rule (`dollarTotal`), Held saying behind its (i) that
+other currencies are left out. A strategy in another currency gets no slice and
+states its amount. Only an unread dollar position withholds Held, and then
+Breakdown draws no ring, since a share of what was read is a share of a short
+total: every strategy states its amount. Rows sort largest first, unread last:
+by the dollar part, then by what they hold in other currencies, and a wallet
+lists its strategies by its own holding in each the same way. By wallet groups
+`totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
+wallet that holds the strategy at all. Unread positions still count, and a total
+that includes one reads Could not read, never a short sum. An open strategy
+lists its five largest wallets: Show all filters By wallet to it, and Open the
+strategy links to its record.
 
 Deposits, withdrawals and fees (`customer-totals.tsx`) is the one block with a
 read of its own (`useEarnCustomerTotals`, database only), keyed by its days, so

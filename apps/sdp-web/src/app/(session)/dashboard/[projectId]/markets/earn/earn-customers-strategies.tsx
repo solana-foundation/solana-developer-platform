@@ -12,18 +12,14 @@ import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { earnStrategyHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import {
-  type CustomerStrategyRow,
-  customerHoldingAmount,
-  formatCustomerHolding,
-} from "./earn-customers-data";
+import { type CustomerStrategyRow, customerHoldingAmount } from "./earn-customers-data";
 import {
   CustomerHoldingValue,
   CustomerWalletAddress,
   useCustomerCounts,
 } from "./earn-customers-wallets";
 import { earnDetailLine } from "./earn-format";
-import { type EarnAmountDisplay, earnAmountLabel } from "./earn-row-amount";
+import { type EarnAmountDisplay, earnAmountLabel, earnAmountNote } from "./earn-row-amount";
 import { earnMintAsset, earnStrategyReferenceKey } from "./earn-strategy";
 import type { EarnBreakdownItem } from "./earn-value-breakdown";
 import { EarnValueBreakdown } from "./earn-value-breakdown-view";
@@ -65,14 +61,18 @@ function OpenStrategy({
   );
 }
 
-/** A wallet's amount in words, where the list is too narrow for a value column: "$5.91 value". */
-function WalletValue({ amount }: { amount: EarnAmountDisplay }) {
+/**
+ * A wallet's amount in words, where the list is too narrow for a value column: "$5.91 value", then
+ * its note, "4.00 EURC value · No USD price".
+ */
+function WalletValue({ amount: { figure, note, spokenNote } }: { amount: EarnAmountDisplay }) {
   const t = useTranslations();
-  const inWords = (value: string) => t("DashboardMarkets.customers.walletValue", { value });
+  const inWords = (value: string) =>
+    earnAmountNote(t("DashboardMarkets.customers.walletValue", { value }), note);
   return (
     <>
-      <span aria-hidden="true">{inWords(amount.figure)}</span>
-      <span className="sr-only">{inWords(earnAmountLabel(amount))}</span>
+      <span aria-hidden="true">{inWords(figure)}</span>
+      <span className="sr-only">{inWords(earnAmountLabel({ figure, spokenNote }))}</span>
     </>
   );
 }
@@ -122,7 +122,7 @@ function StrategyWalletPreview({
               >
                 <CustomerWalletAddress address={address} reference={reference} />
                 <CustomerHoldingValue
-                  className="hidden text-right @2xl:block @2xl:pe-7"
+                  className="hidden text-right @2xl:flex @2xl:pe-7"
                   holding={holding}
                   tokenMint={row.tokenMint}
                 />
@@ -132,7 +132,13 @@ function StrategyWalletPreview({
                       {t("DashboardMarkets.customers.couldNotRead")}
                     </span>
                   ) : (
-                    <WalletValue amount={customerHoldingAmount(holding, locale, row.tokenMint)} />
+                    <WalletValue
+                      amount={customerHoldingAmount(holding, {
+                        locale,
+                        markMint: row.tokenMint,
+                        t,
+                      })}
+                    />
                   )}
                 </span>
                 {holding === undefined ? (
@@ -271,7 +277,9 @@ export function CustomersByStrategy({
       name: row.name,
       dollars: row.dollars,
       note: earnDetailLine([counts.wallets(row.walletCount), counts.positions(row.positionCount)]),
-      absent: row.holding && formatCustomerHolding(row.holding, locale, row.tokenMint),
+      absent:
+        row.holding &&
+        customerHoldingAmount(row.holding, { locale, markMint: row.tokenMint, t }).figure,
     })
   );
   const byId = useMemo(

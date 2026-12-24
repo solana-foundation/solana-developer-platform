@@ -27,6 +27,7 @@ import {
   type CustomerWalletRow,
   customerHoldingAmount,
 } from "./earn-customers-data";
+import { EarnRowAmount } from "./earn-page-blocks";
 import { EARN_TABLE } from "./earn-table-layout";
 import {
   CUSTOMER_TABLE_FRAME,
@@ -147,7 +148,7 @@ export function CustomerWalletAddress({
 
 /**
  * What a row holds, or `Could not read` in the quiet ink while a position in it is unread. A row in
- * one strategy passes that strategy's token, which a screen reader hears after dollars all in it.
+ * one strategy passes the token its mark shows (`customerHoldingAmount`).
  */
 export function CustomerHoldingValue({
   holding,
@@ -167,12 +168,12 @@ export function CustomerHoldingValue({
       </span>
     );
   }
-  const { figure, spokenNote } = customerHoldingAmount(holding, locale, tokenMint);
   return (
-    <span className={cn("tabular-nums", className)}>
-      {figure}
-      {spokenNote ? <span className="sr-only"> {spokenNote}</span> : null}
-    </span>
+    <EarnRowAmount
+      amount={customerHoldingAmount(holding, { locale, markMint: tokenMint, t })}
+      className={cn("tabular-nums", className)}
+      noteClassName="font-normal text-xs"
+    />
   );
 }
 

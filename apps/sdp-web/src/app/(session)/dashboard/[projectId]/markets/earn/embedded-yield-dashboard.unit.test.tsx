@@ -292,6 +292,32 @@ describe("Earn Customers", () => {
     expect(screen.getByRole("button", { name: /^Core USDC/ }).textContent).toMatch(/\$13\.04$/);
   });
 
+  it("names a wallet's stablecoin where its strategy's mark draws another", () => {
+    const summary = snapshot([
+      {
+        ref: "core",
+        label: "Core USDC",
+        wallets: [
+          { address: SHARED_ADDRESS, value: "7.13" },
+          { address: SECOND_ADDRESS, value: "5.91" },
+        ],
+      },
+    ]);
+    const other = summary.totalsByStrategy[0].positions?.[1];
+    if (!other) throw new Error("missing position");
+    other.tokenMint = PYUSD;
+    renderDashboard(summary);
+
+    const wallets = within(strategyPanel(expandStrategy("^Core USDC")));
+    const column = (figure: string) => wallets.getByText(figure).parentElement?.textContent;
+    expect(column("$7.13")).toBe("$7.13 USDC");
+    expect(column("$5.91")).toBe("$5.91PYUSD");
+    // The line a phone shows in the column's place, then what it speaks.
+    expect(wallets.getByText("$7.13 value")).toBeTruthy();
+    expect(wallets.getByText("$7.13 USDC value")).toBeTruthy();
+    expect(wallets.getAllByText("$5.91 value · PYUSD")).toHaveLength(2);
+  });
+
   it("states a non-dollar holding by its ticker and leaves it out of the dollar total", () => {
     renderDashboard(
       snapshot([
@@ -308,7 +334,7 @@ describe("Earn Customers", () => {
     expect(reading("Wallet holdings")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
-      "Euro Yield1 wallet1 position<0.01\u00a0EURC"
+      "Euro Yield1 wallet1 position<0.01 EURCNo\u00a0USD\u00a0price"
     );
     expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$5.91, <0.01\u00a0EURC");
 
@@ -316,7 +342,7 @@ describe("Earn Customers", () => {
     const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
     expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
       "Core USDC1 wallet · 1 position$5.91100.0%",
-      "Euro Yield1 wallet · 1 position<0.01\u00a0EURC",
+      "Euro Yield1 wallet · 1 position<0.01 EURC",
     ]);
     // The ring's total is Wallet holdings: its center and Core's row.
     expect(legend.getAllByText("$5.91")).toHaveLength(2);
@@ -382,7 +408,7 @@ describe("Earn Customers", () => {
     const figure = screen.getByRole("figure", { name: "Customer value by strategy" });
     expect(figure.querySelector("svg")).toBeNull();
     expect(within(figure).getByRole("listitem").textContent).toBe(
-      "Euro Yield1 wallet · 1 position4.00\u00a0EURC"
+      "Euro Yield1 wallet · 1 position4.00 EURC"
     );
   });
 
@@ -925,13 +951,13 @@ it("writes an empty holding in its strategy's token, and a wallet's across them 
 
   expect(screen.getByRole("button", { name: /^Steakhouse/ }).textContent).toMatch(/\$0\.00 USDC$/);
   const euro = expandStrategy("^Veda");
-  expect(euro.textContent).toMatch(/0\.00\u00a0EURC$/);
+  expect(euro.textContent).toMatch(/0\.00 EURCNo\u00a0USD\u00a0price$/);
   // The preview's column, and the line a phone shows and speaks in its place.
   const amounts = within(strategyPanel(euro)).getAllByText(/0\.00 EURC/);
-  expect(amounts.map((amount) => amount.textContent)).toEqual([
-    "0.00\u00a0EURC",
-    "0.00\u00a0EURC value",
-    "0.00\u00a0EURC value",
+  expect(amounts.map((amount) => amount.textContent?.replaceAll("\u00a0", " "))).toEqual([
+    "0.00 EURC",
+    "0.00 EURC value · No USD price",
+    "0.00 EURC value · No USD price",
   ]);
   expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$0.00");
 
@@ -939,7 +965,7 @@ it("writes an empty holding in its strategy's token, and a wallet's across them 
   const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
   expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
     "Steakhouse1 wallet · 0 positions$0.00",
-    "Veda1 wallet · 0 positions0.00\u00a0EURC",
+    "Veda1 wallet · 0 positions0.00 EURC",
   ]);
 
   fireEvent.click(
@@ -947,7 +973,7 @@ it("writes an empty holding in its strategy's token, and a wallet's across them 
   );
   expect(reading("In strategies")).toBe("$0.00");
   const row = (name: RegExp) => screen.getByText(name).closest("li");
-  expect(row(/^Veda/)?.textContent).toBe("Veda · Closed0.00\u00a0EURC");
+  expect(row(/^Veda/)?.textContent).toBe("Veda · Closed0.00 EURCNo\u00a0USD\u00a0price");
   // Each row's mark names the token its amount is in.
   const mark = (name: RegExp) => row(name)?.querySelector("img")?.getAttribute("src");
   expect(mark(/^Steakhouse/)).toContain("usdc");

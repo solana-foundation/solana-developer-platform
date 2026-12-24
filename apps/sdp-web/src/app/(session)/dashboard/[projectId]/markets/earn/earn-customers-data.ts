@@ -1,8 +1,8 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { knownWireDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
-import { formatEarnAmounts, tokenSymbol } from "./earn-format";
-import type { EarnAmountDisplay } from "./earn-row-amount";
+import { formatEarnAmounts } from "./earn-format";
+import { type EarnAmountContext, type EarnAmountDisplay, earnRowAmount } from "./earn-row-amount";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 import { type EarnUnitTotal, sumByUnit } from "./earn-unit";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
@@ -239,41 +239,35 @@ export function buildCustomersPortfolio(summary: EarnCorePositionSummary) {
  *
  * @param holding - What the row holds.
  * @param locale - The viewer's locale.
- * @param tokenMint - The strategy's token, for a row in one strategy.
- * @returns The holding as it reads. Holding nothing is zero of the strategy's token, or $0.00 for a
- *   wallet across strategies.
+ * @returns The holding as it reads. Holding nothing is $0.00.
  */
-export function formatCustomerHolding(
-  holding: readonly CustomerAmount[],
-  locale: string,
-  tokenMint?: string
-): string {
-  const nothing: EarnUnitTotal = { unit: tokenMint ? { mint: tokenMint } : "USD", value: "0" };
+export function formatCustomerHolding(holding: readonly CustomerAmount[], locale: string): string {
+  const nothing: EarnUnitTotal = { unit: "USD", value: "0" };
   return formatEarnAmounts(holding.length > 0 ? sumByUnit(holding) : [nothing], locale);
 }
 
 /**
- * A row's holding with what a screen reader hears after it: the strategy's stablecoin, which the
- * row shows by its mark alone, while the dollars are all in it.
+ * A row's holding as Earn's rows state an amount: by `earnRowAmount` for a row in one strategy that
+ * holds one token, else as `formatCustomerHolding` writes it.
  *
  * @param holding - What the row holds.
- * @param locale - The viewer's locale.
- * @param tokenMint - The strategy's token, for a row in one strategy.
- * @returns The holding as it reads, and the token to speak.
+ * @param context - The strategy's token, which the row's mark shows, for a row in one strategy; the
+ *   viewer's locale and the translator.
+ * @returns The holding as it reads. Holding nothing is zero of the strategy's token.
  */
 export function customerHoldingAmount(
   holding: readonly CustomerAmount[],
-  locale: string,
-  tokenMint?: string
+  context: EarnAmountContext
 ): EarnAmountDisplay {
-  const inOneStablecoin =
-    tokenMint !== undefined &&
-    isWellKnownUsdStableMint(tokenMint) &&
-    holding.every(({ mint }) => mint === tokenMint);
-  return {
-    figure: formatCustomerHolding(holding, locale, tokenMint),
-    spokenNote: inOneStablecoin ? tokenSymbol(tokenMint) : undefined,
-  };
+  const { locale, markMint } = context;
+  if (markMint !== undefined) {
+    const [mint = markMint, ...others] = new Set(holding.map((amount) => amount.mint));
+    if (others.length === 0) {
+      const value = partValue(holding, () => true);
+      return earnRowAmount(value, { mint }, context);
+    }
+  }
+  return { figure: formatCustomerHolding(holding, locale) };
 }
 
 export type CustomerView = "active" | "closed" | "all";
