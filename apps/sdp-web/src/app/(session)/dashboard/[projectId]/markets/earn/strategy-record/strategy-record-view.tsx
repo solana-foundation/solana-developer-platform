@@ -8,7 +8,7 @@ import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
-import { StatusText, type StatusTone } from "@sdp/ui/status-text";
+import { StatusText } from "@sdp/ui/status-text";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -45,6 +45,7 @@ import {
 import {
   formatMovementTickerAmount,
   isWithdrawalPosition,
+  REQUEST_STATE_STATUS,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
@@ -824,7 +825,6 @@ function StrategyRecordBody({
               onCancel={open}
               pending={sectionPending}
               requests={requests}
-              strategy={strategy}
               walletName={walletName}
             />
           ) : null}
@@ -1562,68 +1562,25 @@ function StrategyRecordWallets({
   );
 }
 
-const REQUEST_STATE_TONES = {
-  ready: "attention",
-  waiting: "progress",
-  checking: "progress",
-  returning: "progress",
-  returned: "neutral",
-} as const satisfies Record<StrategyRecordRequestState, StatusTone>;
-
-const REQUEST_STATE_WORDS = {
-  ready: "DashboardEarn.movementStatus.withdrawalExpired",
-  waiting: "DashboardEarn.movementStatus.withdrawalPending",
-  checking: "DashboardMarkets.strategyRecord.requestChecking",
-  returning: "DashboardEarn.movementStatus.cancelling",
-  returned: "DashboardEarn.movementStatus.cancelled",
+/** The line under a request: its wallet, and the date that matters in its state. */
+const REQUEST_LINES = {
+  waiting: "DashboardMarkets.strategyRecord.requestPayableMeta",
+  ready: "DashboardMarkets.strategyRecord.requestExpiredMeta",
+  checking: "DashboardMarkets.strategyRecord.requestDatedMeta",
+  returning: "DashboardMarkets.strategyRecord.requestDatedMeta",
+  returned: "DashboardMarkets.strategyRecord.requestDatedMeta",
 } as const satisfies Record<StrategyRecordRequestState, MessageKey>;
 
 /**
- * The line under a request: who pays it and from when, or what became of it. Only a member who can
- * cancel it is told to.
- */
-function requestLine(
-  state: StrategyRecordRequestState,
-  values: { provider: string; wallet: string; date: string | undefined },
-  t: Translate
-): string {
-  const { provider, wallet, date } = values;
-  switch (state) {
-    case "waiting":
-      return date
-        ? t("DashboardMarkets.strategyRecord.requestWaitingFromBody", { provider, wallet, date })
-        : t("DashboardMarkets.strategyRecord.requestWaitingBody", { provider, wallet });
-    case "ready":
-      return date
-        ? t("DashboardMarkets.strategyRecord.requestExpiredMeta", { wallet, date })
-        : wallet;
-    case "checking":
-      return t("DashboardMarkets.strategyRecord.requestCheckingBody", { provider, wallet });
-    case "returning":
-      return t("DashboardMarkets.strategyRecord.requestReturningBody", { provider, wallet });
-    case "returned":
-      return date
-        ? t("DashboardMarkets.strategyRecord.requestReturnedBody", { wallet, date })
-        : wallet;
-    default: {
-      const exhaustive: never = state;
-      throw new Error(`Unhandled request state: ${String(exhaustive)}`);
-    }
-  }
-}
-
-/**
- * The withdrawals the provider holds, or held, out of the project's holding: one waiting on
- * payment says from when, one never paid says to cancel it, and one cancelled says so. The header
- * cancels a lone one; where several can be cancelled, each row has its own Cancel. A row opens
- * nothing else: Activity lists the same movements.
+ * The withdrawals the provider holds, or held, out of the project's holding. Only a member who can
+ * cancel one never paid is told to. The header cancels a lone one; where several can be cancelled,
+ * each row has its own Cancel. A row opens nothing else: Activity lists the same movements.
  */
 function StrategyRecordRequests({
   cancels,
   onCancel,
   pending,
   requests,
-  strategy,
   walletName,
 }: {
   /** The withdrawals this member can cancel now. */
@@ -1632,23 +1589,22 @@ function StrategyRecordRequests({
   /** The open section has a request in flight, so Cancel waits. */
   pending: boolean;
   requests: readonly StrategyRecordRequest[];
-  strategy: HoldingsStrategy;
   walletName: (walletId: string) => string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
-  const provider = earnProviderLabel(strategy.provider);
   return (
     <RecordBlock title={t("DashboardMarkets.strategyRecord.withdrawalRequests")}>
       <ul className="flex flex-col" data-strategy-record-requests>
         {requests.map((request) => {
           const { operation, state, walletId } = request;
+          const { word, tone } = REQUEST_STATE_STATUS[state];
           const wallet =
             walletId === undefined
               ? t("DashboardMarkets.treasury.unnamedWallet")
               : walletName(walletId);
-          const date = formatDate(locale, timeZone, request.date) ?? undefined;
+          const date = formatDate(locale, timeZone, request.date);
           const cancel = cancels.find(({ withdrawal }) => withdrawal.id === operation.id);
           return (
             <li
@@ -1660,12 +1616,12 @@ function StrategyRecordRequests({
                 <span className="min-w-0 wrap-anywhere">
                   {formatMovementTickerAmount(operation, locale, t)}
                 </span>
-                <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
-                  {t(REQUEST_STATE_WORDS[state])}
+                <StatusText className="text-meta" tone={tone}>
+                  {t(`DashboardEarn.movementStatus.${word}` as const)}
                 </StatusText>
               </span>
               <span className="text-meta text-secondary tabular-nums @2xl:col-start-1">
-                {requestLine(state, { provider, wallet, date }, t)}
+                {date ? t(REQUEST_LINES[state], { wallet, date }) : wallet}
                 {state === "ready" && cancel ? (
                   <span className="block">{t("DashboardEarn.queuedWithdraw.recoveryReady")}</span>
                 ) : null}

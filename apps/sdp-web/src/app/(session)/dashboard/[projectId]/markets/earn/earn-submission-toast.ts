@@ -1,8 +1,4 @@
-import {
-  isAwaitingSubmission,
-  isSdpProgressOperationStatus,
-  type Operation,
-} from "@sdp/types/operations";
+import { isSdpProgressOperationStatus, type Operation } from "@sdp/types/operations";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { EARN_POSITION_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { explorerTxUrl } from "@/lib/explorer";
@@ -11,21 +7,20 @@ import {
   type ApprovalWindow,
   custodyApprovalView,
 } from "./earn-custody-approval";
-import { movementSettlement } from "./earn-movement-status";
+import { errorUnderWay, movementSettlement } from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
-import { cancelsRedemption } from "./earn-withdrawal-route-copy";
 
 /**
- * A submitted deposit's or withdrawal's toast, worded by `earn-section-outcome.ts`: "Deposit of
- * 100 USDC requested" loading while SDP moves it, then "Deposit confirmed" with View transaction
- * once it lands, or how it ended otherwise.
+ * A submitted deposit's or withdrawal's toast, worded by `earn-section-outcome.ts`: Depositing,
+ * loading while SDP moves it, then Deposited with View transaction once it lands, or how it ended
+ * otherwise.
  */
 
 type ToastStage =
   | { readonly stage: "moving" }
   | { readonly stage: "waiting" }
   | { readonly stage: "attention" }
-  | { readonly stage: "final"; readonly kind: "success" | "warning" | "error" };
+  | { readonly stage: "final"; readonly kind: "success" | "info" | "warning" | "error" };
 
 export type EarnSubmissionToast = ToastStage & {
   readonly title: string;
@@ -46,6 +41,7 @@ export interface EarnSubmissionWatch {
 
 const FINAL_KINDS = {
   landed: "success",
+  recorded: "info",
   failed: "error",
   ended: "warning",
 } as const satisfies Record<
@@ -65,10 +61,33 @@ export function isEarnSubmissionMoving(operation: Operation): boolean {
   const next = operation.nextAction?.type;
   return (
     isSdpProgressOperationStatus(operation.status) &&
-    operation.error === null &&
+    errorUnderWay(operation) === null &&
     next !== "sign_in_provider" &&
     next !== "sign_transaction"
   );
+}
+
+/** What the last toast opens: the position a cancellation restored, else its transaction. */
+function finalAction(
+  operation: Operation,
+  { tone }: EarnSectionOutcome,
+  t: ApprovalFormat["t"]
+): EarnSubmissionToast["action"] {
+  if (operation.intent.kind === "earn.withdraw" && movementSettlement(operation) === "returned") {
+    const position = operation.result?.positionId ?? operation.intent.positionId;
+    return {
+      label: t("DashboardEarn.core.viewPosition"),
+      href: earnTabHref("strategies", { [EARN_POSITION_PARAM]: position }),
+      internal: true,
+    };
+  }
+  const sent = tone === "landed" || tone === "recorded";
+  const signature = sent ? operation.result?.signature : undefined;
+  if (!signature) return undefined;
+  return {
+    label: t("DashboardEarn.core.viewTransaction"),
+    href: explorerTxUrl(signature, CLUSTER_BY_SDP_ENVIRONMENT[operation.environment]),
+  };
 }
 
 /**
@@ -80,7 +99,7 @@ export function isEarnSubmissionMoving(operation: Operation): boolean {
  * says the status could not be refreshed, as the record does.
  *
  * @param operation - The submission's operation, as last observed.
- * @param outcome - Its outcome (`earnDepositOutcome`, `earnWithdrawOutcome`).
+ * @param outcome - Its outcome (`earnSubmissionOutcome`).
  * @param watch - How its watch reads it now.
  * @param format - The viewer's messages, locale and time zone.
  * @returns The toast to show.
@@ -92,81 +111,42 @@ export function earnSubmissionToast(
   format: ApprovalFormat
 ): EarnSubmissionToast {
   const { t } = format;
+  const { title, note } = outcome;
   if (outcome.tone !== "pending") {
-    if (
-      outcome.tone === "landed" &&
-      operation.intent.kind === "earn.withdraw" &&
-      movementSettlement(operation) === "returned"
-    ) {
-      const position = operation.result?.positionId ?? operation.intent.positionId;
-      return {
-        stage: "final",
-        kind: "success",
-        title: outcome.title,
-        note: t(
-          cancelsRedemption(operation)
-            ? "DashboardEarn.outcome.redeemAgain"
-            : "DashboardEarn.outcome.sharesReturned"
-        ),
-        detail: undefined,
-        action: {
-          label: t("DashboardEarn.core.viewPosition"),
-          href: earnTabHref("strategies", { [EARN_POSITION_PARAM]: position }),
-          internal: true,
-        },
-      };
-    }
-    const signature = outcome.tone === "landed" ? operation.result?.signature : undefined;
     return {
-      kind: FINAL_KINDS[outcome.tone],
-      title: outcome.title,
-      note: outcome.note,
-      detail: undefined,
-      action: signature
-        ? {
-            label: t("DashboardEarn.core.viewTransaction"),
-            href: explorerTxUrl(signature, CLUSTER_BY_SDP_ENVIRONMENT[operation.environment]),
-          }
-        : undefined,
       stage: "final",
+      kind: FINAL_KINDS[outcome.tone],
+      title,
+      note,
+      detail: undefined,
+      action: finalAction(operation, outcome, t),
     };
   }
-  const waiting = { title: outcome.title, detail: undefined, action: undefined };
-  const next = operation.nextAction;
-  let note = outcome.note;
-  if (next !== null) {
-    switch (next.type) {
-      case "sign_in_provider": {
-        const { stage, note, detail, action } = custodyApprovalView(
-          next,
-          watch.approvalWindow,
-          format
-        );
-        return {
-          stage: stage === "closed" ? "attention" : "waiting",
-          title: outcome.title,
-          note,
-          detail,
-          action,
-        };
-      }
-      case "sign_transaction":
-        return { ...waiting, stage: "waiting", note: t("DashboardEarn.core.walletSignature") };
-      case "wait":
-        // A payout or deposit note would imply that dispatch already succeeded.
-        if (operation.error !== null || isAwaitingSubmission(operation.status)) note = next.reason;
-        break;
-      case "submit":
-      case "refresh":
-        break;
-      default: {
-        const exhaustive: never = next;
-        return exhaustive;
-      }
+  const waiting = { title, detail: undefined, action: undefined };
+  const { nextAction: next } = operation;
+  const error = errorUnderWay(operation);
+  let reason: string | undefined;
+  switch (next?.type) {
+    case "sign_in_provider": {
+      const { stage, ...approval } = custodyApprovalView(next, watch.approvalWindow, format);
+      return { stage: stage === "closed" ? "attention" : "waiting", title, ...approval };
+    }
+    case "sign_transaction":
+      return { ...waiting, stage: "waiting", note: t("DashboardEarn.core.walletSignature") };
+    case "wait":
+      reason = next.reason;
+      break;
+    case "submit":
+    case "refresh":
+    case undefined:
+      break;
+    default: {
+      const exhaustive: never = next;
+      return exhaustive;
     }
   }
-  if (operation.error !== null) {
-    return { ...waiting, stage: "attention", note: operation.error.message, detail: note };
+  if (error !== null) {
+    return { ...waiting, stage: "attention", note: error.message, detail: reason };
   }
   if (watch.status === "unavailable") {
     return { ...waiting, stage: "attention", note: t("DashboardEarn.core.refreshFailed") };

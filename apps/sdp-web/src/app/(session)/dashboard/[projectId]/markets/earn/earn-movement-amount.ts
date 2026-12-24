@@ -18,7 +18,7 @@ export interface EarnMovementAmount {
   figure: string;
   /** Under the figure, a line each: how sure it is, the token it is in, why it has no dollars. */
   note?: string;
-  /** The token amount for a screen reader alone: USDC's, where the row's mark already shows USDC. */
+  /** For a screen reader alone: USDC's amount, whose mark the row shows, or what a dash stands for. */
   spokenNote?: string;
 }
 
@@ -116,7 +116,14 @@ export function earnMovementAmount(
   const { locale, t } = context;
   const ticker = formatMovementTickerAmount(operation, locale, t);
   const amount = movementTokenAmount(operation);
-  if (!amount) return { figure: ticker };
+  if (!amount) {
+    // A dash says nothing aloud.
+    const unproven = operation.status === "completed";
+    return {
+      figure: ticker,
+      spokenNote: unproven ? t("DashboardEarn.outcome.amountUnknown") : undefined,
+    };
+  }
   if (!isWellKnownUsdStableMint(amount.mint)) {
     return { figure: ticker, note: t("DashboardEarn.activity.noUsdPrice") };
   }

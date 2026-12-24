@@ -2,7 +2,6 @@
 
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
-import { Callout } from "@sdp/ui/callout";
 import { useEffect } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
@@ -37,12 +36,12 @@ function earnSectionStep(operation: Operation | undefined): EarnSectionStep {
 }
 
 /**
- * How submitted work stands, as the design's progress words it: under way, landed (or, for a
- * queued request, recorded), failed, or ended with nothing moved.
+ * How submitted work stands: under way, recorded with the provider that pays it later, landed,
+ * failed, or ended with nothing moved.
  */
-type EarnSectionOutcomeTone = "pending" | "landed" | "failed" | "ended";
+type EarnSectionOutcomeTone = "pending" | "recorded" | "landed" | "failed" | "ended";
 
-/** The submitted work's outcome: its tone, a title such as "Deposit confirmed", and its line. */
+/** The submitted work's outcome: its tone, its status word and the line under it. */
 export interface EarnSectionOutcome {
   readonly tone: EarnSectionOutcomeTone;
   readonly title: string;
@@ -235,24 +234,18 @@ function EarnSectionCancel({
 }
 
 /**
- * What the operation reports under review, between the terms and the actions: whatever waits on
- * someone (a wallet signature, the provider), terms that lapsed, and errors. Polite, so each
- * change is read out. Empty, it takes no room. Once submitted, the toast reports instead.
+ * What the operation reports under review (`EarnOperationStatus`), between the terms and the
+ * actions. Polite, so each change is read out. Empty, it takes no room. Once submitted, the toast
+ * reports instead.
  *
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  */
 export function EarnSectionStatus({ section }: { section: EarnSectionOperation }) {
-  const t = useTranslations();
   const { operation, review } = section;
   if (operation === undefined) return null;
   return (
     <div aria-live="polite" className="flex flex-col gap-4 empty:hidden" data-earn-section-status>
-      <EarnOperationStatus expired={review.expired} operation={operation} />
-      {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
-      {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
-      {review.readError ? (
-        <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
-      ) : null}
+      <EarnOperationStatus operation={operation} review={review} />
     </div>
   );
 }
