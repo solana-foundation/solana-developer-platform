@@ -1543,6 +1543,8 @@
     "outboundIps": "Các địa chỉ IP outbound của SDP",
     "privyAllowlist": "Thêm từng địa chỉ vào IP allowlist của app Privy của bạn.",
     "fireblocksAllowlist": "Thêm từng địa chỉ vào IP allowlist của người dùng Fireblocks API mới.",
-    "outboundIpFailed": "Không thể tải các địa chỉ IP outbound của SDP."
+    "outboundIpFailed": "Không thể tải các địa chỉ IP outbound của SDP.",
+    "apiKeyWalletsNone": "Không có Wallet",
+    "apiKeyNoWalletsHelper": "Dù key này có quyền ký, nó vẫn ký mà không có Wallet."
   }
 }

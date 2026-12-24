@@ -160,7 +160,9 @@
       "programStatusCreating": "Criando",
       "programStatusReady": "Pronto",
       "programStatusBusy": "Ocupado",
-      "programStatusFailed": "Falhou"
+      "programStatusFailed": "Falhou",
+      "summaryDeployedAwaitsPayout": "Aguardando um valor de saque",
+      "positionPendingUnpriced": "Valor pendente"
     },
     "earnProgram": {
       "eyebrow": "Yield embutido",
@@ -732,7 +734,7 @@
       "answerTimingUnknown": "{provider} não publicou quando paga um saque.",
       "answerTimingSchedule": "A liquidez mostra quanto {provider} se compromete a pagar em cada prazo.",
       "questionStablecoins": "Quais stablecoins posso depositar?",
-      "answerStablecoins": "Apenas {tokens}, de uma Wallet de custódia que detenha esses Tokens.",
+      "answerStablecoins": "Deposite {token} diretamente.",
       "questionShares": "O que recebo de volta por um depósito?",
       "answerShares": "Cotas da estratégia, no formato do Share token dela. O valor de uma cota acompanha os retornos da estratégia, então as cotas que você detém e o valor delas são dois números.",
       "answerSharesUnpublished": "Cotas da estratégia. {provider} ainda não publicou o Share token dela. O valor de uma cota acompanha os retornos da estratégia, então as cotas que você detém e o valor delas são dois números.",
@@ -744,7 +746,12 @@
       "loadFailedTitle": "Não foi possível ler esta estratégia",
       "loadFailedBody": "A lista de estratégias não pôde ser lida agora. Nada foi alterado.",
       "retry": "Tentar novamente",
-      "backToEarn": "Voltar a Earn"
+      "backToEarn": "Voltar a Earn",
+      "requestPayableMeta": "{wallet} · Pagável após {date}",
+      "requestExpiredMeta": "{wallet} · Expirada em {date}",
+      "requestDatedMeta": "{wallet} · Solicitada em {date}",
+      "stateWithdrawingUnpriced": "{provider} define o valor quando pagar.",
+      "answerStablecoinsSwap": "Deposite {token} diretamente. Se você vir “Pay with”, pode escolher outra stablecoin da sua Wallet. A Jupiter faz o swap para {token} na mesma transação."
     },
     "earn": {
       "tabs": {
@@ -845,7 +852,70 @@
       "emptyLine": "Depois de preparar um depósito para uma Wallet de cliente, qualquer saldo que ela tiver nessa estratégia aparece aqui.",
       "openEmbed": "Abrir o Embed",
       "walletHoldings": "Saldos da Wallet",
-      "walletHoldingsHint": "Inclui fundos depositados fora da SDP."
+      "walletHoldingsHint": "Inclui fundos depositados fora da SDP.",
+      "earnedCaption": "Os ganhos vitalícios estimados em depósitos da SDP são {amount}, incluindo posições encerradas.",
+      "walletStatus": "Status da Wallet",
+      "organization": "Organização",
+      "customers": "Clientes",
+      "all": "Todos",
+      "ownership": "Proprietário do ativo",
+      "active": "Ativo",
+      "closed": "Encerrado",
+      "pending": "Pendente",
+      "history": "Histórico de ganhos",
+      "deposit": "Depósito",
+      "withdrawal": "Saque",
+      "back": "Voltar aos clientes",
+      "reference": "Referência do cliente",
+      "addReference": "Adicionar referência",
+      "saveReference": "Salvar referência",
+      "cancelReference": "Cancelar",
+      "referenceHint": "Use um ID como customer_12345 sem informações pessoais. Isso define o externalId da API permanentemente. Depósitos posteriores devem usar o mesmo ID ou omiti-lo.",
+      "invalidReference": "Use de 1 a 128 letras, números, sublinhados ou hífens.",
+      "referenceConflict": "Esta Wallet já tem uma referência. Atualize para vê-la.",
+      "referenceFailed": "Não foi possível salvar a referência. Tente novamente.",
+      "referenceSaved": "Referência do cliente salva.",
+      "activeStrategies": "Estratégias ativas",
+      "earningsHint": "Os ganhos vitalícios estimados incluem os ativos atuais e saques liquidados, menos os depósitos liquidados. Falta de base de custo ou liquidação pendente pode indisponibilizar os ganhos.",
+      "apyHint": "APY atual ponderado pelo valor investido nas estratégias abertas. Disponível quando todas as taxas e saldos comparáveis forem conhecidos.",
+      "dollarHint": "Stablecoins de USD compatíveis são contadas pelo valor de face. Outros ativos são exibidos em suas unidades originais.",
+      "deposits": "Depósitos liquidados vitalícios",
+      "withdrawals": "Saques liquidados vitalícios",
+      "earned": "Ganhos est.",
+      "first": "Primeira atividade",
+      "last": "Última atividade",
+      "settlementHint": "Os totais vitalícios incluem apenas valores liquidados. Stablecoins de USD são contadas pelo valor de face. Outros ativos mantêm suas unidades originais. Um travessão indica que um valor ou sua base de custo está indisponível.",
+      "emptyView": "Nenhuma Wallet nesta visualização",
+      "periodTotals": "Depósitos, saques e taxas",
+      "periodScopeHint": "Estas datas UTC valem somente aqui. Para posições acompanhadas em Clientes, depósitos e saques contam no dia em que são liquidados. Taxas registradas usam o dia em que a Solana as cobrou. Taxas cotadas e desconhecidas usam o dia em que a SDP viu o resultado.",
+      "period": "Período",
+      "last30Days": "Últimos 30 dias",
+      "last90Days": "Últimos 90 dias",
+      "allTime": "Todo o período",
+      "periodFrom": "De",
+      "periodTo": "Até",
+      "settled": "Liquidados",
+      "periodDeposits": "Depósitos",
+      "periodWithdrawals": "Saques",
+      "networkFees": "Taxas de rede",
+      "networkFeeScopeHint": "Estas taxas cobrem todas as Wallets externas. Elas incluem saques de posições não rastreadas. Se a SDP não tiver registro de uma taxa, você verá o valor cotado antes da assinatura, quando disponível. O rent da conta não está incluído.",
+      "paidByCustomers": "Pago pelos clientes",
+      "paidByFeePayer": "Pago pelo seu fee payer",
+      "paidBySdp": "Pago pela SDP",
+      "quotedAmount": "{amount} cotado",
+      "noTrackedSettlements": "Nenhum depósito ou saque foi liquidado para posições rastreadas neste período.",
+      "oneQuotedFee": "{count} transação tem apenas uma taxa cotada.",
+      "quotedFeeCount": "{count} transações têm apenas uma taxa cotada.",
+      "oneUnknownFee": "{count} taxa de rede é desconhecida e foi deixada de fora.",
+      "unknownFeeCount": "{count} taxas de rede são desconhecidas e foram deixadas de fora.",
+      "oneUndatedFee": "{count} taxa ainda não tem data, então conta apenas em Todo o período.",
+      "undatedFeeCount": "{count} taxas ainda não têm data, então contam apenas em Todo o período.",
+      "oneUnknownAmount": "{count} valor liquidado é desconhecido e foi deixado de fora.",
+      "unknownAmountCount": "{count} valores liquidados são desconhecidos e foram deixados de fora.",
+      "outsideSdp": "A atividade fora da SDP não está incluída.",
+      "totalsFailed": "Não foi possível carregar esses totais.",
+      "totalsStale": "Não foi possível atualizar esses totais. Eles podem estar desatualizados.",
+      "totalsRetry": "Tentar novamente"
     },
     "embeddedYield": {
       "eyebrow": "Embedded yield",
@@ -1673,7 +1743,20 @@
       "payoutMinimumHelp": "O swap paga pelo menos esse valor; caso contrário, a retirada falha e nada é movido.",
       "payoutSwap": "Swap",
       "payoutSwapRoute": "{input} para {to}, na mesma transação",
-      "payoutSwapRouteHelp": "Qualquer {from} acima do input do swap permanece na Wallet."
+      "payoutSwapRouteHelp": "Qualquer {from} acima do input do swap permanece na Wallet.",
+      "cancelDeposit": "Cancelar depósito",
+      "cancelWithdrawal": "Cancelar saque",
+      "keepWithdrawal": "Manter saque",
+      "cancelNotes": {
+        "operator_redemption": "Você mantém wYLDS na sua Wallet. Resgate-os novamente em alguns minutos.",
+        "solver_queue": "Suas cotas retornam a esta posição."
+      },
+      "wYldsHelp": "wYLDS é o Token que a Hastra usa para resgatar PRIME por USDC. Ao cancelar, você fica com wYLDS. Isso não restaura o PRIME.",
+      "viewPosition": "Ver posição",
+      "walletPaidFee": "Pago por {wallet}",
+      "strategyProvider": "{provider} executa esta estratégia.",
+      "requestedAt": "Solicitado",
+      "canCancelAfter": "Pode cancelar após"
     },
     "refreshHoldings": "Atualizar posições, saldos e atividade",
     "activity": {
@@ -1699,7 +1782,20 @@
       "errorDescription": "Atualize para tentar novamente.",
       "readFailed": "Nem toda a atividade para este filtro pôde ser lida. Atualize para tentar novamente.",
       "olderFailed": "Não foi possível ler a atividade mais antiga. Tente novamente.",
-      "openTransaction": "Abrir {movement}"
+      "openTransaction": "Abrir {movement}",
+      "estimate": "Estimativa",
+      "setWhenPaid": "Definido quando pago",
+      "requested": "{amount} solicitado",
+      "requestedAmount": "Solicitado",
+      "noUsdPrice": "Sem preço em USD",
+      "walletSearch": "Nome ou endereço",
+      "walletNotOrganization": "Mude para Todos para pesquisar Wallets de clientes.",
+      "createdUtc": "Criado (UTC)",
+      "noMatchDropFilter": "Remova um filtro para ampliar a lista.",
+      "emptyOrganizationLine": "Depósitos e saques aparecem aqui.",
+      "emptyCustomersLine": "Depósitos e saques de Wallets de clientes aparecem aqui.",
+      "emptyAllLine": "Todos os depósitos e saques aparecem aqui.",
+      "viewStrategies": "Ver estratégias"
     },
     "needsYou": {
       "title": "Precisa de ação",
@@ -1719,7 +1815,11 @@
       "tabCountOne": "precisa de ação",
       "waitedMinutes": "{count}m",
       "waitedHours": "{count}h",
-      "waitedDays": "{count}d"
+      "waitedDays": "{count}d",
+      "rejectedOnChain": "Rejeitado on-chain. Deposite novamente de {wallet}.",
+      "noFundsMoved": "Nenhum fundo foi movido. Deposite novamente de {wallet}.",
+      "refused": "{wallet} · {reason}",
+      "cancelToReturn": "Cancele para devolver seus shares para a {wallet}."
     },
     "movementStatus": {
       "depositing": "Depositando",
@@ -1732,7 +1832,12 @@
       "withdrawalFailed": "Falha na retirada",
       "sharesReturned": "Shares devolvidos",
       "recovered": "Recuperado",
-      "cancelled": "Cancelado"
+      "cancelled": "Cancelado",
+      "depositPending": "Depósito pendente",
+      "withdrawalPending": "Retirada pendente",
+      "checkingOutcome": "Verificando o resultado",
+      "withdrawalExpired": "Retirada expirada",
+      "cancelling": "Cancelando"
     },
     "outcome": {
       "depositing": "Depósito de {amount} solicitado",
@@ -1768,7 +1873,15 @@
       "withdrawalExpired": "Retirada expirada",
       "withdrawalCancelled": "Retirada cancelada",
       "nothingMoved": "Nada foi movido.",
-      "payoutSwapFailedRetry": "Se o vault pagou menos do que o cotado, tente novamente e receba {token} em vez disso."
+      "payoutSwapFailedRetry": "Se o vault pagou menos do que o cotado, tente novamente e receba {token} em vez disso.",
+      "depositNote": "{amount} em {strategy}",
+      "withdrawalNote": "{amount} de {strategy}",
+      "cancellingDeposit": "Cancelando depósito",
+      "cancelling": "Cancelando retirada",
+      "withdrawalNotCancelled": "Retirada não cancelada",
+      "noFundsMoved": "Nenhum fundo foi movido.",
+      "rejectedOnChain": "Rejeitado on-chain. Nenhum fundo foi movido.",
+      "payoutRejectedOnChain": "Rejeitado on-chain. Tente novamente ou receba {token} em vez disso."
     }
   }
 }
