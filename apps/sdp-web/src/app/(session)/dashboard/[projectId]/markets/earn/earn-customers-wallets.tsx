@@ -1,6 +1,5 @@
 "use client";
 
-import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -26,9 +25,8 @@ import {
   type CustomerHolding,
   type CustomerStrategyRow,
   type CustomerWalletRow,
-  formatCustomerHolding,
+  customerHoldingAmount,
 } from "./earn-customers-data";
-import { tokenSymbol } from "./earn-format";
 import { EARN_TABLE } from "./earn-table-layout";
 import {
   CUSTOMER_TABLE_FRAME,
@@ -169,14 +167,11 @@ export function CustomerHoldingValue({
       </span>
     );
   }
-  const inOneStablecoin =
-    tokenMint !== undefined &&
-    isWellKnownUsdStableMint(tokenMint) &&
-    holding.every(({ mint }) => mint === tokenMint);
+  const { figure, spokenNote } = customerHoldingAmount(holding, locale, tokenMint);
   return (
     <span className={cn("tabular-nums", className)}>
-      {formatCustomerHolding(holding, locale, tokenMint)}
-      {inOneStablecoin ? <span className="sr-only"> {tokenSymbol(tokenMint)}</span> : null}
+      {figure}
+      {spokenNote ? <span className="sr-only"> {spokenNote}</span> : null}
     </span>
   );
 }

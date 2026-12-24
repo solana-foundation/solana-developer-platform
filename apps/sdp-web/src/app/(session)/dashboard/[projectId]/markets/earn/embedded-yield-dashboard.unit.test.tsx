@@ -224,6 +224,13 @@ function expandStrategy(name: string) {
   return trigger;
 }
 
+/** What an open strategy's row controls: its wallets and links. */
+function strategyPanel(trigger: HTMLElement): HTMLElement {
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error("Missing strategy panel");
+  return panel;
+}
+
 describe("Earn Customers", () => {
   it("counts a wallet across strategies once and shows the sum of its positions", () => {
     renderDashboard(
@@ -419,6 +426,19 @@ describe("Earn Customers", () => {
       "Plus USDC1 wallet · 1 position$7.13",
       "Core USDC2 wallets · 2 positionsCould not read",
     ]);
+  });
+
+  it("speaks a wallet's stablecoin in the open list's column and in a phone's line", () => {
+    renderDashboard(
+      snapshot([
+        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+      ])
+    );
+
+    const panel = within(strategyPanel(expandStrategy("Core USDC")));
+    expect(panel.getByText("$5.91").textContent).toBe("$5.91 USDC");
+    expect(panel.getByText("$5.91 USDC value")).toBeTruthy();
+    expect(panel.getByText("$5.91 value").getAttribute("aria-hidden")).toBe("true");
   });
 
   it("links an expanded strategy to its record", () => {
@@ -906,10 +926,13 @@ it("writes an empty holding in its strategy's token, and a wallet's across them 
   expect(screen.getByRole("button", { name: /^Steakhouse/ }).textContent).toMatch(/\$0\.00 USDC$/);
   const euro = expandStrategy("^Veda");
   expect(euro.textContent).toMatch(/0\.00\u00a0EURC$/);
-  const panel = document.getElementById(euro.getAttribute("aria-controls") ?? "");
-  if (!panel) throw new Error("Missing strategy panel");
-  // The preview's column, and the line a phone reads in its place.
-  expect(within(panel).getAllByText(/0\.00 EURC/)).toHaveLength(2);
+  // The preview's column, and the line a phone shows and speaks in its place.
+  const amounts = within(strategyPanel(euro)).getAllByText(/0\.00 EURC/);
+  expect(amounts.map((amount) => amount.textContent)).toEqual([
+    "0.00\u00a0EURC",
+    "0.00\u00a0EURC value",
+    "0.00\u00a0EURC value",
+  ]);
   expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("$0.00");
 
   fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));

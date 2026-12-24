@@ -1,7 +1,8 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { knownWireDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
-import { formatEarnAmounts } from "./earn-format";
+import { formatEarnAmounts, tokenSymbol } from "./earn-format";
+import type { EarnAmountDisplay } from "./earn-row-amount";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 import { type EarnUnitTotal, sumByUnit } from "./earn-unit";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
@@ -249,6 +250,30 @@ export function formatCustomerHolding(
 ): string {
   const nothing: EarnUnitTotal = { unit: tokenMint ? { mint: tokenMint } : "USD", value: "0" };
   return formatEarnAmounts(holding.length > 0 ? sumByUnit(holding) : [nothing], locale);
+}
+
+/**
+ * A row's holding with what a screen reader hears after it: the strategy's stablecoin, which the
+ * row shows by its mark alone, while the dollars are all in it.
+ *
+ * @param holding - What the row holds.
+ * @param locale - The viewer's locale.
+ * @param tokenMint - The strategy's token, for a row in one strategy.
+ * @returns The holding as it reads, and the token to speak.
+ */
+export function customerHoldingAmount(
+  holding: readonly CustomerAmount[],
+  locale: string,
+  tokenMint?: string
+): EarnAmountDisplay {
+  const inOneStablecoin =
+    tokenMint !== undefined &&
+    isWellKnownUsdStableMint(tokenMint) &&
+    holding.every(({ mint }) => mint === tokenMint);
+  return {
+    figure: formatCustomerHolding(holding, locale, tokenMint),
+    spokenNote: inOneStablecoin ? tokenSymbol(tokenMint) : undefined,
+  };
 }
 
 export type CustomerView = "active" | "closed" | "all";

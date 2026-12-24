@@ -12,13 +12,18 @@ import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { earnStrategyHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { type CustomerStrategyRow, formatCustomerHolding } from "./earn-customers-data";
+import {
+  type CustomerStrategyRow,
+  customerHoldingAmount,
+  formatCustomerHolding,
+} from "./earn-customers-data";
 import {
   CustomerHoldingValue,
   CustomerWalletAddress,
   useCustomerCounts,
 } from "./earn-customers-wallets";
 import { earnDetailLine } from "./earn-format";
+import { type EarnAmountDisplay, earnAmountLabel } from "./earn-row-amount";
 import { earnMintAsset, earnStrategyReferenceKey } from "./earn-strategy";
 import type { EarnBreakdownItem } from "./earn-value-breakdown";
 import { EarnValueBreakdown } from "./earn-value-breakdown-view";
@@ -57,6 +62,18 @@ function OpenStrategy({
     <QuietLink href={href(earnStrategyHref(definition.id))}>
       {t("DashboardMarkets.customers.openStrategy")}
     </QuietLink>
+  );
+}
+
+/** A wallet's amount in words, where the list is too narrow for a value column: "$5.91 value". */
+function WalletValue({ amount }: { amount: EarnAmountDisplay }) {
+  const t = useTranslations();
+  const inWords = (value: string) => t("DashboardMarkets.customers.walletValue", { value });
+  return (
+    <>
+      <span aria-hidden="true">{inWords(amount.figure)}</span>
+      <span className="sr-only">{inWords(earnAmountLabel(amount))}</span>
+    </>
   );
 }
 
@@ -115,9 +132,7 @@ function StrategyWalletPreview({
                       {t("DashboardMarkets.customers.couldNotRead")}
                     </span>
                   ) : (
-                    t("DashboardMarkets.customers.walletValue", {
-                      value: formatCustomerHolding(holding, locale, row.tokenMint),
-                    })
+                    <WalletValue amount={customerHoldingAmount(holding, locale, row.tokenMint)} />
                   )}
                 </span>
                 {holding === undefined ? (
