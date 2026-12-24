@@ -7,6 +7,7 @@ import { prerender } from "react-dom/static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTACT_CARD_ID } from "@/components/earn-landing/contact/contact-context";
 import * as contactRequest from "@/components/earn-landing/contact/contact-request";
+import * as releaseGate from "@/components/homepage/release-gate";
 import * as i18nServer from "@/i18n/server";
 import { EnglishI18n, translateEnglish } from "@/test/i18n";
 import { LAYOUT_SHARE_IMAGES, layoutMetadata } from "@/test/layout-metadata";
@@ -109,9 +110,16 @@ describe("Earn page metadata", () => {
     });
   });
 
-  it("names production's page as the one to list, whichever deployment serves it", async () => {
-    vi.stubEnv("NEXT_PUBLIC_SDP_WEB_URL", "https://platform-devnet.solana.com");
-    const { alternates } = await generateMetadata(props, layoutMetadata());
-    expect(alternates?.canonical).toBe("https://platform.solana.com/earn");
-  });
+  it.each([
+    { published: false, canonical: undefined },
+    { published: true, canonical: "https://platform.solana.com/earn" },
+  ])(
+    "names production's page as the one to list only if it is there ($published)",
+    async (page) => {
+      vi.stubEnv("NEXT_PUBLIC_SDP_WEB_URL", "https://platform-devnet.solana.com");
+      vi.spyOn(releaseGate, "productionServesEarnPage").mockReturnValue(page.published);
+      const { alternates } = await generateMetadata(props, layoutMetadata());
+      expect(alternates?.canonical).toBe(page.canonical);
+    }
+  );
 });

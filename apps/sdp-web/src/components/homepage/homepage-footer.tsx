@@ -5,13 +5,8 @@ import Link from "next/link";
 import { getTranslations } from "@/i18n/server";
 import shared from "./homepage.module.css";
 import styles from "./homepage-footer.module.css";
-import {
-  EARN_PAGE_PATH,
-  type HomepageLinks,
-  homepageSectionHref,
-  type SitePage,
-} from "./homepage-links";
-import { servesEarnPage } from "./release-gate";
+import { type HomepageLinks, homepageSectionHref, type SitePage } from "./homepage-links";
+import { marketsLink } from "./release-gate";
 
 /** Who provides the platform, named in the footer's last line. */
 const FOOTER_ORGANIZATION = "Solana Foundation";
@@ -26,6 +21,7 @@ type FooterColumn = { id: string; title: string; links: FooterLink[] };
  */
 export async function HomepageFooter({ page, links }: { page: SitePage; links: HomepageLinks }) {
   const t = await getTranslations();
+  const markets = marketsLink(page);
   const columns: FooterColumn[] = [
     {
       id: "platform",
@@ -33,12 +29,7 @@ export async function HomepageFooter({ page, links }: { page: SitePage; links: H
       links: [
         { label: t("Homepage.footer.links.issuance"), href: homepageSectionHref(page, "issuance") },
         { label: t("Homepage.footer.links.payments"), href: homepageSectionHref(page, "payments") },
-        servesEarnPage()
-          ? { label: t("Homepage.footer.links.earn"), href: EARN_PAGE_PATH }
-          : {
-              label: t("Homepage.footer.links.markets"),
-              href: homepageSectionHref(page, "markets"),
-            },
+        { label: t(`Homepage.footer.links.${markets.module}`), href: markets.href },
       ],
     },
     {

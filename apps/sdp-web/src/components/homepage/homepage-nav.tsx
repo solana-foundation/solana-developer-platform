@@ -1,19 +1,10 @@
 import { getTranslations } from "@/i18n/server";
-import {
-  EARN_PAGE_PATH,
-  type HomepageLinks,
-  homepageSectionHref,
-  type SitePage,
-} from "./homepage-links";
+import { type HomepageLinks, homepageSectionHref, type SitePage } from "./homepage-links";
 import { NavShell } from "./nav/nav-shell";
 import { NAV_GROUP_IDS, type NavFeature, type NavGroup, type NavLink } from "./nav/nav-types";
-import { servesEarnPage } from "./release-gate";
+import { marketsLink } from "./release-gate";
 
-/**
- * The public pages' sticky bar: brand, the two groups with their panels, the account actions. Its
- * third module is the Earn page where the deployment serves it, the homepage's Markets section
- * elsewhere.
- */
+/** The public pages' sticky bar: brand, the two groups with their panels, the account actions. */
 export async function HomepageNav({
   page,
   links,
@@ -32,6 +23,7 @@ export async function HomepageNav({
     external: links.sandbox.external,
   };
 
+  const markets = marketsLink(page);
   const modules: NavFeature[] = [
     {
       label: t("Homepage.nav.platform.issuance.title"),
@@ -43,18 +35,12 @@ export async function HomepageNav({
       body: t("Homepage.nav.platform.payments.body"),
       href: homepageSectionHref(page, "payments"),
     },
-    servesEarnPage()
-      ? {
-          label: t("Homepage.nav.platform.earn.title"),
-          body: t("Homepage.nav.platform.earn.body"),
-          href: EARN_PAGE_PATH,
-          current: page === "earn",
-        }
-      : {
-          label: t("Homepage.nav.platform.markets.title"),
-          body: t("Homepage.nav.platform.markets.body"),
-          href: homepageSectionHref(page, "markets"),
-        },
+    {
+      label: t(`Homepage.nav.platform.${markets.module}.title`),
+      body: t(`Homepage.nav.platform.${markets.module}.body`),
+      href: markets.href,
+      current: markets.current,
+    },
   ];
   const partners: NavLink = {
     label: t("Homepage.nav.platform.partners"),

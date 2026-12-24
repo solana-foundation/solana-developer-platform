@@ -14,7 +14,7 @@ import { WhySection } from "@/components/earn-landing/why-section";
 import { EARN_PAGE_PATH } from "@/components/homepage/homepage-links";
 import { loadSite } from "@/components/homepage/load-site";
 import { publicPageMetadata } from "@/components/homepage/page-metadata";
-import { servesEarnPage } from "@/components/homepage/release-gate";
+import { productionServesEarnPage, servesEarnPage } from "@/components/homepage/release-gate";
 import { SiteFrame } from "@/components/homepage/site-frame";
 import { Close } from "@/components/homepage/start/close";
 import { getTranslations } from "@/i18n/server";
@@ -29,7 +29,8 @@ export async function generateMetadata(
     title: t("EarnLanding.metadata.title"),
     description: t("EarnLanding.metadata.description"),
   });
-  // The hosted sandbox serves this page too, so search engines are told which one to list.
+  if (!productionServesEarnPage()) return metadata;
+  // The hosted sandbox serves the page too, so search engines are told which of the two to list.
   return {
     ...metadata,
     alternates: { canonical: `${DEFAULT_SDP_WEB_URL}${EARN_PAGE_PATH}` },
