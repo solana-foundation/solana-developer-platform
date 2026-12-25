@@ -8,6 +8,10 @@ import { decodeMint, type Mint } from "@solana-program/token-2022";
 import { BoundedLruMap } from "@/lib/bounded-lru";
 import { badRequest, internalError } from "@/lib/errors";
 import { loadPaymentMint, type PaymentMintFacts } from "@/services/payments/token-amount";
+// The pure fee arithmetic lives in `./transfer-fee-math`, isolated for formal
+// verification (see `docs/verification/transfer-fee-math.md`); callers import
+// `calculateTransferFee` from there (ADR 0010: no re-exports).
+import { calculatePreFeeAmount, calculateTransferFee } from "@/services/payments/transfer-fee-math";
 import {
   type TransferFee,
   type TransferFeeSchedule,
@@ -29,35 +33,6 @@ export interface TransferFeeQuote {
    * then fails it on chain instead of withholding part of `net`.
    */
   pinned: boolean;
-}
-
-const ONE_IN_BASIS_POINTS = 10_000n;
-
-/**
- * The fee Token-2022 withholds from a transfer of `amount`, as `TransferFee::calculate_fee`
- * computes it: the basis points rounded up, capped at the maximum fee.
- */
-export function calculateTransferFee(schedule: TransferFee, amount: bigint): bigint {
-  const bps = BigInt(schedule.transferFeeBasisPoints);
-  if (bps === 0n || amount === 0n) return 0n;
-  const raw = (amount * bps + ONE_IN_BASIS_POINTS - 1n) / ONE_IN_BASIS_POINTS;
-  if (raw > schedule.maximumFee) return schedule.maximumFee;
-  return raw;
-}
-
-/**
- * The gross amount whose transfer leaves `net` after the fee, as
- * `TransferFee::calculate_pre_fee_amount` computes it.
- */
-function calculatePreFeeAmount(schedule: TransferFee, net: bigint): bigint {
-  const bps = BigInt(schedule.transferFeeBasisPoints);
-  if (bps === 0n) return net;
-  if (bps === ONE_IN_BASIS_POINTS) return net + schedule.maximumFee;
-  if (net === 0n) return 0n;
-  const numerator = net * ONE_IN_BASIS_POINTS;
-  const denominator = ONE_IN_BASIS_POINTS - bps;
-  const rawPreFee = (numerator + denominator - 1n) / denominator;
-  return rawPreFee - net >= schedule.maximumFee ? net + schedule.maximumFee : rawPreFee;
 }
 
 /** The schedule in effect in `epoch`, as `TransferFeeConfig::get_epoch_fee` picks it. */

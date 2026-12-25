@@ -1,6 +1,7 @@
 import { MAX_TOKEN_BASE_UNITS } from "@sdp/solana/amount";
 import { describe, expect, it } from "vitest";
-import { calculateTransferFee, quoteTransferFeeFor, transferFeeForEpoch } from "./transfer-fee";
+import { quoteTransferFeeFor, transferFeeForEpoch } from "./transfer-fee";
+import { calculateTransferFee } from "./transfer-fee-math";
 import type { TransferFee } from "./transfer-fee-schedule";
 
 function fee(transferFeeBasisPoints: number, maximumFee: bigint, epoch = 0n): TransferFee {

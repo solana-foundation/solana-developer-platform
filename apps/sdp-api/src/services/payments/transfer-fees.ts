@@ -2,7 +2,8 @@
  * Token-2022 transfer fees, as the mint charged them in a transaction's epoch. A `transferChecked`
  * on a fee mint names no fee, so a movement's spendable amount needs the mint's schedule when the
  * recipient's balance cannot tell it apart from another transfer into the same account. The
- * schedule and the fee arithmetic are in `transfer-fee.ts`.
+ * schedule is read here; the fee arithmetic lives in `transfer-fee-math.ts`, where it is formally
+ * verified (see `docs/verification/transfer-fee-math.md`).
  */
 
 // biome-ignore lint/style/noRestrictedImports: the epoch schedule is read through the Helius-first pool
@@ -12,7 +13,8 @@ import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
-import { calculateTransferFee, loadTransferFeeSchedule, transferFeeForEpoch } from "./transfer-fee";
+import { loadTransferFeeSchedule, transferFeeForEpoch } from "./transfer-fee";
+import { calculateTransferFee } from "./transfer-fee-math";
 import type { TransferFeeSchedule } from "./transfer-fee-schedule";
 
 /**
