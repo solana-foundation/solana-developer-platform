@@ -36,9 +36,8 @@ export function StartLight({ look }: { look: CloseLook }) {
   });
 
   return (
-    <>
-      <div ref={hostRef} className={styles.light} data-mode={mode} aria-hidden="true" />
+    <div ref={hostRef} className={styles.light} data-mode={mode} aria-hidden="true">
       {mode === "live" ? null : <StartMark className={styles.mark} />}
-    </>
+    </div>
   );
 }

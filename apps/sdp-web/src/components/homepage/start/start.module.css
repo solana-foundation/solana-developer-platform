@@ -466,6 +466,20 @@
   inset: 16px 0 136px;
 }
 
+/* the still mark stands whole where the light draws it (close-light.ts, LOOKS.earn): its bars are
+   the middle 70% of the drawing's height, and the drift's own shift does the rest of the centring.
+   It is smaller than the homepage's, so brighter. */
+.earn .light .mark {
+  left: 76%;
+  top: 42%;
+  height: clamp(273px, min(91%, 41vw), 853px);
+  translate: -36.34% -50%;
+  opacity: 1;
+  filter: brightness(2);
+  -webkit-mask: none;
+  mask: none;
+}
+
 .earn .door {
   margin-top: 48px;
   box-shadow:
@@ -509,6 +523,13 @@
 
   .earn .light {
     inset: 0;
+  }
+
+  .earn .light .mark {
+    left: calc((100% - var(--band)) / 2);
+    top: 115px;
+    height: 194px;
+    translate: 0 -50%;
   }
 
   .earn .door {
