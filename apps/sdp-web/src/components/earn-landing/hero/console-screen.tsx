@@ -1,3 +1,4 @@
+import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import { PROVIDERS, STRATEGIES } from "@/components/earn-landing/strategies";
 import { getRequestLocale, getTranslations } from "@/i18n/server";
 import { formatDollars, formatNumber, formatPercent } from "@/lib/number-format";
@@ -8,29 +9,29 @@ const POSITIONS = [
   {
     ...STRATEGIES.steakhouseUsdg,
     color: "#9945ff",
-    amount: 3319.78,
+    amount: "3319.78",
     wallets: [
-      { wallet: "operations", amount: 804.12 },
-      { wallet: "treasury", amount: 2013.35 },
-      { wallet: "payouts", amount: 502.31 },
+      { wallet: "operations", amount: "804.12" },
+      { wallet: "treasury", amount: "2013.35" },
+      { wallet: "payouts", amount: "502.31" },
     ],
   },
   {
     ...STRATEGIES.hastraPrime,
     color: "#c287ff",
-    amount: 1845.99,
+    amount: "1845.99",
     wallets: [
-      { wallet: "treasury", amount: 642.07 },
-      { wallet: "payouts", amount: 1203.92 },
+      { wallet: "treasury", amount: "642.07" },
+      { wallet: "payouts", amount: "1203.92" },
     ],
   },
-  { ...STRATEGIES.jupiterUsdt, color: "#e8ccff", amount: 1509.6, wallets: [] },
+  { ...STRATEGIES.jupiterUsdt, color: "#e8ccff", amount: "1509.60", wallets: [] },
 ] as const;
 
-const TOTAL = POSITIONS.reduce((sum, { amount }) => sum + amount, 0);
+const TOTAL = sumDecimalAmounts(POSITIONS.map(({ amount }) => amount));
 
 /** A position's part of the total, in percent. */
-const shareOf = (amount: number) => (100 * amount) / TOTAL;
+const shareOf = (amount: string) => (100 * Number(amount)) / Number(TOTAL);
 
 /** The same three as the list of strategies under them has them. */
 const [steakhouse, hastra, jupiter] = POSITIONS;
@@ -60,7 +61,7 @@ function ringArcs() {
  */
 export async function ConsoleScreen() {
   const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
-  const dollars = (amount: number) => formatDollars(locale, amount, 2);
+  const dollars = (amount: string) => formatDollars(locale, Number(amount), 2);
 
   return (
     <div className={styles.console}>
@@ -79,11 +80,11 @@ export async function ConsoleScreen() {
         </div>
         <div>
           <span>{t("EarnLanding.console.totals.earned")}</span>
-          <b>{dollars(35.37)}</b>
+          <b>{dollars("35.37")}</b>
         </div>
         <div>
           <span>{t("EarnLanding.console.totals.available")}</span>
-          <b>{dollars(7260.34)}</b>
+          <b>{dollars("7260.34")}</b>
         </div>
       </div>
 
@@ -163,7 +164,7 @@ export async function ConsoleScreen() {
                   {`${PROVIDERS[strategy.provider]} · ${t(`EarnLanding.kinds.${strategy.kind}`)}`}
                 </small>
               </td>
-              <td>{formatNumber(locale, strategy.amount, 2)}</td>
+              <td>{formatNumber(locale, Number(strategy.amount), 2)}</td>
               <td>{"–"}</td>
               <td>{"–"}</td>
               <td>{t("EarnLanding.console.strategies.excluded")}</td>
