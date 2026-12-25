@@ -14,9 +14,10 @@ describe("number format", () => {
     expect(formatDollars("es", 2_750_000)).toBe("2.750.000\u00a0$");
   });
 
-  it("shortens dollars with the locale's own word for a million", () => {
-    expect(formatCompactDollars("en", 2_750_000, 2)).toBe("$2.75M");
-    expect(formatCompactDollars("pt", 2_750_000, 2)).toBe("$\u00a02,75\u00a0mi");
+  it("shortens dollars with the locale's own word for a million, and drops the zeros", () => {
+    expect(formatCompactDollars("en", 2_750_000)).toBe("$2.75M");
+    expect(formatCompactDollars("en", 250_000)).toBe("$250K");
+    expect(formatCompactDollars("pt", 2_750_000)).toBe("$\u00a02,75\u00a0mi");
   });
 
   it("reads a rate given in percent", () => {

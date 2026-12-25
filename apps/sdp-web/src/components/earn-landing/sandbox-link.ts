@@ -2,7 +2,6 @@ import {
   dashboardPageHref,
   type HomepageLinks,
   type SignupLink,
-  waitlistHref,
 } from "@/components/homepage/homepage-links";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 
@@ -14,11 +13,18 @@ import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loadi
  * @param label - What the link says. The waitlist keeps its own label, since it is no sandbox yet.
  * @returns The link, ready to render.
  */
-export function earnSandboxLink(links: HomepageLinks, label: string): SignupLink {
-  if (links.sandbox.href === waitlistHref) return links.sandbox;
-  if (links.signedIn && !links.sandbox.external) {
-    const href = dashboardPageHref(DASHBOARD_MARKETS_SUBNAV_HREFS.earn);
-    return { href, label, external: false };
+export function earnSandboxLink({ sandbox }: HomepageLinks, label: string): SignupLink {
+  switch (sandbox.kind) {
+    case "waitlist":
+      return sandbox;
+    case "dashboard":
+      return { ...sandbox, href: dashboardPageHref(DASHBOARD_MARKETS_SUBNAV_HREFS.earn), label };
+    case "signup":
+    case "hostedSandbox":
+      return { ...sandbox, label };
+    default: {
+      const exhaustive: never = sandbox.kind;
+      throw new Error(`Unknown sandbox link: ${exhaustive}`);
+    }
   }
-  return { ...links.sandbox, label };
 }

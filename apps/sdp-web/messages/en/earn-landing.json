@@ -97,7 +97,7 @@
         },
         "markets": {
           "title": "Trusted names, deep liquidity",
-          "body": "Kamino, Jupiter, Veda and Hastra, with $500m+ deposited across the strategies."
+          "body": "{providers}, with $500m+ deposited across the strategies."
         }
       }
     },
@@ -110,7 +110,7 @@
         "link": "Try Treasury in the sandbox"
       },
       "embeddedYield": {
-        "earned": "Earned by 1,284 customers",
+        "earned": "Earned by {customers} customers",
         "title": "Savings in your product",
         "body": "Offer yield inside your platform or wallet, while customers keep custody.",
         "link": "Try Embedded Yield in the sandbox"
@@ -154,9 +154,9 @@
           "action": "Start earning"
         },
         "prepare": {
-          "label": "Solana Earn prepares a deposit of 250 USDC: the strategy is picked, your policy is checked, the deposit is built, and it waits for the customer's signature",
+          "label": "Solana Earn prepares a deposit of {amount} USDC: the strategy is picked, your policy is checked, the deposit is built, and it waits for the customer's signature",
           "title": "Solana Earn",
-          "hint": "Deposit of 250.00 USDC",
+          "hint": "Deposit of {amount} USDC",
           "checks": {
             "strategy": {
               "label": "Strategy",
@@ -177,16 +177,16 @@
           }
         },
         "wallet": {
-          "label": "Your customer's wallet asks to approve a deposit of 250 USDC into {strategy}",
+          "label": "Your customer's wallet asks to approve a deposit of {amount} USDC into {strategy}",
           "title": "Your customer's wallet",
           "action": "Deposit",
-          "amount": "250.00 USDC",
+          "amount": "{amount} USDC",
           "into": "Into",
           "requestedBy": "Requested by",
           "approve": "Approve"
         },
         "activity": {
-          "label": "Activity: the deposit of 250 USDC into {strategy}, deposited",
+          "label": "Activity: the deposit of {amount} USDC into {strategy}, deposited",
           "title": "Activity",
           "deposits": {
             "now": "Deposit · Deposited · just now",
@@ -195,12 +195,12 @@
           }
         },
         "customers": {
-          "label": "Earn, Customers: customer wallets, open positions, the amount held and your fee earnings",
+          "label": "Earn, Customers: customer wallets, open positions, the amount held and the network fees",
           "totals": {
             "wallets": "Customer wallets",
             "positions": "Open positions",
             "held": "Held for customers",
-            "fees": "Fee earnings, last 30 days"
+            "fees": "Network fees, last 30 days"
           }
         }
       }
@@ -212,11 +212,10 @@
         "body": "Each strategy shows how fast you can withdraw, before any money moves.",
         "times": {
           "instant": "Instant",
-          "nextDay": "T+1 day",
-          "twoDays": "T+2 days"
+          "delayed": "Delayed"
         },
         "upTo": "Up to {amount}",
-        "full": "In full"
+        "queued": "Queued"
       },
       "wallets": {
         "title": "One wallet or many",
@@ -276,7 +275,7 @@
         "same": "Same",
         "routes": "Earn routes",
         "flows": "Deposits and withdrawals",
-        "data": "Strategies and positions",
+        "strategies": "Strategies",
         "key": "API key",
         "network": "Network",
         "balances": "Balances"
@@ -284,15 +283,17 @@
       "sandbox": {
         "name": "Sandbox",
         "column": "In sandbox",
+        "strategies": "A few",
         "key": "Sandbox",
         "network": "Devnet",
         "balances": "Test",
         "title": "Try it on devnet",
-        "body": "Sandbox keys in minutes. Try every flow on devnet before a real balance moves."
+        "body": "Sandbox keys in minutes. Try deposits and withdrawals on devnet before a real balance moves."
       },
       "production": {
         "name": "Production",
         "column": "In production",
+        "strategies": "All",
         "key": "Production",
         "network": "Mainnet",
         "balances": "Real",

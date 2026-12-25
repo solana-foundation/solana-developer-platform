@@ -166,7 +166,9 @@ The production build loads CSS modules in another order than the dev server, so
 of two rules with equal specificity in different modules, one can win on dev and
 the other in production. Override another module's rule by naming the parent too
 (`.card .link`) or through a variable that rule reads, and check a restyled page
-on `next build` and `next start`, not on dev alone.
+on `next build` and `next start`, not on dev alone. That order spans pages: a
+component imported into a second page brings its CSS module there and can reorder
+the first page's rules, so check both.
 
 Run the unit suite on Node 24.24.0, the version CI pins. On Node 26 every test
 that touches `localStorage` or `sessionStorage` fails with "Cannot read

@@ -78,6 +78,29 @@
   border-radius: var(--button-radius, 9px);
 }
 
+/* ── a list whose items take turns (use-turns.ts) ──
+   The line over the current one fills as its turn (--turn) runs out, and stays full on one the
+   reader picked. It lies over the item's top border, so the item, or a box around it, is positioned
+   and has one. */
+.turns [aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--turn-line);
+  transform-origin: 0 50%;
+}
+
+.turns[data-playing="true"] [aria-current]::after {
+  animation: fill var(--turn) linear;
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
 /* ── a dark section: light type, and the button light too ── */
 .night {
   --button: var(--night-ink);

@@ -22,8 +22,18 @@ import { HomepageNav } from "./homepage-nav";
 import { pickGround } from "./nav/use-nav-scroll";
 
 const waitlistLinks: HomepageLinks = {
-  signup: { href: "https://example.com/waitlist", label: "Join the waitlist", external: true },
-  sandbox: { href: "https://example.com/waitlist", label: "Join the waitlist", external: true },
+  signup: {
+    kind: "waitlist",
+    href: "https://example.com/waitlist",
+    label: "Join the waitlist",
+    external: true,
+  },
+  sandbox: {
+    kind: "waitlist",
+    href: "https://example.com/waitlist",
+    label: "Join the waitlist",
+    external: true,
+  },
   signIn: "/sign-in",
   docs: "https://docs.example/docs",
   openapi: "https://docs.example/docs/reference/api",
@@ -35,8 +45,8 @@ const t = (key: MessageKey, values?: TranslationValues) =>
 
 const openLinks: HomepageLinks = {
   ...waitlistLinks,
-  signup: { href: "/sign-up", label: "Create account", external: false },
-  sandbox: { href: "/sign-up", label: "Create account", external: false },
+  signup: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
+  sandbox: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
 };
 
 async function renderNav(links: HomepageLinks, page: SitePage = "home") {
@@ -103,8 +113,8 @@ describe("HomepageNav", () => {
   it("shows only the dashboard link to a signed-in visitor", async () => {
     await renderNav({
       ...openLinks,
-      signup: { href: "/dashboard", label: "Dashboard", external: false },
-      sandbox: { href: "/dashboard", label: "Dashboard", external: false },
+      signup: { kind: "dashboard", href: "/dashboard", label: "Dashboard", external: false },
+      sandbox: { kind: "dashboard", href: "/dashboard", label: "Dashboard", external: false },
       signIn: "/dashboard",
       signedIn: true,
     });

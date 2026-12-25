@@ -26,7 +26,12 @@ describe("resolveHomepageLinks", () => {
   it("sends Create account to the sign-up form while open signup is on", () => {
     const links = resolveHomepageLinks({ openSignup: true, ...labels });
 
-    expect(links.signup).toEqual({ href: "/sign-up", label: "Create account", external: false });
+    expect(links.signup).toEqual({
+      kind: "signup",
+      href: "/sign-up",
+      label: "Create account",
+      external: false,
+    });
     expect(links.signIn).toBe(SIGN_IN_PATH);
   });
 
@@ -34,6 +39,7 @@ describe("resolveHomepageLinks", () => {
     const links = resolveHomepageLinks({ openSignup: false, ...labels });
 
     expect(links.signup).toEqual({
+      kind: "waitlist",
       href: waitlistHref,
       label: "Join the waitlist",
       external: true,
@@ -45,7 +51,12 @@ describe("resolveHomepageLinks", () => {
     (openSignup) => {
       const links = resolveHomepageLinks({ signedIn: true, openSignup, ...labels });
 
-      expect(links.signup).toEqual({ href: DASHBOARD_PATH, label: "Dashboard", external: false });
+      expect(links.signup).toEqual({
+        kind: "dashboard",
+        href: DASHBOARD_PATH,
+        label: "Dashboard",
+        external: false,
+      });
       expect(links.signIn).toBe(DASHBOARD_PATH);
       expect(links.signedIn).toBe(true);
     }
@@ -95,8 +106,14 @@ describe("externalLinkProps", () => {
 
   it("sends the sandbox links to the hosted sandbox when the deployment serves mainnet only", () => {
     const links = resolveHomepageLinks({ openSignup: true, hostedSandbox: true, ...labels });
-    expect(links.signup).toEqual({ href: "/sign-up", label: "Create account", external: false });
+    expect(links.signup).toEqual({
+      kind: "signup",
+      href: "/sign-up",
+      label: "Create account",
+      external: false,
+    });
     expect(links.sandbox).toEqual({
+      kind: "hostedSandbox",
       href: "https://platform-devnet.solana.com/sign-up",
       label: "Try the sandbox",
       external: true,

@@ -18,8 +18,8 @@ vi.mock("@/i18n/server", async () => {
 import { HomepageFooter } from "./homepage-footer";
 
 const links: HomepageLinks = {
-  signup: { href: "/sign-up", label: "Create account", external: false },
-  sandbox: { href: "/sign-up", label: "Create account", external: false },
+  signup: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
+  sandbox: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
   signIn: "/sign-in",
   docs: "https://docs.example/docs",
   openapi: "https://docs.example/docs/reference/api",

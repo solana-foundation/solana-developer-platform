@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@sdp/ui/cn";
 import { type CSSProperties, type ReactNode, useRef } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
 import { useTurns } from "@/components/earn-landing/use-turns";
@@ -34,7 +35,7 @@ export function DepositSteps({ title, steps }: { title: string; steps: readonly 
       <div>
         <h3 className={page.itemTitle}>{title}</h3>
         <ol
-          className={styles.list}
+          className={cn(page.turns, styles.list)}
           data-playing={playing}
           // SAFETY: CSSProperties has no entry for custom properties; --turn times the filling line.
           style={{ "--turn": `${TURN_MS}ms` } as CSSProperties}

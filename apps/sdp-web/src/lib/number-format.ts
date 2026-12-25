@@ -21,7 +21,8 @@ function formatter(
       notation,
       currency: "USD",
       currencyDisplay: "narrowSymbol",
-      minimumFractionDigits: fractionDigits,
+      // The short form drops its zeros: $250K beside $4.2M.
+      minimumFractionDigits: notation === "compact" ? 0 : fractionDigits,
       maximumFractionDigits: fractionDigits,
     });
     formatters.set(key, found);
@@ -39,9 +40,9 @@ export function formatDollars(locale: string, amount: number, fractionDigits = 0
   return formatter(locale, "currency", fractionDigits).format(amount);
 }
 
-/** US dollars in the locale's short form ($2.75M), with exactly `fractionDigits` decimals. */
-export function formatCompactDollars(locale: string, amount: number, fractionDigits = 0): string {
-  return formatter(locale, "currency", fractionDigits, "compact").format(amount);
+/** US dollars in the locale's short form, with two decimals at most: $2.75M, $4.2M, $250K. */
+export function formatCompactDollars(locale: string, amount: number): string {
+  return formatter(locale, "currency", 2, "compact").format(amount);
 }
 
 /** A rate given in percent (4.5 for 4.5%), with exactly `fractionDigits` decimals. */

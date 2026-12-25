@@ -9,8 +9,8 @@ import { usePublicTranslations } from "@/i18n/provider";
 import styles from "./integration.module.css";
 
 /** What an integration keeps when it goes live, and what it swaps. */
-const SAME_PARTS = ["routes", "flows", "data"] as const;
-const SWAPPED_PARTS = ["key", "network", "balances"] as const;
+const SAME_PARTS = ["routes", "flows"] as const;
+const SWAPPED_PARTS = ["strategies", "key", "network", "balances"] as const;
 
 /** How long the card shows the sandbox before it goes live on its own. */
 const GO_LIVE_MS = 1800;

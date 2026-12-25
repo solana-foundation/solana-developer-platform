@@ -30,7 +30,7 @@ export function YieldMix({ title, children }: { title: ReactNode; children: Reac
 
   const dollars = (amount: number) => formatDollars(locale, amount);
   const percent = (value: number) => formatPercent(locale, value, Number.isInteger(value) ? 0 : 1);
-  const balance = formatCompactDollars(locale, EXAMPLE_BALANCE, 2);
+  const balance = formatCompactDollars(locale, EXAMPLE_BALANCE);
   const mix = { tokenizedAssets: percent(share), lending: percent(100 - share) };
   const year = yearlyYield(share);
   const rate = percent(mixRate(share));

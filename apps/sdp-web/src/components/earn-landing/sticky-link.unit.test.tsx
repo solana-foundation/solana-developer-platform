@@ -31,7 +31,9 @@ beforeEach(() => {
       <div id={CONTACT_CARD_ID} />
       <section id="start" />
       <footer />
-      <StickyLink link={{ href: "/sign-up", label: "Open the sandbox", external: false }} />
+      <StickyLink
+        link={{ kind: "signup", href: "/sign-up", label: "Open the sandbox", external: false }}
+      />
     </>
   );
 });

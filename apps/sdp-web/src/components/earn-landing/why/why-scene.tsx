@@ -1,20 +1,21 @@
 "use client";
 
+import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
 import { type CSSProperties, useRef } from "react";
 import page from "@/components/earn-landing/earn-landing.module.css";
-import { type COINS, listCoins } from "@/components/earn-landing/strategies";
+import type { Coin } from "@/components/earn-landing/strategies";
 import { useTurns } from "@/components/earn-landing/use-turns";
-import { useLoops } from "@/components/homepage/start/loop-gate";
-import { useLocale, usePublicTranslations } from "@/i18n/provider";
+import { usePublicTranslations } from "@/i18n/provider";
+import { useActive } from "@/lib/use-scene-active";
 import { FlowLines } from "./flow-lines";
 import styles from "./why.module.css";
 
 /** Four of the stablecoins, each with its mark if it has one. */
-const DRAWN_COINS: readonly { name: (typeof COINS)[number]; src: string | null }[] = [
-  { name: "USDC", src: "/earn-landing/coins/usdc.svg" },
-  { name: "USDT", src: "/earn-landing/coins/usdt.svg" },
-  { name: "PYUSD", src: "/earn-landing/coins/pyusd.svg" },
+const DRAWN_COINS: readonly { name: Coin; src: string | null }[] = [
+  { name: "USDC", src: "/token-logos/usdc.svg" },
+  { name: "USDT", src: "/token-logos/usdt.svg" },
+  { name: "PYUSD", src: "/token-logos/pyusd.svg" },
   { name: "OUSD", src: null },
 ];
 
@@ -35,12 +36,14 @@ const SECOND_HALF_MS = 1700;
 /**
  * Three reasons beside one drawing: coins run into Solana Earn and on to the markets. The reasons
  * take turns, each lighting its part, until the reader points at one or clicks it.
+ *
+ * @param props.coins - The stablecoins' names in a row, as a reason has them.
+ * @param props.providers - The providers' names in a row, the same way.
  */
-export function WhyScene() {
+export function WhyScene({ coins, providers }: { coins: string; providers: string }) {
   const t = usePublicTranslations();
-  const coins = listCoins(useLocale());
   const drawing = useRef<HTMLDivElement>(null);
-  const running = useLoops(drawing) === "on";
+  const running = useActive(drawing);
   const { current, playing, pick } = useTurns(drawing, {
     count: REASONS.length,
     turnMs: TURN_MS,
@@ -96,7 +99,7 @@ export function WhyScene() {
         </ul>
       </div>
       <ol
-        className={styles.reasons}
+        className={cn(page.turns, styles.reasons)}
         data-playing={playing}
         // SAFETY: CSSProperties has no entry for custom properties; --turn times the filling line.
         style={{ "--turn": `${TURN_MS}ms` } as CSSProperties}
@@ -105,7 +108,7 @@ export function WhyScene() {
           <li key={reason}>
             <button
               type="button"
-              aria-current={index === current}
+              aria-current={index === current || undefined}
               onClick={() => pick(index)}
               onPointerEnter={(event) => {
                 if (event.pointerType === "mouse") pick(index);
@@ -113,7 +116,7 @@ export function WhyScene() {
             >
               <b className={page.itemTitle}>{t(`EarnLanding.why.reasons.${reason}.title`)}</b>
               <span className={page.text}>
-                {t(`EarnLanding.why.reasons.${reason}.body`, { coins })}
+                {t(`EarnLanding.why.reasons.${reason}.body`, { coins, providers })}
               </span>
             </button>
           </li>

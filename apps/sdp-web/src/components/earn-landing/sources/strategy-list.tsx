@@ -2,14 +2,13 @@ import { cn } from "@sdp/ui/cn";
 import { ContactLink } from "@/components/earn-landing/contact/contact-link";
 import { takesContactRequests } from "@/components/earn-landing/contact/contact-request";
 import page from "@/components/earn-landing/earn-landing.module.css";
-import { earnSandboxLink } from "@/components/earn-landing/sandbox-link";
-import { STRATEGIES, type Strategy } from "@/components/earn-landing/strategies";
-import { externalLinkProps, type HomepageLinks } from "@/components/homepage/homepage-links";
+import { PROVIDERS, STRATEGIES } from "@/components/earn-landing/strategies";
+import { externalLinkProps, type SignupLink } from "@/components/homepage/homepage-links";
 import { getTranslations } from "@/i18n/server";
 import styles from "./sources.module.css";
 
 /** Three rows of three. Each names its provider under it, so a name does not repeat one. */
-const LISTED: readonly Strategy[] = [
+const LISTED = [
   { ...STRATEGIES.hastraPrime, name: "PRIME, home equity loans" },
   STRATEGIES.primeUsdc,
   STRATEGIES.primeOusd,
@@ -19,12 +18,11 @@ const LISTED: readonly Strategy[] = [
   STRATEGIES.rockawayxUsdc,
   { ...STRATEGIES.jupiterUsdt, name: "Lend USDT" },
   { ...STRATEGIES.jupiterUsdc, name: "Lend USDC" },
-];
+] as const;
 
 /** The strategies behind the mix; the side the slider leaves empty dims. */
-export async function StrategyList({ links }: { links: HomepageLinks }) {
+export async function StrategyList({ sandbox }: { sandbox: SignupLink }) {
   const t = await getTranslations();
-  const sandbox = earnSandboxLink(links, t("EarnLanding.sandbox"));
 
   return (
     <div className={styles.available}>
@@ -44,7 +42,7 @@ export async function StrategyList({ links }: { links: HomepageLinks }) {
           <li key={name} data-kind={kind}>
             <b>{name}</b>
             <span>
-              {provider}
+              {PROVIDERS[provider]}
               <i>{` · ${t(`EarnLanding.kinds.${kind}`)}`}</i>
             </span>
           </li>

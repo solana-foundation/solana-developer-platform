@@ -80,6 +80,12 @@
   height: 24px;
 }
 
+/* the dashboard draws these marks for a white chip: a disc just inside the box, so a mark that
+   fills it shows no white edge */
+.coins img {
+  background: radial-gradient(closest-side, #fff 94%, #fff0);
+}
+
 /* a coin with no mark of its own: its letter */
 .coins i {
   border-radius: 50%;
@@ -225,6 +231,8 @@
 
 /* ── the reasons ── */
 .reasons {
+  --turn-line: #b570ff;
+
   display: grid;
   align-content: space-between;
   gap: clamp(36px, 3.4vw, 52px);
@@ -266,32 +274,6 @@
 
 .reasons [aria-current="true"] > * {
   opacity: 1;
-}
-
-/* the line over the reason fills as its turn runs out, and stays full on one the reader picked */
-.reasons button::before {
-  content: "";
-  position: absolute;
-  inset: -1px 0 auto;
-  height: 2px;
-  border-radius: 1px;
-  background: #b570ff;
-  transform: scaleX(0);
-  transform-origin: 0 50%;
-}
-
-.reasons [aria-current="true"]::before {
-  transform: none;
-}
-
-.reasons[data-playing="true"] [aria-current="true"]::before {
-  animation: fill var(--turn) linear;
-}
-
-@keyframes fill {
-  from {
-    transform: scaleX(0);
-  }
 }
 
 @media (min-width: 1001px) and (max-width: 1180px) {

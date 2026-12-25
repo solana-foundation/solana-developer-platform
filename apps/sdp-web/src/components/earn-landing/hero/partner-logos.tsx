@@ -1,6 +1,7 @@
 import { cn } from "@sdp/ui/cn";
 import type { CSSProperties } from "react";
-import type { Provider } from "@/components/earn-landing/strategies";
+import type { ProviderName } from "@/components/earn-landing/strategies";
+import { SDP_BUILDERS } from "@/components/homepage/hero/builders";
 import shared from "@/components/homepage/homepage.module.css";
 import { LoopGate } from "@/components/homepage/start/loop-gate";
 import { getTranslations } from "@/i18n/server";
@@ -9,18 +10,24 @@ import styles from "./hero.module.css";
 type Mark = { src: string; width: number; height: number };
 
 /** Who runs the page's strategies, each mark in the box that sets it level with the others. */
-const PARTNERS: Readonly<Record<Provider, Mark>> = {
+const PARTNERS: Readonly<Record<ProviderName, Mark>> = {
   Kamino: { src: "/earn-landing/logos/kamino.svg", width: 78, height: 18 },
   Jupiter: { src: "/earn-landing/logos/jupiter.svg", width: 85, height: 26 },
   Veda: { src: "/earn-landing/logos/veda.svg", width: 78, height: 24 },
   Hastra: { src: "/earn-landing/logos/hastra.png", width: 98, height: 24 },
 };
 
-const CUSTOMERS: Readonly<Record<string, Mark>> = {
-  Mastercard: { src: "/earn-landing/logos/mastercard.svg", width: 118, height: 24 },
-  "Western Union": { src: "/earn-landing/logos/western-union.svg", width: 122, height: 14 },
-  Worldpay: { src: "/earn-landing/logos/worldpay.svg", width: 85, height: 19 },
-};
+/** The height that sets each customer's mark level with the others here. */
+const CUSTOMER_HEIGHTS = { Mastercard: 24, "Western Union": 14, Worldpay: 19 } as const;
+
+/** The homepage's marks, in their own proportions. */
+const CUSTOMERS = Object.fromEntries(
+  SDP_BUILDERS.map((logo) => {
+    const height = CUSTOMER_HEIGHTS[logo.name];
+    const width = Math.round((height * logo.width) / logo.height);
+    return [logo.name, { src: logo.src, width, height }];
+  })
+);
 
 function LogoList({
   logos,

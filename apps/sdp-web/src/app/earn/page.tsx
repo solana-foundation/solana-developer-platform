@@ -46,11 +46,11 @@ export default async function EarnPage() {
 
   const sections = (
     <>
-      <HeroSection links={links} />
+      <HeroSection sandbox={sandbox} />
       <WhySection />
-      <UseCasesSection links={links} />
+      <UseCasesSection sandbox={sandbox} />
       <BenefitsSection />
-      <SourcesSection links={links} />
+      <SourcesSection sandbox={sandbox} />
       <IntegrationSection />
       <StickyLink link={sandbox} />
     </>

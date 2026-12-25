@@ -24,13 +24,14 @@ vi.mock("@/i18n/server", async () => {
   };
 });
 
+import type { HomepageLinks } from "./homepage-links";
 import { InterfacesConsole } from "./interfaces/interfaces-console";
 import { INTERFACE_SNIPPETS, lineText, responseRows } from "./interfaces/snippets";
 import { InterfacesSection } from "./interfaces-section";
 
-const links = {
-  signup: { href: "/sign-up", label: "Create account", external: false },
-  sandbox: { href: "/sign-up", label: "Create account", external: false },
+const links: HomepageLinks = {
+  signup: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
+  sandbox: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
   signIn: "/sign-in",
   docs: "https://platform.solana.com/docs",
   openapi: "https://platform.solana.com/docs/reference/api",

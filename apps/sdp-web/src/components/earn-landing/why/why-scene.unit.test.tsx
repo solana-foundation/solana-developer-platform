@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getMessages } from "@/i18n/messages";
-import { I18nProvider } from "@/i18n/provider";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { stubResizeObserver } from "@/test/resize-observer";
@@ -10,10 +8,17 @@ import { stubIntersectionObserver } from "@/test/visibility";
 import { WhyScene } from "./why-scene";
 
 function renderScene() {
-  const { container } = render(<WhyScene />, { wrapper: EnglishI18n });
+  const { container } = render(<WhyScene coins="USDC and USDT" providers="Kamino and Veda" />, {
+    wrapper: EnglishI18n,
+  });
   const [, , markets] = screen.getAllByRole("button");
   if (!markets) throw new Error("expected three reasons");
-  return { markets, lit: () => container.querySelector<HTMLElement>("[data-lit]")?.dataset.lit };
+  return {
+    markets,
+    lit: () => container.querySelector<HTMLElement>("[data-lit]")?.dataset.lit,
+    /* the stylesheet draws the line over whatever has the attribute, "false" included */
+    lined: () => Array.from(container.querySelectorAll("[aria-current]")),
+  };
 }
 
 beforeEach(() => {
@@ -29,12 +34,12 @@ afterEach(() => {
 
 describe("WhyScene", () => {
   it("lights the part of the drawing the reader's reason is about", () => {
-    const { markets, lit } = renderScene();
+    const { markets, lit, lined } = renderScene();
     expect(lit()).toBe("coins");
 
     fireEvent.click(markets);
     expect(lit()).toBe("markets");
-    expect(markets.getAttribute("aria-current")).toBe("true");
+    expect(lined()).toEqual([markets]);
   });
 
   it("follows a mouse over the reasons, not a finger passing over them", () => {
@@ -43,14 +48,5 @@ describe("WhyScene", () => {
     expect(lit()).toBe("coins");
     fireEvent.pointerEnter(markets, { pointerType: "mouse" });
     expect(lit()).toBe("markets");
-  });
-
-  it("lists the stablecoins as the reader's language does", () => {
-    render(
-      <I18nProvider locale="es" messages={getMessages("en")}>
-        <WhyScene />
-      </I18nProvider>
-    );
-    expect(screen.getByText(/: USDC, USDT, USDG, PYUSD y OUSD\.$/)).toBeTruthy();
   });
 });

@@ -8,9 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTACT_CARD_ID } from "@/components/earn-landing/contact/contact-context";
 import * as contactProvider from "@/components/earn-landing/contact/contact-provider";
 import * as contactRequest from "@/components/earn-landing/contact/contact-request";
+import { waitlistHref } from "@/components/homepage/homepage-links";
 import * as releaseGate from "@/components/homepage/release-gate";
+import * as flags from "@/flags";
+import type { AppLocale } from "@/i18n/config";
+import { getMessages } from "@/i18n/messages";
+import { I18nProvider } from "@/i18n/provider";
 import * as i18nServer from "@/i18n/server";
-import { EnglishI18n, translateEnglish } from "@/test/i18n";
+import { translateEnglish } from "@/test/i18n";
 import { LAYOUT_SHARE_IMAGES, layoutMetadata } from "@/test/layout-metadata";
 import EarnPage, { generateMetadata } from "./page";
 
@@ -25,8 +30,14 @@ vi.mock("@/flags", () => ({
 
 const props = { searchParams: Promise.resolve({}) };
 
-async function renderPage(): Promise<Document> {
-  const { prelude } = await prerender(<EnglishI18n>{await EarnPage()}</EnglishI18n>);
+/** The page in English words, its lists and its numbers in `locale`. */
+async function renderPage(locale: AppLocale = "en"): Promise<Document> {
+  vi.spyOn(i18nServer, "getRequestLocale").mockResolvedValue(locale);
+  const { prelude } = await prerender(
+    <I18nProvider locale={locale} messages={getMessages("en")}>
+      {await EarnPage()}
+    </I18nProvider>
+  );
   return new DOMParser().parseFromString(await new Response(prelude).text(), "text/html");
 }
 
@@ -90,15 +101,32 @@ describe("EarnPage", () => {
     expect(provider.mock.calls.length > 0).toBe(contact.reachable);
   });
 
-  it("lists the stablecoins as the reader's language does", async () => {
-    vi.spyOn(i18nServer, "getRequestLocale").mockResolvedValue("es");
-    const facts = (await renderPage()).querySelector("#earn ul");
-    expect(facts?.textContent).toContain("USDC, USDT, USDG, PYUSD y OUSD");
+  it("does not call the waitlist a sandbox, in any of its links", async () => {
+    vi.spyOn(flags, "homepageOpenSignup").mockResolvedValue(false);
+    const doc = await renderPage();
+    const links = Array.from(doc.querySelectorAll(`main a[href="${waitlistHref}"]`));
+    expect(links.length).toBeGreaterThan(0);
+    expect(new Set(links.map((link) => link.textContent))).toEqual(
+      new Set([translateEnglish("Homepage.cta.joinWaitlist")])
+    );
+  });
+
+  it("writes its lists and its amounts as the reader's language does", async () => {
+    const doc = await renderPage("es");
+    const why = doc.querySelector("#why")?.textContent;
+    expect(doc.querySelector("#earn ul")?.textContent).toContain("USDC, USDT, USDG, PYUSD y OUSD");
+    expect(why).toContain("USDC, USDT, USDG, PYUSD y OUSD");
+    expect(why).toContain("Kamino, Jupiter, Veda y Hastra");
+    /* Spanish puts the dollar sign last: one before an amount was written by hand */
+    for (const section of ["#earn", "#use-cases", "#benefits", "#sources"]) {
+      expect(doc.querySelector(section)?.innerHTML, section).toMatch(/\d&nbsp;\$</);
+      expect(doc.querySelector(section)?.innerHTML, section).not.toMatch(/\$[1-9]/);
+    }
   });
 
   it("ships every picture it shows", async () => {
     const markup = (await renderPage()).documentElement.outerHTML;
-    const pictures = new Set(markup.match(/\/earn-landing\/[\w./-]+/g));
+    const pictures = new Set(markup.match(/\/[\w/-]+\.(?:png|svg)/g));
     expect(pictures.size).toBeGreaterThan(0);
     for (const picture of pictures) {
       expect(existsSync(path.join(process.cwd(), "public", picture)), picture).toBe(true);

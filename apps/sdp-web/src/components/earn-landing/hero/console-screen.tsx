@@ -1,42 +1,40 @@
-import { STRATEGIES } from "@/components/earn-landing/strategies";
-import { getTranslations } from "@/i18n/server";
+import { PROVIDERS, STRATEGIES } from "@/components/earn-landing/strategies";
+import { getRequestLocale, getTranslations } from "@/i18n/server";
+import { formatDollars, formatNumber, formatPercent } from "@/lib/number-format";
 import styles from "./console-screen.module.css";
 
-const { hastraPrime, jupiterUsdt, steakhouseUsdg } = STRATEGIES;
-
-/** The example's open positions, largest first; the shares are of the whole and add up to 100. */
+/** The example's open positions, largest first, and the wallets each one is split over. */
 const POSITIONS = [
   {
-    name: steakhouseUsdg.name,
+    ...STRATEGIES.steakhouseUsdg,
     color: "#9945ff",
-    amount: "$3,319.78",
-    share: 49.7,
+    amount: 3319.78,
     wallets: [
-      { wallet: "operations", amount: "$804.12" },
-      { wallet: "treasury", amount: "$2,013.35" },
-      { wallet: "payouts", amount: "$502.31" },
+      { wallet: "operations", amount: 804.12 },
+      { wallet: "treasury", amount: 2013.35 },
+      { wallet: "payouts", amount: 502.31 },
     ],
   },
   {
-    name: hastraPrime.name,
+    ...STRATEGIES.hastraPrime,
     color: "#c287ff",
-    amount: "$1,845.99",
-    share: 27.7,
+    amount: 1845.99,
     wallets: [
-      { wallet: "treasury", amount: "$642.07" },
-      { wallet: "payouts", amount: "$1,203.92" },
+      { wallet: "treasury", amount: 642.07 },
+      { wallet: "payouts", amount: 1203.92 },
     ],
   },
-  { name: jupiterUsdt.name, color: "#e8ccff", amount: "$1,509.60", share: 22.6, wallets: [] },
+  { ...STRATEGIES.jupiterUsdt, color: "#e8ccff", amount: 1509.6, wallets: [] },
 ] as const;
 
-const AVAILABLE = [
-  { ...jupiterUsdt, position: "1,509.60" },
-  { ...steakhouseUsdg, position: "3,319.78" },
-  { ...hastraPrime, position: "1,845.99" },
-] as const;
+const TOTAL = POSITIONS.reduce((sum, { amount }) => sum + amount, 0);
 
-const TOTAL = "$6,675.37";
+/** A position's part of the total, in percent. */
+const shareOf = (amount: number) => (100 * amount) / TOTAL;
+
+/** The same three as the list of strategies under them has them. */
+const [steakhouse, hastra, jupiter] = POSITIONS;
+const AVAILABLE = [jupiter, steakhouse, hastra];
 
 /** A radius whose circle is 100 long, so a share is its own arc length. */
 const RING_RADIUS = 15.9155;
@@ -47,7 +45,8 @@ const RING_GAP = 0.6;
 /** Each position's arc, one after another from the top of the ring. */
 function ringArcs() {
   let offset = RING_TOP;
-  return POSITIONS.map(({ name, color, share }) => {
+  return POSITIONS.map(({ name, color, amount }) => {
+    const share = shareOf(amount);
     const length = share - RING_GAP;
     const arc = { name, color, dashes: `${length} ${100 - length}`, offset };
     offset -= share;
@@ -60,7 +59,8 @@ function ringArcs() {
  * the hero, which hides it from screen readers.
  */
 export async function ConsoleScreen() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
+  const dollars = (amount: number) => formatDollars(locale, amount, 2);
 
   return (
     <div className={styles.console}>
@@ -75,15 +75,15 @@ export async function ConsoleScreen() {
       <div className={styles.totals}>
         <div>
           <span>{t("EarnLanding.console.totals.positions")}</span>
-          <b>{TOTAL}</b>
+          <b>{dollars(TOTAL)}</b>
         </div>
         <div>
           <span>{t("EarnLanding.console.totals.earned")}</span>
-          <b>{"$35.37"}</b>
+          <b>{dollars(35.37)}</b>
         </div>
         <div>
           <span>{t("EarnLanding.console.totals.available")}</span>
-          <b>{"$7,260.34"}</b>
+          <b>{dollars(7260.34)}</b>
         </div>
       </div>
 
@@ -109,7 +109,7 @@ export async function ConsoleScreen() {
               />
             ))}
           </svg>
-          <b>{TOTAL}</b>
+          <b>{dollars(TOTAL)}</b>
         </div>
         <ul>
           {POSITIONS.map((position) => (
@@ -117,15 +117,15 @@ export async function ConsoleScreen() {
               <div className={styles.position}>
                 <i style={{ background: position.color }} />
                 <b>{position.name}</b>
-                <span>{position.amount}</span>
-                <span>{`${position.share}%`}</span>
+                <span>{dollars(position.amount)}</span>
+                <span>{formatPercent(locale, shareOf(position.amount), 1)}</span>
               </div>
               {position.wallets.length > 0 ? (
                 <dl className={styles.wallets}>
                   {position.wallets.map(({ wallet, amount }) => (
                     <div key={wallet}>
                       <dt>{t(`EarnLanding.console.wallets.${wallet}`)}</dt>
-                      <dd>{amount}</dd>
+                      <dd>{dollars(amount)}</dd>
                     </div>
                   ))}
                 </dl>
@@ -159,9 +159,11 @@ export async function ConsoleScreen() {
             <tr key={strategy.name}>
               <td>
                 <b>{strategy.name}</b>
-                <small>{`${strategy.provider} · ${t(`EarnLanding.kinds.${strategy.kind}`)}`}</small>
+                <small>
+                  {`${PROVIDERS[strategy.provider]} · ${t(`EarnLanding.kinds.${strategy.kind}`)}`}
+                </small>
               </td>
-              <td>{strategy.position}</td>
+              <td>{formatNumber(locale, strategy.amount, 2)}</td>
               <td>{"–"}</td>
               <td>{"–"}</td>
               <td>{t("EarnLanding.console.strategies.excluded")}</td>

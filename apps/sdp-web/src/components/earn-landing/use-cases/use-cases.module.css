@@ -70,6 +70,8 @@
 }
 
 .list {
+  --turn-line: #893ddf;
+
   margin: clamp(28px, 2.8vw, 40px) 0 0;
   padding: 0;
   border-bottom: 1px solid var(--line);
@@ -129,26 +131,6 @@
 .list button[aria-current="step"]::before,
 .list button[aria-current="step"] b {
   opacity: 1;
-}
-
-/* the line over the step fills as its turn runs out, and stays full on one the reader picked */
-.list [aria-current="step"]::after {
-  content: "";
-  position: absolute;
-  inset: -1px 0 auto;
-  height: 2px;
-  background: #893ddf;
-  transform-origin: 0 50%;
-}
-
-.list[data-playing="true"] [aria-current="step"]::after {
-  animation: fill var(--turn) linear;
-}
-
-@keyframes fill {
-  from {
-    transform: scaleX(0);
-  }
 }
 
 /* one panel over another, the current one showing */

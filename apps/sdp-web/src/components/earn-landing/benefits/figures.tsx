@@ -1,9 +1,9 @@
 import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
 import { EXAMPLE_BALANCE } from "@/components/earn-landing/sources/example-yield";
-import { type Provider, STRATEGIES } from "@/components/earn-landing/strategies";
+import { PROVIDERS, type ProviderName, STRATEGIES } from "@/components/earn-landing/strategies";
 import { getRequestLocale, getTranslations } from "@/i18n/server";
-import { formatDollars } from "@/lib/number-format";
+import { formatCompactDollars, formatDollars } from "@/lib/number-format";
 import styles from "./figures.module.css";
 
 /*
@@ -11,13 +11,13 @@ import styles from "./figures.module.css";
  * which has the words over them. Names and amounts are the example's own.
  */
 
-const MARKS: Partial<Record<Provider, string>> = {
+const MARKS: Partial<Record<ProviderName, string>> = {
   Jupiter: "/earn-landing/providers/jupiter.png",
   Kamino: "/earn-landing/providers/kamino.png",
 };
 
 /** A provider's mark, or its letter where it has no small one. */
-function ProviderMark({ provider }: { provider: Provider }) {
+function ProviderMark({ provider }: { provider: ProviderName }) {
   const mark = MARKS[provider];
   return mark ? (
     <Image className={styles.mark} src={mark} alt="" width={28} height={28} unoptimized />
@@ -26,18 +26,18 @@ function ProviderMark({ provider }: { provider: Provider }) {
   );
 }
 
-const EXIT_TIMES = ["instant", "nextDay", "twoDays"] as const;
+const EXIT_TIMES = ["instant", "delayed"] as const;
 
-/** Each strategy's one way out: up to an amount at once, or all of it the next day. */
+/** Each strategy's one way out: up to an amount at once, or a request that waits in a queue. */
 const EXITS = [
-  { ...STRATEGIES.jupiterUsdt, instant: "$4.2M" },
-  { ...STRATEGIES.steakhouseUsdg, instant: "$250K" },
+  { ...STRATEGIES.jupiterUsdt, instant: 4_200_000 },
+  { ...STRATEGIES.steakhouseUsdg, instant: 250_000 },
   { ...STRATEGIES.primeOusd, instant: null },
 ] as const;
 
-/** How fast three strategies pay out: a line from each one to the day its money is out. */
+/** How fast three strategies pay out: a line from each one to the time its money is out. */
 export async function ExitFigure() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
 
   return (
     <div className={cn(styles.figure, styles.exits)} aria-hidden="true">
@@ -50,16 +50,18 @@ export async function ExitFigure() {
         {EXITS.map(({ name, provider, instant }) => (
           <li key={name}>
             <b>
-              <ProviderMark provider={provider} />
+              <ProviderMark provider={PROVIDERS[provider]} />
               {name}
             </b>
-            <div className={styles.track} data-out={instant ? "instant" : "nextDay"}>
+            <div className={styles.track} data-out={instant ? "instant" : "delayed"}>
               {instant ? (
                 <span className={styles.now}>
-                  {t("EarnLanding.benefits.exit.upTo", { amount: instant })}
+                  {t("EarnLanding.benefits.exit.upTo", {
+                    amount: formatCompactDollars(locale, instant),
+                  })}
                 </span>
               ) : (
-                <span className={styles.later}>{t("EarnLanding.benefits.exit.full")}</span>
+                <span className={styles.later}>{t("EarnLanding.benefits.exit.queued")}</span>
               )}
             </div>
           </li>
@@ -120,7 +122,7 @@ function MixPart({
 }: {
   /** Percent of the whole, which sets its size. */
   share: number;
-  provider: Provider;
+  provider: ProviderName;
   name?: string;
   className: string;
 }) {
@@ -148,7 +150,7 @@ export function MixFigure() {
 
 /** A partner's own products stacked up: savings on top, investments under it, room for the next. */
 export async function ProductsFigure() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
 
   return (
     <div className={cn(styles.figure, styles.products)} aria-hidden="true">
@@ -158,8 +160,12 @@ export async function ProductsFigure() {
       </div>
       <div className={cn(styles.box, styles.savings)}>
         <b>{t("EarnLanding.benefits.products.savings")}</b>
-        <strong>{"$1,240.00"}</strong>
-        <span>{t("EarnLanding.benefits.products.earned", { amount: "+$12.48" })}</span>
+        <strong>{formatDollars(locale, 1240, 2)}</strong>
+        <span>
+          {t("EarnLanding.benefits.products.earned", {
+            amount: `+${formatDollars(locale, 12.48, 2)}`,
+          })}
+        </span>
         <svg viewBox="0 0 244 148" aria-hidden="true">
           <linearGradient id="earn-savings">
             <stop stopColor="#0f0f13" stopOpacity="0" />
@@ -177,7 +183,7 @@ export async function ProductsFigure() {
 
 /** A team's daily limit: a transfer under it goes through, one over it waits for an admin. */
 export async function PolicyFigure() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
 
   return (
     <div className={cn(styles.figure, styles.policy)} aria-hidden="true">
@@ -198,15 +204,15 @@ export async function PolicyFigure() {
       </svg>
       <b className={cn(styles.box, styles.team)}>{t("EarnLanding.benefits.policies.team")}</b>
       <span className={styles.limit}>
-        {t("EarnLanding.benefits.policies.limit", { amount: "$250,000" })}
+        {t("EarnLanding.benefits.policies.limit", { amount: formatDollars(locale, 250_000) })}
       </span>
       <div className={styles.box}>
         <span>{t("EarnLanding.benefits.policies.through")}</span>
-        <b>{"$80,000"}</b>
+        <b>{formatDollars(locale, 80_000)}</b>
       </div>
       <div className={styles.box}>
         <span>{t("EarnLanding.benefits.policies.approval")}</span>
-        <b>{"$400,000"}</b>
+        <b>{formatDollars(locale, 400_000)}</b>
       </div>
     </div>
   );

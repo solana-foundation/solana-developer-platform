@@ -21,7 +21,7 @@ export async function StartSection({ links }: { links: HomepageLinks }) {
           : { ...links.sandbox, label: t("Homepage.start.openSandbox") }
       }
       // the note promises devnet keys, which the waitlist cannot give
-      doorNote={links.sandbox.external || links.signedIn ? undefined : t("Homepage.start.doorNote")}
+      doorNote={links.sandbox.kind === "signup" ? t("Homepage.start.doorNote") : undefined}
     />
   );
 }

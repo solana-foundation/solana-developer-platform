@@ -52,9 +52,9 @@
   line-height: 1;
 }
 
-/* ── the exits: a line per strategy across three times, the first of them set apart ── */
+/* ── the exits: a line per strategy across two times, the first of them set apart ── */
 .exits {
-  --columns: minmax(0, 1.9fr) minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
+  --columns: minmax(0, 1.9fr) minmax(0, 1.2fr) minmax(0, 2fr);
 
   display: grid;
   grid-template-rows: auto 1fr;
@@ -104,14 +104,12 @@
   list-style: none;
 }
 
-/* the two later times' rules, faded at both ends */
+/* the later time's rule, faded at both ends */
 .exits ul::before {
   content: "";
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(#0f0f131f, #0f0f131f) calc(100% * 3.6 / 5.1) 0 / 1px 100% no-repeat,
-    linear-gradient(#0f0f131f, #0f0f131f) calc(100% * 4.6 / 5.1) 0 / 1px 100% no-repeat;
+  background: linear-gradient(#0f0f131f, #0f0f131f) calc(100% * 4.1 / 5.1) 0 / 1px 100% no-repeat;
   -webkit-mask: linear-gradient(#0000, #000 18% 82%, #0000);
   mask: linear-gradient(#0000, #000 18% 82%, #0000);
 }
@@ -131,7 +129,7 @@
   background: linear-gradient(90deg, #0f0f1300, #0f0f131f 60%);
 }
 
-.exits li:has([data-out="nextDay"]) b::after {
+.exits li:has([data-out="delayed"]) b::after {
   background: none;
 }
 
@@ -141,8 +139,7 @@
  */
 .track {
   --first: 18.75%;
-  --second: 53.125%;
-  --third: 84.375%;
+  --second: 68.75%;
   --out: var(--first);
   --dot: #c6c6ca;
   --first-dot: var(--dot);
@@ -150,14 +147,13 @@
 
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr);
   grid-column: 2 / -1;
   place-items: center;
   align-self: stretch;
   background:
     radial-gradient(circle at var(--first) 50%, var(--first-dot) 0 2.5px, #c6c6ca00 3.2px),
     radial-gradient(circle at var(--second) 50%, var(--dot) 0 2.5px, #c6c6ca00 3.2px),
-    radial-gradient(circle at var(--third) 50%, var(--dot) 0 2.5px, #c6c6ca00 3.2px),
     linear-gradient(
       90deg,
       var(--lead-in) var(--first),
@@ -179,14 +175,14 @@
   transition: clip-path 900ms var(--e) 200ms;
 }
 
-/* nothing leaves at once: dashes from under the name to the next day */
-.track[data-out="nextDay"] {
+/* nothing leaves at once: dashes from under the name to the later time */
+.track[data-out="delayed"] {
   --out: var(--second);
   --first-dot: #c6c6ca00;
   --lead-in: #0f0f1300;
 }
 
-.track[data-out="nextDay"]::before {
+.track[data-out="delayed"]::before {
   left: calc(-1 * var(--reach, 48px));
   width: calc(var(--out) + var(--reach, 48px));
   background: linear-gradient(90deg, #0f0f1300, #0f0f1333 45%, #a75aff);

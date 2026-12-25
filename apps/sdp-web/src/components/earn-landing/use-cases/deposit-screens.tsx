@@ -1,10 +1,12 @@
 import { cn } from "@sdp/ui/cn";
 import type { ReactNode } from "react";
 import { STRATEGIES } from "@/components/earn-landing/strategies";
-import { getTranslations } from "@/i18n/server";
+import { getRequestLocale, getTranslations } from "@/i18n/server";
+import { formatDollars, formatNumber } from "@/lib/number-format";
 import styles from "./deposit-screens.module.css";
 
-/** The example the five screens follow: 250 USDC into one of three strategies. */
+/** The example the five screens follow: this much USDC into the first of three strategies. */
+const DEPOSIT = 250;
 const CHOICES = [
   { name: STRATEGIES.steakhouseUsdc.name, runBy: "Steakhouse" },
   { name: STRATEGIES.jupiterUsdc.name, runBy: "Jupiter" },
@@ -15,19 +17,12 @@ const [PICKED, OTHER] = CHOICES;
 const CHECKS = ["strategy", "policy", "deposit"] as const;
 
 const DEPOSITS = [
-  { id: "now", strategy: PICKED.name, amount: "$250.00" },
-  { id: "earlier", strategy: PICKED.name, amount: "$500.00" },
-  { id: "first", strategy: OTHER.name, amount: "$640.00" },
+  { id: "now", strategy: PICKED.name, amount: DEPOSIT },
+  { id: "earlier", strategy: PICKED.name, amount: 500 },
+  { id: "first", strategy: OTHER.name, amount: 640 },
 ] as const;
 
 const TABS = ["strategies", "activity", "customers", "embed"] as const;
-
-const TOTALS = [
-  { id: "wallets", value: "300" },
-  { id: "positions", value: "303" },
-  { id: "held", value: "$96,184.37" },
-  { id: "fees", value: "$64.84" },
-] as const;
 
 /** One small screen of the walk-through: a picture, so assistive tech hears its one label. */
 function Screen({
@@ -90,14 +85,17 @@ function CheckMark({ done }: { done: boolean }) {
 
 /** Solana Earn checks the deposit and builds it, up to the signature. */
 export async function PrepareScreen() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
+  const amount = formatNumber(locale, DEPOSIT, 2);
 
   return (
     <Screen
-      label={t("EarnLanding.deposit.screens.prepare.label")}
+      label={t("EarnLanding.deposit.screens.prepare.label", { amount })}
       title={t("EarnLanding.deposit.screens.prepare.title")}
     >
-      <span className={styles.hint}>{t("EarnLanding.deposit.screens.prepare.hint")}</span>
+      <span className={styles.hint}>
+        {t("EarnLanding.deposit.screens.prepare.hint", { amount })}
+      </span>
       <div className={cn(styles.rows, styles.checks)}>
         {CHECKS.map((check) => (
           <div key={check}>
@@ -126,18 +124,19 @@ function Coin() {
 
 /** The customer approves it in their own wallet. */
 export async function WalletScreen() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
+  const amount = formatNumber(locale, DEPOSIT, 2);
 
   return (
     <Screen
-      label={t("EarnLanding.deposit.screens.wallet.label", { strategy: PICKED.name })}
+      label={t("EarnLanding.deposit.screens.wallet.label", { amount, strategy: PICKED.name })}
       title={t("EarnLanding.deposit.screens.wallet.title")}
     >
       <div className={styles.request}>
         <span>{t("EarnLanding.deposit.screens.wallet.action")}</span>
         <b className={styles.amount}>
           <Coin />
-          {t("EarnLanding.deposit.screens.wallet.amount")}
+          {t("EarnLanding.deposit.screens.wallet.amount", { amount })}
         </b>
         <dl>
           <div>
@@ -157,11 +156,14 @@ export async function WalletScreen() {
 
 /** The deposit has settled, at the top of the activity. */
 export async function ActivityScreen() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
 
   return (
     <Screen
-      label={t("EarnLanding.deposit.screens.activity.label", { strategy: PICKED.name })}
+      label={t("EarnLanding.deposit.screens.activity.label", {
+        amount: formatNumber(locale, DEPOSIT, 2),
+        strategy: PICKED.name,
+      })}
       title={t("EarnLanding.deposit.screens.activity.title")}
     >
       <div className={cn(styles.rows, styles.activity)}>
@@ -172,7 +174,7 @@ export async function ActivityScreen() {
               <b>{strategy}</b>
               <span>{t(`EarnLanding.deposit.screens.activity.deposits.${id}`)}</span>
             </div>
-            <em>{amount}</em>
+            <em>{formatDollars(locale, amount, 2)}</em>
           </div>
         ))}
       </div>
@@ -180,9 +182,15 @@ export async function ActivityScreen() {
   );
 }
 
-/** Every customer's position in one place. */
+/** Every customer's position in one place, and the network fees of a month, as the product has them. */
 export async function CustomersScreen() {
-  const t = await getTranslations();
+  const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
+  const totals = [
+    { id: "wallets", value: formatNumber(locale, 300) },
+    { id: "positions", value: formatNumber(locale, 303) },
+    { id: "held", value: formatDollars(locale, 96_184.37, 2) },
+    { id: "fees", value: `${formatNumber(locale, 0.0048, 4)} SOL` },
+  ] as const;
 
   return (
     <Screen
@@ -198,7 +206,7 @@ export async function CustomersScreen() {
         ))}
       </div>
       <dl className={styles.totals}>
-        {TOTALS.map(({ id, value }) => (
+        {totals.map(({ id, value }) => (
           <div key={id}>
             <dt>{t(`EarnLanding.deposit.screens.customers.totals.${id}`)}</dt>
             <dd>{value}</dd>

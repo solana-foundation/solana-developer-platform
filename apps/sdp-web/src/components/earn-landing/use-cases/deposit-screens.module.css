@@ -247,6 +247,7 @@
   font: 400 28px / 32px var(--font);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* a phone: a size down, whole */
@@ -268,7 +269,15 @@
     line-height: 32px;
   }
 
+  /* the smallest phones cut the strip at the card's edge */
+  .tabs {
+    overflow-x: clip;
+  }
+
+  /* the longest amount of any language stays clear of the one beside it. In vw: WebKit applies the
+     zoom above to cqw twice */
   .totals dd {
+    font-size: min(28px, 6.4vw);
     line-height: 28px;
   }
 }

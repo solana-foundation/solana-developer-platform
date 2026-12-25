@@ -1,6 +1,6 @@
 import { cn } from "@sdp/ui/cn";
 import shared from "@/components/homepage/homepage.module.css";
-import { externalLinkProps, type HomepageLinks } from "@/components/homepage/homepage-links";
+import { externalLinkProps, type SignupLink } from "@/components/homepage/homepage-links";
 import { getRequestLocale, getTranslations } from "@/i18n/server";
 import { ContactLink } from "./contact/contact-link";
 import { takesContactRequests } from "./contact/contact-request";
@@ -8,13 +8,11 @@ import page from "./earn-landing.module.css";
 import { ConsoleScreen } from "./hero/console-screen";
 import styles from "./hero/hero.module.css";
 import { PartnerLogos } from "./hero/partner-logos";
-import { earnSandboxLink } from "./sandbox-link";
 import { listCoins } from "./strategies";
 
 /** The first screen: what Solana Earn is, three facts, the ways in, and the product itself. */
-export async function HeroSection({ links }: { links: HomepageLinks }) {
+export async function HeroSection({ sandbox }: { sandbox: SignupLink }) {
   const [t, locale] = await Promise.all([getTranslations(), getRequestLocale()]);
-  const sandbox = earnSandboxLink(links, t("EarnLanding.sandbox"));
 
   return (
     <header id="earn" data-ground="paper" className={styles.hero}>

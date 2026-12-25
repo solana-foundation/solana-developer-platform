@@ -283,6 +283,11 @@
   mask: var(--logo) 50% / contain no-repeat;
 }
 
+/* the homepage's files are drawn at 70%: this ink through them is the partners' grey */
+.logoGroup > .logoList .logo {
+  background: #262435;
+}
+
 /* the list runs three times over: two still span the strip as the first leaves, so no seam shows */
 .marquee {
   display: flex;
