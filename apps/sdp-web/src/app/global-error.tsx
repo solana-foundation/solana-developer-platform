@@ -1,17 +1,18 @@
 "use client";
 
-import { Button } from "@sdp/ui/button";
+import { buttonClassName } from "@sdp/ui/button-class";
 import * as Sentry from "@sentry/nextjs";
 import { useEffect, useState } from "react";
 import { ErrorPanel } from "@/components/error-panel";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { type AppLocale, defaultLocale, isAppLocale, localeCookieName } from "@/i18n/config";
-import { englishSourceMessages } from "@/i18n/locales/en";
-import { loadMessages, type Messages } from "@/i18n/messages";
+import type { Messages } from "@/i18n/messages";
 import { translate } from "@/i18n/translate";
+import english from "@/messages/en.json";
 import { APP_FONT_VARIABLES } from "./fonts";
 // Next renders this page as its own document, without the root layout's styles, faces or theme,
-// so it brings each of them itself.
+// so it brings each of them itself. Every other page loads it up front, so it takes no more than
+// it draws: the `Error` copy without the rest of the catalog, a button's classes without `Button`.
 import "./globals.css";
 
 function resolveClientLocale(): AppLocale {
@@ -41,20 +42,21 @@ export default function GlobalError({
 }) {
   const [eventId, setEventId] = useState<string | null>(null);
   const [locale, setLocale] = useState<AppLocale>(defaultLocale);
-  // English paints first, exactly as before (locale state starts at the
-  // default). Localized catalogs live in their own async chunks rather than
-  // the main bundle, so the resolved locale's catalog swaps in once loaded —
-  // and `locale` (the rendered lang) flips only together with it, so the
-  // document never claims a language the rendered copy doesn't speak, even
-  // while loading or if the catalog fails to load.
-  const [messages, setMessages] = useState<Messages>(englishSourceMessages);
+  // English paints first (locale state starts at the default). The resolved
+  // locale's catalog swaps in once loaded, and `locale` (the rendered lang)
+  // flips only together with it, so the document never claims a language the
+  // rendered copy doesn't speak, even while loading or if the catalog fails
+  // to load.
+  const [messages, setMessages] = useState<Pick<Messages, "Error">>(english);
 
   useEffect(() => {
     const id = Sentry.captureException(error);
     setEventId(id);
     const resolvedLocale = resolveClientLocale();
+    if (resolvedLocale === defaultLocale) return;
     let cancelled = false;
-    loadMessages(resolvedLocale)
+    import("@/i18n/messages")
+      .then(({ loadMessages }) => loadMessages(resolvedLocale))
       .then((localized) => {
         if (!cancelled) {
           setLocale(resolvedLocale);
@@ -71,7 +73,7 @@ export default function GlobalError({
     <html className={APP_FONT_VARIABLES} lang={locale} suppressHydrationWarning>
       <body>
         <ThemeProvider>
-          <main className="flex min-h-dvh items-center justify-center p-6">
+          <main className="flex min-h-dvh items-center justify-center p-6 text-primary">
             <ErrorPanel
               description={translate(messages, "Error.viewDescription")}
               headingLevel="h1"
@@ -82,17 +84,17 @@ export default function GlobalError({
               }
               title={translate(messages, "Error.viewTitle")}
             >
-              <Button onClick={() => retry()} type="button">
+              <button className={buttonClassName()} onClick={() => retry()} type="button">
                 {translate(messages, "Error.tryAgain")}
-              </Button>
+              </button>
               {eventId ? (
-                <Button
+                <button
+                  className={buttonClassName({ variant: "secondary" })}
                   onClick={() => Sentry.showReportDialog({ eventId })}
                   type="button"
-                  variant="secondary"
                 >
                   {translate(messages, "Error.reportIssue")}
-                </Button>
+                </button>
               ) : null}
             </ErrorPanel>
           </main>

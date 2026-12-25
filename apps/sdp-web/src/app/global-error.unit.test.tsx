@@ -14,8 +14,7 @@ describe("GlobalError", () => {
 
     expect(markup).toMatch(/<html class="app-font-variables" lang="en"/);
     expect(markup).toContain("This view couldn&#x27;t load");
-    expect(markup).toContain('data-variant="default"');
-    expect(markup).toContain("Try again");
+    expect(markup).toMatch(/<button class="[^"]*" type="button">Try again/);
   });
 
   it("names the page with the one h1, since no layout above it does", () => {

@@ -302,6 +302,13 @@
   }
 }
 
+/* a page that keeps wider margins on a tablet, its bar and footer with it */
+@media (min-width: 601px) and (max-width: 1000px) {
+  .wideMargins {
+    --band: calc(100vw - 80px);
+  }
+}
+
 @media (max-width: 760px) {
   .root {
     --pr: 24px;

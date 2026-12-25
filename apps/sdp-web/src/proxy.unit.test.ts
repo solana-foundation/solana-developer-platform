@@ -45,6 +45,13 @@ describe("public web routes", () => {
     expect(isPublicRoute(new NextRequest("https://dashboard.example.com/terms"))).toBe(true);
   });
 
+  it("serves the Earn page to anyone, and nothing under it", () => {
+    expect(isPublicRoute(new NextRequest("https://dashboard.example.com/earn"))).toBe(true);
+    expect(isPublicRoute(new NextRequest("https://dashboard.example.com/earn/anything"))).toBe(
+      false
+    );
+  });
+
   it("keeps shareable payment checkout links unauthenticated", () => {
     expect(isPublicRoute(new NextRequest("https://dashboard.example.com/pay/public-token"))).toBe(
       true

@@ -10,16 +10,32 @@ import { resolveDocsUrl } from "@/lib/docs-url";
 export const DASHBOARD_PATH = "/dashboard";
 
 /**
- * Where each section's "more" link opens. Fixed product routes, whatever the signup state: a
- * signed-out visitor is sent through sign-in by the dashboard's own guard.
+ * A dashboard page's address from a page outside every Project: the bare dashboard picks the
+ * visitor's Project and goes on to the page.
+ *
+ * @param page - The page's path, as the dashboard's own routes spell it.
+ * @returns The address.
  */
-export const SECTION_LINKS = {
-  issuance: "/dashboard/issuance",
-  markets: "/dashboard/markets",
-  // TODO: no page, redirect or rewrite serves /policies yet, so this link ends on a missing page
-  // after sign-in. Point it at the policy documentation or create the page.
-  policies: "/policies",
-} as const satisfies Record<string, string>;
+export function dashboardPageHref(page: `${typeof DASHBOARD_PATH}/${string}`): string {
+  return `${DASHBOARD_PATH}?return_to=${encodeURIComponent(page)}`;
+}
+
+/** The public pages that share the bar and the footer. */
+export type SitePage = "home" | "earn";
+
+/** The Earn landing page. */
+export const EARN_PAGE_PATH = "/earn";
+
+/**
+ * A homepage section's link, as the shared bar and footer set it.
+ *
+ * @param page - The page the link stands on.
+ * @param section - The section's id on the homepage.
+ * @returns An in-page anchor on the homepage, the section's full path elsewhere.
+ */
+export function homepageSectionHref(page: SitePage, section: string): string {
+  return page === "home" ? `#${section}` : `/#${section}`;
+}
 
 /** The waitlist form; signups go here while open signup is off. */
 export const waitlistHref = "https://solanafoundation.typeform.com/to/PLfMTDQs";
@@ -33,8 +49,13 @@ const OPENAPI_PATH = "reference/api";
  */
 const LLMS_PATH = DEFAULT_SDP_AI_LLMS_URL.slice(DEFAULT_SDP_DOCS_URL.length);
 
+/** Where the homepage's account call to action leads: the dashboard, the sign-up form, or the waitlist. */
+type AccountEntry = "dashboard" | "signup" | "waitlist";
+
 /** The homepage's sign-up call to action: the account form, or the waitlist while signup is closed. */
 export type SignupLink = {
+  /** What it opens: the account call to action's place, or the hosted sandbox's sign-up form. */
+  kind: AccountEntry | "hostedSandbox";
   href: string;
   label: string;
   /** Opens in a new tab (the waitlist form is off-site). */
@@ -65,9 +86,6 @@ export function externalLinkProps(external = false) {
     rel: external ? "noreferrer" : undefined,
   };
 }
-
-/** Where the homepage's account call to action leads: the dashboard, the sign-up form, or the waitlist. */
-type AccountEntry = "dashboard" | "signup" | "waitlist";
 
 /** A session wins; otherwise the `homepageOpenSignup` flag picks the sign-up form or the waitlist. */
 function accountEntry({
@@ -108,13 +126,13 @@ export function resolveHomepageLinks({
   const entry = accountEntry({ signedIn, openSignup });
   switch (entry) {
     case "dashboard":
-      signup = { href: DASHBOARD_PATH, label: dashboardLabel, external: false };
+      signup = { kind: entry, href: DASHBOARD_PATH, label: dashboardLabel, external: false };
       break;
     case "signup":
-      signup = { href: SIGN_UP_PATH, label: createAccountLabel, external: false };
+      signup = { kind: entry, href: SIGN_UP_PATH, label: createAccountLabel, external: false };
       break;
     case "waitlist":
-      signup = { href: waitlistHref, label: joinWaitlistLabel, external: true };
+      signup = { kind: entry, href: waitlistHref, label: joinWaitlistLabel, external: true };
       break;
     default: {
       const exhaustive: never = entry;
@@ -124,7 +142,12 @@ export function resolveHomepageLinks({
   return {
     signup,
     sandbox: hostedSandbox
-      ? { href: hostedSandboxSignUpHref(), label: trySandboxLabel, external: true }
+      ? {
+          kind: "hostedSandbox",
+          href: hostedSandboxSignUpHref(),
+          label: trySandboxLabel,
+          external: true,
+        }
       : signup,
     signIn: signedIn ? DASHBOARD_PATH : SIGN_IN_PATH,
     signedIn,

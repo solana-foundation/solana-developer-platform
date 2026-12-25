@@ -6,7 +6,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ComingSoon } from "@/components/homepage/coming-soon";
 import shared from "@/components/homepage/homepage.module.css";
 import { useRiseArrived } from "@/components/homepage/rise";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 import { formatNumber } from "@/lib/number-format";
 import { type BenchController, createBenchController } from "./bench-controller";
 import type { FigFonts } from "./figures/make-fig";
@@ -36,7 +36,7 @@ function resolveFigureFonts(el: Element): FigFonts {
  * @returns The bench.
  */
 export function PaymentBench({ comingSoonKinds }: { comingSoonKinds: readonly PaymentKind[] }) {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const locale = useLocale();
   const [current, setCurrent] = useState(0);
   const reducedMotion = useReducedMotion() ?? false;

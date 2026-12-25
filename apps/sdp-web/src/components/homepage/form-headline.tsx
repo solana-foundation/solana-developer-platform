@@ -9,8 +9,14 @@ import { useRiseArrived } from "./rise";
 /** A run of headline text, optionally wrapped in its own span (a highlighted phrase), or a line break. */
 export type HeadlinePart = string | { text: string; className?: string } | { lineBreak: true };
 
-/** "paint": the stages run on a CSS clock from first paint (`formAt`), never set by script. */
-type FormState = "hidden" | "outline" | "mat" | "solid" | "paint";
+/**
+ * "paint": the stages run on a CSS clock from first paint (`formAt`), never set by script.
+ * "bloom": the other motion's one stage before "solid".
+ */
+type FormState = "hidden" | "outline" | "mat" | "solid" | "paint" | "bloom";
+
+/** One letter's bloom, as form-headline.module.css times it. */
+const BLOOM_MS = 1000;
 
 type Word = { key: string; letters: { key: string; index: number; letter: string }[] };
 /** `last`: the index of the run's last letter, which sets the moment its phrase is set. */
@@ -73,6 +79,11 @@ type FormHeadlineProps = {
   /** Milliseconds between letters. */
   stagger?: number;
   /**
+   * How the letters form: "outline" (the default) draws them, blurs them magenta and sets the ink;
+   * "bloom" raises each one out of a violet blur.
+   */
+  motion?: "outline" | "bloom";
+  /**
    * Starts the headline from outside (the hero times its own). When omitted, the headline forms
    * 160ms after its `Rise` block arrives, or when it reaches the screen outside any block.
    */
@@ -85,8 +96,8 @@ type FormHeadlineProps = {
 };
 
 /**
- * A headline whose letters form in (outline → blur → ink). Screen readers get the sentence once,
- * as plain text; the animated letters are hidden from them. Under reduced motion the CSS shows
+ * A headline whose letters form in (`motion`). Screen readers get the sentence once, as plain
+ * text; the animated letters are hidden from them. Under reduced motion the CSS shows
  * the text at once; without script, the page's noscript style does (`data-form-letter`,
  * `data-form-phrase`). A highlighted phrase carries its last letter's index (--run-end) and the
  * headline its own last letter's (--letter-last), so a phrase's CSS can bring its bubble up as
@@ -97,6 +108,7 @@ export function FormHeadline({
   parts,
   className,
   stagger = 22,
+  motion = "outline",
   start,
   formAt,
 }: FormHeadlineProps) {
@@ -119,15 +131,24 @@ export function FormHeadline({
       setState("solid");
       return;
     }
-    const timers = [
-      window.setTimeout(() => setState("outline"), startDelay),
-      window.setTimeout(() => setState("mat"), startDelay + 380 + spread * 0.4),
-      window.setTimeout(() => setState("solid"), startDelay + 980 + spread * 0.6),
-    ];
+    const stages: readonly (readonly [FormState, number])[] =
+      motion === "bloom"
+        ? [
+            ["bloom", 0],
+            ["solid", (letterCount - 1) * stagger + BLOOM_MS],
+          ]
+        : [
+            ["outline", 0],
+            ["mat", 380 + spread * 0.4],
+            ["solid", 980 + spread * 0.6],
+          ];
+    const timers = stages.map(([stage, at]) =>
+      window.setTimeout(() => setState(stage), startDelay + at)
+    );
     return () => {
       for (const timer of timers) window.clearTimeout(timer);
     };
-  }, [paint, shouldStart, reducedMotion, spread, startDelay]);
+  }, [paint, shouldStart, reducedMotion, motion, letterCount, stagger, spread, startDelay]);
 
   const spoken = parts.map(partText).join("").replace(/\s+/g, " ").trim();
 

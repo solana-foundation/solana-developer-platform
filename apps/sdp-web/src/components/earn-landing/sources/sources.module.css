@@ -1,0 +1,461 @@
+/* A dark block between two paper ones, its own corners rounded: the example over the strategies. */
+.section {
+  position: relative;
+  isolation: isolate;
+  padding-block: var(--pad);
+  background: var(--paper);
+}
+
+.section::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--sheet);
+  background:
+    radial-gradient(58% 70% at 100% 0, #54238173, #54238100),
+    radial-gradient(44% 50% at 0 100%, #54238133, #54238100), #0a090d;
+}
+
+.label {
+  display: block;
+  font: 500 var(--tl) / round(1.3em, 4px) var(--font);
+  letter-spacing: -0.01em;
+  color: var(--sub-n);
+}
+
+/* ── the headline, and what the mix earns in a year ── */
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
+  align-items: end;
+  gap: 0 48px;
+}
+
+.year {
+  text-align: right;
+}
+
+.year b {
+  display: block;
+  margin-top: -0.06em;
+  font: 400 round(clamp(44px, 4.8vw, 72px), 1px) / round(0.9em, 4px) var(--font);
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+
+.year .label {
+  margin-top: 10px;
+}
+
+.year i {
+  color: var(--night-ink);
+  font-style: normal;
+}
+
+/* ── the slider ── */
+.mix {
+  margin-top: var(--lead);
+}
+
+.halves {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.halves p {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.halves p > * {
+  font-variant-numeric: tabular-nums;
+}
+
+.halves b {
+  margin-top: 6px;
+}
+
+.halves span {
+  color: var(--sub-n);
+}
+
+.right {
+  text-align: right;
+}
+
+.right p {
+  flex-direction: row-reverse;
+}
+
+.slider {
+  --track: linear-gradient(
+    90deg,
+    #9945ff 0,
+    #893ddf calc(var(--mix) * 100%),
+    #ffffff24 calc(var(--mix) * 100%)
+  );
+  --thumb: 0 6px 16px -4px #000000b3, 0 0 0 7px #9945ff33;
+
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin: 6px 0 0;
+  appearance: none;
+  background: none;
+  cursor: grab;
+}
+
+.slider:hover,
+.slider:active {
+  --thumb: 0 6px 16px -4px #000000b3, 0 0 0 11px #9945ff4d;
+}
+
+.slider:active {
+  cursor: grabbing;
+}
+
+.slider:focus-visible {
+  --thumb: 0 0 0 3px #0f0e13, 0 0 0 6px #9945ff;
+
+  outline: 0;
+}
+
+.slider::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--track);
+}
+
+.slider::-moz-range-track {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--track);
+}
+
+.slider::-webkit-slider-thumb {
+  width: 30px;
+  height: 30px;
+  margin-top: -10px;
+  border: 0;
+  border-radius: 50%;
+  appearance: none;
+  background: var(--night-ink);
+  box-shadow: var(--thumb);
+  transition: box-shadow 200ms;
+}
+
+.slider::-moz-range-thumb {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--night-ink);
+  box-shadow: var(--thumb);
+  transition: box-shadow 200ms;
+}
+
+/* ── the year in four columns: every one holds its figure, then grows with it ── */
+.columns {
+  --inset: clamp(10px, 1.4vw, 22px);
+
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: clamp(150px, 12vw, 184px);
+  margin-top: var(--lead);
+  border-top: 1px solid #ffffff24;
+}
+
+.columns > div {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.columns > div + div {
+  border-left: 1px solid #ffffff24;
+}
+
+.columns span {
+  padding: 16px var(--inset) 0;
+  font: 500 var(--tl) / round(1.1em, 4px) var(--font);
+  letter-spacing: -0.01em;
+  color: #fbfaf966;
+}
+
+.columns p {
+  box-sizing: border-box;
+  height: calc(56px + (100% - 104px) * var(--height));
+  padding: 14px var(--inset);
+  background: #ffffff14;
+  backdrop-filter: blur(6px);
+  transform-origin: 50% 100%;
+  transition:
+    height 500ms var(--e),
+    transform 900ms var(--e);
+}
+
+.columns b {
+  display: block;
+  font: 400 round(clamp(15px, 1.9vw, 28px), 1px) / round(1.1em, 4px) var(--font);
+  letter-spacing: -0.02em;
+  color: var(--night-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity 500ms 500ms;
+}
+
+/* today's figure has a word after it, which may go under it */
+.today b {
+  white-space: normal;
+}
+
+.last p {
+  background: #9945ff1f;
+  box-shadow:
+    inset 0 0 0 1.5px #9945ff99,
+    inset 0 0 28px #9945ff40,
+    0 0 28px #9945ff40;
+}
+
+/* they rise the first time they are on screen; without script they are simply there */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .columns[data-shown="false"] p {
+    transform: scaleY(0);
+  }
+
+  .columns[data-shown="false"] b {
+    opacity: 0;
+  }
+}
+
+.section .note {
+  margin-top: 16px;
+  font: 400 14px / 20px var(--font);
+  color: #fbfaf980;
+}
+
+/* ── the strategies ── */
+.available {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  margin-top: var(--lead);
+  border-top: 1px solid #ffffff24;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  grid-row: span 2;
+  align-items: flex-start;
+  padding: 18px 32px 0 0;
+}
+
+.intro p {
+  margin: 10px 0 24px;
+  color: var(--sub-n);
+  text-wrap: pretty;
+}
+
+.sandbox {
+  --button-height: 44px;
+  --button-pad: 21px;
+
+  margin-top: auto;
+}
+
+.available ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.available li {
+  --share: calc(1 - var(--mix));
+
+  padding: 18px 24px 18px 0;
+}
+
+.available li[data-kind="tokenizedAssets"] {
+  --share: var(--mix);
+}
+
+.available li:nth-child(n + 4) {
+  border-top: 1px solid #ffffff1f;
+}
+
+/* under a third of the mix a strategy starts to dim, down to a third of its light */
+.available li > * {
+  display: block;
+  opacity: calc(0.35 + 0.65 * min(1, var(--share) * 3));
+  transition: opacity 240ms ease-out;
+}
+
+.available li b {
+  font: 400 var(--tl) / 24px var(--font);
+  letter-spacing: -0.01em;
+  color: var(--night-ink);
+}
+
+.available li span {
+  margin-top: 4px;
+  font: 400 14px / 20px var(--font);
+  color: var(--sub-n);
+}
+
+.available li i {
+  font-style: normal;
+}
+
+.issuing {
+  grid-column: 2;
+  padding-top: 8px;
+  border-top: 1px solid #ffffff1f;
+  color: var(--sub-n);
+}
+
+.issuing a {
+  display: inline-block;
+  padding: 10px 0;
+  color: var(--night-ink);
+  text-decoration: underline #ffffff66;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 160ms;
+}
+
+.issuing a:hover {
+  text-decoration-color: currentcolor;
+}
+
+/* the button that follows the page takes over from this one */
+@media (max-width: 1180px) {
+  .intro .sandbox {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px 48px;
+  }
+
+  .head h2 {
+    max-width: 44%;
+  }
+
+  .columns {
+    height: 220px;
+  }
+
+  .available {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .intro {
+    display: block;
+    grid-row: auto;
+    padding: 24px 0;
+  }
+
+  .intro p {
+    max-width: 46ch;
+    margin: 8px 0 0;
+  }
+
+  .available ul {
+    border-top: 1px solid #ffffff1f;
+  }
+
+  .issuing {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .head h2 {
+    max-width: none;
+  }
+
+  .year {
+    text-align: left;
+  }
+}
+
+@media (max-width: 600px) {
+  .head {
+    row-gap: 36px;
+  }
+
+  .mix {
+    margin-top: 44px;
+  }
+
+  .columns {
+    --inset: 8px;
+
+    height: 200px;
+    margin-top: 28px;
+  }
+
+  .columns b {
+    font-size: 13px;
+    letter-spacing: -0.03em;
+  }
+
+  /* one strategy a line, its provider at the end of it */
+  .available ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .available li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 14px 0;
+  }
+
+  .available li:nth-child(n + 2) {
+    border-top: 1px solid #ffffff1f;
+  }
+
+  .available li span {
+    flex: none;
+    margin: 0;
+  }
+
+  .available li i {
+    display: none;
+  }
+}
+
+/* the narrowest phones: the sums at the slider and in the columns a size down */
+@media (max-width: 359px) {
+  .halves p {
+    gap: 6px;
+  }
+
+  .halves p span {
+    font-size: 14px;
+    line-height: 24px;
+  }
+
+  .columns {
+    --inset: 6px;
+  }
+
+  .columns b {
+    font-size: 12px;
+  }
+}

@@ -3,7 +3,7 @@
 import { cn } from "@sdp/ui/cn";
 import { useInView } from "motion/react";
 import { type PointerEvent, useEffect, useId, useRef } from "react";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 import { formatPercent } from "@/lib/number-format";
 import styles from "./markets.module.css";
 
@@ -64,7 +64,7 @@ function lineY(path: SVGPathElement, chartTop: number, fx: number): number {
  * the hover are decorative: the figure's caption says what the chart shows.
  */
 export function MarketsChart() {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const locale = useLocale();
   // gradient ids: unique per chart, and only characters a url(#…) reference takes as they are
   const id = `mk${useId().replace(/[^a-zA-Z0-9]/g, "")}`;

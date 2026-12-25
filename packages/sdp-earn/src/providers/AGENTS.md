@@ -432,7 +432,8 @@ To change the product shelf, edit its compiled policy.
    entire provider from discovery and `GET /v1/integrations` and refuses new
    deposits; listing them again offers it. Deleting one line hides one
    strategy. This is compiled policy, not an environment variable or database
-   toggle.
+   toggle. If the public `/earn` page names what you hide, its tests fail:
+   replace it there too (`apps/sdp-web/src/components/earn-landing`).
 2. Deploy the API and cron/operation-worker revisions using normal release
    controls. Fresh API reads and preparation use the new API policy; queued
    deposits recheck it on their next advance in the updated worker. Verify the

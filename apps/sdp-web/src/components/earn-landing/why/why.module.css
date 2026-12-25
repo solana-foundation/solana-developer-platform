@@ -1,0 +1,349 @@
+/* The dark sheet under the first screen: the drawing at the left, its three reasons at the right. */
+.section {
+  position: relative;
+  z-index: 2;
+  margin-top: calc(-1 * var(--sheet));
+  padding-block: var(--pad) calc(var(--pad) + var(--sheet));
+  border-radius: var(--sheet) var(--sheet) 0 0;
+  background:
+    radial-gradient(58% 78% at 100% 0, #54238173, #54238100),
+    radial-gradient(44% 56% at 0 100%, #54238133, #54238100), #0a090d;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 560px) minmax(0, 470px);
+  justify-content: space-between;
+  gap: clamp(40px, 6vw, 96px);
+  margin-top: clamp(32px, 3vw, 48px);
+}
+
+/* ── the drawing: coins, Solana Earn and markets, one under another, lines across the gaps ── */
+.drawing {
+  --lit: 0;
+  --gap: 8px;
+  --fall: clamp(40px, 4vw, 56px);
+
+  display: grid;
+  grid-template-rows: auto minmax(var(--fall), 1fr) auto minmax(var(--fall), 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+.drawing b {
+  white-space: nowrap;
+}
+
+.coins,
+.hub,
+.markets {
+  opacity: calc(0.4 + 0.6 * var(--lit));
+  transition: opacity 400ms;
+}
+
+.coins,
+.markets {
+  display: flex;
+  gap: var(--gap);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drawing li {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 12px;
+  border-radius: 16px;
+  background: #ffffff0a;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+  backdrop-filter: blur(8px);
+}
+
+.markets li {
+  padding-inline: 8px;
+}
+
+.drawing li b {
+  font: 500 15px / 24px var(--font);
+  letter-spacing: -0.01em;
+}
+
+.coins :is(img, i) {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+/* the dashboard draws these marks for a white chip: a disc just inside the box, so a mark that
+   fills it shows no white edge */
+.coins img {
+  background: radial-gradient(closest-side, #fff 94%, #fff0);
+}
+
+/* a coin with no mark of its own: its letter */
+.coins i {
+  border-radius: 50%;
+  background: #ffffff1f;
+  font: 500 12px / 24px var(--font);
+  text-align: center;
+}
+
+.hub {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: clamp(28px, 2.8vw, 42px) clamp(40px, 4.4vw, 68px);
+  border-radius: 999px;
+  background: #ffffff03;
+}
+
+.hub::before,
+.hub::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transition: opacity 400ms;
+}
+
+.hub::before {
+  box-shadow:
+    inset 0 0 8px 1px #9945ff66,
+    inset 0 0 20px #9945ff66,
+    inset 0 0 30px #9945ff33;
+  opacity: calc(1 - var(--lit));
+}
+
+.hub::after {
+  box-shadow:
+    inset 0 0 8px 2px #9945ffa6,
+    inset 0 0 22px #9945ff80,
+    inset 0 0 34px #9945ff4d,
+    0 0 60px #9945ff33;
+  opacity: var(--lit);
+}
+
+.hub span {
+  font: 500 14px / 20px var(--font);
+  color: var(--sub-n);
+}
+
+/* the part a reason is about is lit, and its lines; the rest stays dim. What lights up in another
+   color is drawn dim and lit, one over the other, so a turn only fades. */
+.drawing[data-lit="coins"] :is(.coins, .toHub),
+.drawing[data-lit="hub"] .hub,
+.drawing[data-lit="markets"] :is(.markets, .toMarkets, .toMarketsColumn) {
+  --lit: 1;
+}
+
+/* half a gap wider at each side, so even shares of it are the boxes' middles; as tall as the row,
+   without giving the row its height */
+.flow {
+  position: relative;
+  width: calc(100% + var(--gap));
+  height: 0;
+  min-height: 100%;
+  pointer-events: none;
+}
+
+.flow svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  transition: opacity 400ms;
+}
+
+.dim {
+  --line: #ffffff38;
+
+  opacity: calc(1 - var(--lit));
+}
+
+.lit {
+  --line: #9945ffa6;
+
+  opacity: var(--lit);
+}
+
+.toMarketsColumn {
+  display: none;
+}
+
+.flow stop {
+  stop-color: var(--line);
+}
+
+.line {
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* centred on the point flow-dot.tsx moves it to, its two brighter colors over it */
+.dot,
+.dot::before,
+.dot::after {
+  position: absolute;
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.dot {
+  top: -3.5px;
+  left: -3.5px;
+  width: 7px;
+  height: 7px;
+  background: #4e4d54;
+}
+
+.dot::before,
+.dot::after {
+  content: "";
+  inset: 0;
+  transition: opacity 400ms;
+}
+
+/* while Solana Earn is lit */
+.dot::before {
+  background: #9c9ba1;
+}
+
+.drawing[data-lit="hub"] .dot::before {
+  opacity: 1;
+}
+
+/* while its own line is */
+.dot::after {
+  background: #c287ff;
+  filter: drop-shadow(0 0 5px #b570ffb3);
+  opacity: var(--lit);
+}
+
+/* ── the reasons ── */
+.reasons {
+  --turn-line: #b570ff;
+
+  display: grid;
+  align-content: space-between;
+  gap: clamp(36px, 3.4vw, 52px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reasons button {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  padding: 28px 0 0;
+  border: 0;
+  border-top: 1px solid #ffffff24;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reasons button:focus-visible {
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+
+.reasons button > * {
+  opacity: 0.4;
+  transition: opacity 400ms;
+}
+
+.reasons span {
+  color: var(--sub-n);
+  text-wrap: pretty;
+  opacity: 0.5;
+}
+
+.reasons [aria-current="true"] > * {
+  opacity: 1;
+}
+
+@media (min-width: 1001px) and (max-width: 1180px) {
+  .row {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .drawing li b {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drawing li {
+    padding-block: 14px;
+  }
+
+  .drawing li b {
+    font-size: 16px;
+  }
+
+  .hub {
+    padding: clamp(20px, 2vw, 28px) clamp(28px, 3vw, 44px);
+  }
+
+  .reasons {
+    gap: clamp(24px, 2.4vw, 32px);
+  }
+
+  .reasons button {
+    gap: 10px;
+    padding-top: 22px;
+  }
+}
+
+/* a phone: the coins stacked, the markets in a column under one line */
+@media (max-width: 760px) {
+  .drawing {
+    --gap: 6px;
+  }
+
+  .coins li {
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 4px;
+  }
+
+  .markets {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .toMarkets {
+    display: none;
+  }
+
+  .toMarketsColumn {
+    display: block;
+  }
+}
+
+@media (max-width: 600px) {
+  .reasons span {
+    max-width: 38ch;
+    font-size: 15px;
+    line-height: 20px;
+  }
+}

@@ -2,6 +2,7 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { SDP_TERMS_PATH } from "@sdp/types/site";
 import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { EARN_PAGE_PATH } from "@/components/homepage/homepage-links";
 import { SIGN_IN_PATH, SIGN_UP_PATH, signInHref } from "@/lib/clerk-config";
 import { parseDashboardPathname } from "@/lib/dashboard-project-path";
 import { routeDocsProxy } from "@/lib/docs-proxy";
@@ -22,6 +23,7 @@ export const isPublicRoute = createRouteMatcher([
   "/api/workspace-status",
   "/pay/:token",
   "/",
+  EARN_PAGE_PATH,
   SDP_TERMS_PATH,
   // Social-card images are fetched by unauthenticated link unfurlers, and the
   // extensionless metadata routes are not excluded by the proxy matcher.

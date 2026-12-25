@@ -3,11 +3,11 @@ import type { LiveScene } from "@/lib/use-scene-active";
 /*
  * The close's Solana mark as light: three bars drawn as the brand's soft violet light in WebGL,
  * where the glass mark stood, past the middle of the section (on a phone, over the headline). The
- * bars keep the mark's own proportions, never stretched; on a wide screen the frame crops the mark
- * at the right. Violet only. They gather the first time the section is reached and breathe; a light follows
- * the pointer over the section and the footer, and wanders a small figure without one. The light
- * parts behind the headline, so the words stand on clean ground. Reduced motion draws one finished
- * frame. Plain WebGL 1, one full-screen triangle and one fragment shader.
+ * bars keep the mark's own proportions, never stretched; each page sets its own look (LOOKS). They
+ * gather the first time the section is reached and breathe; a light follows the pointer over the
+ * section and the footer, and wanders a small figure without one. The light parts behind the
+ * headline, so the words stand on clean ground. Reduced motion draws one finished frame. Plain
+ * WebGL 1, one full-screen triangle and one fragment shader.
  */
 
 const VERTEX = "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
@@ -15,6 +15,7 @@ const VERTEX = "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
 const FRAGMENT = `precision highp float;
 uniform vec2 uRes;uniform vec2 uSize;uniform float uT;uniform vec2 uPtr;
 uniform vec3 uAsm;uniform vec4 uGeo;uniform float uS;uniform vec4 uClr;uniform float uClrK;uniform float uFd;uniform float uGain;
+uniform vec2 uBar;uniform float uRimRun;uniform vec3 uCol;uniform vec3 uRim;
 float box(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float bar(vec2 p,float i,float a,out float rim){
@@ -25,13 +26,13 @@ float bar(vec2 p,float i,float a,out float rim){
   float x0=uGeo.x+dx;
   float u=p.x-(x0+sg*uS*(cy-p.y)/H);
   float k=H/sqrt(H*H+uS*uS);
-  float L=H*3.62;
+  float L=H*uBar.x;
   vec2 q=vec2(u*k-L*k*.5,p.y-cy);
-  float d=box(q,vec2(L*k*.5,H*.5),H*.2);
+  float d=box(q,vec2(L*k*.5,H*.5),H*uBar.y);
   float b=H*.16*(1.+2.6*(1.-a));
   float body=1.-smoothstep(-b*.7,b,d);
   float haze=exp(-max(d,0.)/(b*2.4))*.38;
-  rim=exp(-abs(d)/1.4)*(1.-smoothstep(0.,W*.5,u));
+  rim=exp(-abs(d)/1.4)*(1.-smoothstep(0.,uRimRun,u));
   float shade=mix(1.,.62,clamp(q.y/H+.5,0.,1.));
   float fade=mix(.22,1.,exp(-max(u,0.)/uFd));
   float br=.84+.16*sin(uT*.8+i*2.09);
@@ -52,7 +53,7 @@ void main(){
   float vf=smoothstep(0.,min(S.y*.06,40.),p.y)*(1.-smoothstep(S.y*.8,S.y,p.y));
   I*=vf;rim*=vf*(1.-ck);
   vec3 bg=vec3(.031,.031,.039);
-  vec3 col=bg+(vec3(.52,.22,1.)*I*.42+vec3(.62,.45,1.)*rim*.32)*uGain;
+  vec3 col=bg+(uCol*I*.42+uRim*rim*.32)*uGain;
   col+=(hash(gl_FragCoord.xy+fract(uT))-.5)/255.*1.6;
   gl_FragColor=vec4(col,1.);
 }`;
@@ -69,6 +70,10 @@ const UNIFORMS = [
   "uClrK",
   "uFd",
   "uGain",
+  "uBar",
+  "uRimRun",
+  "uCol",
+  "uRim",
 ] as const;
 
 /** Where the mark stands over the headline; start.module.css makes room for it at the same width. */
@@ -77,6 +82,84 @@ const NARROW_QUERY = "(max-width: 760px)";
 const STILL_AT = 24.8;
 
 type Point = { x: number; y: number };
+
+/** The light's box, and the headline's in its coordinates. */
+type Stage = { width: number; height: number; words: { left: number; top: number } };
+
+/** Where the mark stands: the first bar's left end and the middle bar's centre line, in px. */
+type Placement = {
+  x: number;
+  y: number;
+  /** A bar's height; the gap is half of it. */
+  bar: number;
+  /** How far along a bar its light fades, in px. */
+  fade: number;
+};
+
+type Rgb = readonly [number, number, number];
+
+type Look = {
+  /** A bar's straight run and its corners' radius, in bar heights. */
+  bar: readonly [run: number, radius: number];
+  /** How far a bar's ends slant, in bar heights. */
+  slant: number;
+  light: Rgb;
+  rim: Rgb;
+  /** Where the bars' bright edge has faded out, as a share of the width. */
+  rimRun: number;
+  wide: (stage: Stage) => Placement;
+  narrow: (stage: Stage) => Placement;
+};
+
+/** Far past any screen: a light that does not fade along the bar. */
+const NO_FADE = 1e6;
+
+/** The smallest of `limits`, kept between `min` and `max`. */
+const within = (min: number, max: number, ...limits: number[]) =>
+  Math.max(min, Math.min(max, ...limits));
+
+/*
+ * On a phone both stand the mark over the headline with a clear gap between them, larger and
+ * brighter than the wide light so the bars read as the mark and not as smudges.
+ */
+const LOOKS = {
+  /* past the middle, a little further right than the headline's column ends, cropped by the frame;
+     the light fades along the bars */
+  home: {
+    bar: [3.62, 0.2],
+    slant: 0.78,
+    light: [0.52, 0.22, 1],
+    rim: [0.62, 0.45, 1],
+    rimRun: 0.5,
+    wide: ({ width, height }) => {
+      const bar = within(64, 190, height * 0.2, width * 0.126);
+      return { x: width * 0.6, y: height * 0.42, bar, fade: width * 0.38 };
+    },
+    narrow: ({ width, words }) => {
+      const bar = within(30, 52, (words.top - 104) / 4.4);
+      return { x: width * 0.12, y: 20 + (words.top - 64) / 2, bar, fade: bar * 9 };
+    },
+  },
+  /* the whole mark in the frame (4.96 bars wide), centred at three quarters of the width */
+  earn: {
+    bar: [4.09, 0.08],
+    slant: 0.867,
+    light: [0.6, 0.27, 1],
+    rim: [0.75, 0.6, 1],
+    rimRun: NO_FADE,
+    wide: ({ width, height }) => {
+      const bar = within(48, 150, height * 0.16, width * 0.072);
+      return { x: width * 0.76 - bar * 2.047, y: height * 0.42, bar, fade: NO_FADE };
+    },
+    narrow: ({ width, words }) => {
+      const bar = within(28, 48, (words.top - 70) / 4.4, (width - 48) / 4.96);
+      return { x: words.left + bar * 0.433, y: 5 + words.top / 2, bar, fade: NO_FADE };
+    },
+  },
+} as const satisfies Record<string, Look>;
+
+/** The page whose close is drawn. */
+export type CloseLook = keyof typeof LOOKS;
 
 const easeOut = (x: number) => {
   const t = Math.max(0, Math.min(1, x));
@@ -113,12 +196,14 @@ function compile(gl: WebGLRenderingContext, type: number, source: string) {
  * goes.
  */
 export function createCloseLight({
+  look: lookName,
   host,
   copy,
   canvasClassName,
   reducedMotion,
   onLost,
 }: {
+  look: CloseLook;
   host: HTMLElement;
   copy: HTMLElement;
   canvasClassName: string;
@@ -163,49 +248,30 @@ export function createCloseLight({
   ) as Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
   const context = gl;
 
+  const look: Look = LOOKS[lookName];
+  context.uniform2f(u.uBar, look.bar[0], look.bar[1]);
+  context.uniform3f(u.uCol, ...look.light);
+  context.uniform3f(u.uRim, ...look.rim);
+
   let width = 0;
   let height = 0;
-  let geometry = [0, 0, 0, 0];
-  let slant = 0;
+  let mark: Placement = { x: 0, y: 0, bar: 0, fade: 0 };
   let clearing = [0, 0, 1, 1];
-  let clearingStrength = 0.5;
-  /* how far along a bar its light fades, and how bright it is */
-  let fadeLength = 500;
-  let gain = 1;
   let narrow = false;
 
-  /* the bars set close, as the brand draws them: the gap is half a bar. On a wide screen the mark
-     starts past the middle, beside the headline; on a phone it stands over the headline */
   const layout = () => {
     width = host.clientWidth;
     height = host.clientHeight;
     narrow = window.matchMedia?.(NARROW_QUERY).matches ?? false;
-    /* the host covers its section, so both share one origin */
-    const words = layoutBox(copy, host.offsetParent);
-    if (narrow) {
-      /* larger and brighter than the wide light, fading along its own length rather than the
-         screen's, so the bars read as the mark and not as smudges; a clear gap above the headline */
-      const above = words.top;
-      const bar = Math.max(30, Math.min(52, (above - 104) / 4.4));
-      geometry = [width * 0.12, 20 + (above - 64) / 2, bar, bar * 0.5];
-      slant = bar * 0.78;
-      fadeLength = bar * 9;
-      gain = 1.5;
-    } else {
-      /* a little further right than the headline's column ends, so the two never clash */
-      const bar = Math.max(64, Math.min(190, height * 0.2, width * 0.126));
-      geometry = [width * 0.6, height * 0.42, bar, bar * 0.5];
-      slant = bar * 0.78;
-      fadeLength = width * 0.38;
-      gain = 1;
-    }
+    const box = layoutBox(copy, host.offsetParent);
+    const words = { ...box, left: box.left - host.offsetLeft, top: box.top - host.offsetTop };
+    mark = (narrow ? look.narrow : look.wide)({ width, height, words });
     clearing = [
       words.left + words.width / 2,
       words.top + words.height * 0.45,
       Math.max(words.width * 0.62, 160),
       Math.max(words.height * 0.55, 120),
     ];
-    clearingStrength = narrow ? 0.6 : 0.5;
     const scale = Math.min(window.devicePixelRatio || 1, 2) * (narrow ? 0.75 : 0.6);
     canvas.width = Math.max(2, Math.round(width * scale));
     canvas.height = Math.max(2, Math.round(height * scale));
@@ -236,7 +302,7 @@ export function createCloseLight({
     narrow
       ? {
           x: width * (0.45 + 0.2 * Math.sin(t * 0.21)),
-          y: geometry[1] + geometry[2] * Math.sin(t * 0.17 + 1.0),
+          y: mark.y + mark.bar * Math.sin(t * 0.17 + 1.0),
         }
       : {
           x: width * (0.7 + 0.14 * Math.sin(t * 0.21)),
@@ -267,12 +333,13 @@ export function createCloseLight({
     context.uniform1f(u.uT, t);
     context.uniform2f(u.uPtr, light.x, light.y);
     context.uniform3f(u.uAsm, gathered[0], gathered[1], gathered[2]);
-    context.uniform4f(u.uGeo, geometry[0], geometry[1], geometry[2], geometry[3]);
-    context.uniform1f(u.uS, slant);
+    context.uniform4f(u.uGeo, mark.x, mark.y, mark.bar, mark.bar * 0.5);
+    context.uniform1f(u.uS, mark.bar * look.slant);
     context.uniform4f(u.uClr, clearing[0], clearing[1], clearing[2], clearing[3]);
-    context.uniform1f(u.uClrK, clearingStrength);
-    context.uniform1f(u.uFd, fadeLength);
-    context.uniform1f(u.uGain, gain);
+    context.uniform1f(u.uClrK, narrow ? 0.6 : 0.5);
+    context.uniform1f(u.uFd, mark.fade);
+    context.uniform1f(u.uRimRun, width * look.rimRun);
+    context.uniform1f(u.uGain, narrow ? 1.5 : 1);
     context.drawArrays(context.TRIANGLES, 0, 3);
   };
 
@@ -310,8 +377,6 @@ export function createCloseLight({
     onLost();
   };
 
-  /* the canvas in place first: the close makes room for it on a phone (start.module.css), and
-     the light measures the room it was given */
   host.appendChild(canvas);
   layout();
   draw(reducedMotion ? STILL_AT : 0, reducedMotion);

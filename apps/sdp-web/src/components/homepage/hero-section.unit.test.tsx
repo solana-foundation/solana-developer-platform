@@ -13,14 +13,14 @@ function t(key: MessageKey, values?: TranslationValues) {
 
 vi.mock("@/i18n/server", () => ({ getTranslations: async () => t }));
 
+import { SDP_BUILDERS, SOLANA_BUILDERS } from "./hero/builders";
 import { glideTarget, HeroGlide } from "./hero/hero-glide";
-import { SDP_BUILDERS, SOLANA_BUILDERS } from "./hero/hero-logos";
 import { HeroSection } from "./hero-section";
 import type { HomepageLinks } from "./homepage-links";
 
 const signupLinks: HomepageLinks = {
-  signup: { href: "/sign-up", label: "Create account", external: false },
-  sandbox: { href: "/sign-up", label: "Create account", external: false },
+  signup: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
+  sandbox: { kind: "signup", href: "/sign-up", label: "Create account", external: false },
   signIn: "/sign-in",
   docs: "https://docs.example.test",
   openapi: "https://docs.example/docs/reference/api",
@@ -28,8 +28,18 @@ const signupLinks: HomepageLinks = {
 };
 const waitlistLinks: HomepageLinks = {
   ...signupLinks,
-  signup: { href: "https://waitlist.example.test", label: "Join waitlist", external: true },
-  sandbox: { href: "https://waitlist.example.test", label: "Join waitlist", external: true },
+  signup: {
+    kind: "waitlist",
+    href: "https://waitlist.example.test",
+    label: "Join waitlist",
+    external: true,
+  },
+  sandbox: {
+    kind: "waitlist",
+    href: "https://waitlist.example.test",
+    label: "Join waitlist",
+    external: true,
+  },
 };
 
 async function renderHero(links: HomepageLinks) {
@@ -84,6 +94,7 @@ describe("HeroSection", () => {
     const hero = await renderHero({
       ...signupLinks,
       sandbox: {
+        kind: "hostedSandbox",
         href: "https://sandbox.example.test/sign-up",
         label: "Try the sandbox",
         external: true,

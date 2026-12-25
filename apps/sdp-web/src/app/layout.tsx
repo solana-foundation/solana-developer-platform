@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { AppToaster } from "@/components/app-toaster";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { I18nProvider } from "@/i18n/provider";
+import { publicMessages } from "@/i18n/public-messages";
 import { getI18nRequest, getRequestTimeZone, getTranslations } from "@/i18n/server";
 import { TimeZoneProvider } from "@/i18n/time-zone";
 import { APP_FONT_VARIABLES } from "./fonts";
@@ -67,11 +67,8 @@ export default async function RootLayout({
       </head>
       <body>
         <ThemeProvider>
-          <I18nProvider locale={locale} messages={messages}>
-            <TimeZoneProvider timeZone={timeZone}>
-              {children}
-              <AppToaster />
-            </TimeZoneProvider>
+          <I18nProvider locale={locale} messages={publicMessages(messages)}>
+            <TimeZoneProvider timeZone={timeZone}>{children}</TimeZoneProvider>
           </I18nProvider>
         </ThemeProvider>
       </body>

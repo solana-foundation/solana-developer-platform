@@ -26,6 +26,8 @@ const geistMono = localFont({
   style: "normal",
   variable: "--font-geist-mono",
   display: "swap",
+  // Few pages set code on their first screen; those fetch it when they do.
+  preload: false,
 });
 
 /** The classes that set both faces' variables, for a document's `<html>`. */
