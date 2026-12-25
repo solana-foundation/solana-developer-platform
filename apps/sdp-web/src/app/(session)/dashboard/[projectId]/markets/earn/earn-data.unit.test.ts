@@ -355,6 +355,21 @@ describe("fetchEarnVaultPositions", () => {
     expect(positions.map((position) => position.suggestedPayoutMint)).toEqual(["USDT_MINT", null]);
   });
 
+  it("refuses a page whose positions fail the client boundary schema", async () => {
+    // The read never serves unvalidated rows to holdings or the withdraw form:
+    // a position the shared schema cannot trust fails the whole read, exactly
+    // like the validated client path, rather than showing a partial portfolio.
+    const { costBasisKnown: _, ...untrusted } = vaultPosition("vault_1");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ data: { positions: [untrusted], hasMore: false, nextCursor: null } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchEarnVaultPositions()).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("fails closed when hasMore carries no advancing cursor", async () => {
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
