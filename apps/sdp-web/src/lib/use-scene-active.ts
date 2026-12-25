@@ -85,6 +85,25 @@ export function watchActive(
   };
 }
 
+/**
+ * `watchActive` as state: whether what loops in `ref`'s element may run.
+ *
+ * @param ref - The element whose visibility gates the loop.
+ * @param threshold - How much of it must be on screen, from any visible edge (0) to all of it (1).
+ * @returns True while the element is on screen and the tab is visible.
+ */
+export function useActive(ref: RefObject<Element | null>, threshold = 0): boolean {
+  const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    return watchActive(element, { threshold }, setActive);
+  }, [ref, threshold]);
+
+  return active;
+}
+
 /** A drawn scene as its section drives it. */
 export type LiveScene = {
   setActive: (active: boolean) => void;

@@ -1,6 +1,6 @@
 import { useReducedMotion } from "motion/react";
 import { type RefObject, useEffect, useState } from "react";
-import { watchActive } from "@/lib/use-scene-active";
+import { useActive } from "@/lib/use-scene-active";
 
 type Turns = {
   /** The item whose turn it is. */
@@ -28,14 +28,8 @@ export function useTurns(
   const reducedMotion = useReducedMotion();
   const [current, setCurrent] = useState(0);
   const [picked, setPicked] = useState(false);
-  const [onScreen, setOnScreen] = useState(false);
+  const onScreen = useActive(ref, threshold);
   const playing = onScreen && !picked && !reducedMotion;
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    return watchActive(element, { threshold }, setOnScreen);
-  }, [ref, threshold]);
 
   useEffect(() => {
     if (!playing) return;

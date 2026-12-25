@@ -1,7 +1,7 @@
 "use client";
 
-import { type ComponentPropsWithoutRef, type RefObject, useEffect, useRef, useState } from "react";
-import { watchActive } from "@/lib/use-scene-active";
+import { type ComponentPropsWithoutRef, type RefObject, useRef } from "react";
+import { useActive } from "@/lib/use-scene-active";
 
 /**
  * Whether the loops in a block may run: "on" while it is on screen and the tab is visible. A block
@@ -11,15 +11,7 @@ import { watchActive } from "@/lib/use-scene-active";
  * @returns "on" or "off".
  */
 export function useLoops(ref: RefObject<Element | null>): "on" | "off" {
-  const [running, setRunning] = useState(false);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    return watchActive(element, { threshold: 0 }, setRunning);
-  }, [ref]);
-
-  return running ? "on" : "off";
+  return useActive(ref) ? "on" : "off";
 }
 
 /** A section with CSS loops, such as the close's breathing pill and drifting mark. */
