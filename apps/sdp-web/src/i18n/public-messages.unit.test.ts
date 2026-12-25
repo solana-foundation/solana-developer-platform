@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { getMessages } from "./messages";
+import { joinMessages, publicMessages, sessionMessages } from "./public-messages";
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 
@@ -51,6 +53,25 @@ function callersOf(hook: string, files: Set<string>): string[] {
     .filter((file) => new RegExp(`\\b${hook}\\(`).test(readFileSync(file, "utf8")))
     .map((file) => file.slice(SRC.length));
 }
+
+/** The path of every text in a part of the catalog. */
+function textPaths(messages: object, prefix = ""): string[] {
+  return Object.entries(messages).flatMap(([key, value]) =>
+    typeof value === "object" ? textPaths(value, `${prefix}${key}.`) : `${prefix}${key}`
+  );
+}
+
+describe("the two parts of the catalog", () => {
+  it("make the whole of it, with no text in both", () => {
+    const catalog = getMessages("en");
+    const root = publicMessages(catalog);
+    const session = sessionMessages(catalog);
+
+    expect(joinMessages(root, session)).toEqual(catalog);
+    const sent = [...textPaths(root), ...textPaths(session)];
+    expect(sent).toHaveLength(textPaths(catalog).length);
+  });
+});
 
 describe("a public page's browser code", () => {
   it("reads its text through usePublicTranslations, whose keys are the ones it is sent", () => {
