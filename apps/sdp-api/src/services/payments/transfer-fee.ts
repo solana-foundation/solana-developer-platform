@@ -8,6 +8,7 @@ import { decodeMint, type Mint } from "@solana-program/token-2022";
 import { BoundedLruMap } from "@/lib/bounded-lru";
 import { badRequest, internalError } from "@/lib/errors";
 import { loadPaymentMint, type PaymentMintFacts } from "@/services/payments/token-amount";
+import { calculatePreFeeAmount, calculateTransferFee } from "@/services/payments/transfer-fee-core";
 import {
   type TransferFee,
   type TransferFeeSchedule,
@@ -31,35 +32,6 @@ export interface TransferFeeQuote {
   pinned: boolean;
 }
 
-const ONE_IN_BASIS_POINTS = 10_000n;
-
-/**
- * The fee Token-2022 withholds from a transfer of `amount`, as `TransferFee::calculate_fee`
- * computes it: the basis points rounded up, capped at the maximum fee.
- */
-export function calculateTransferFee(schedule: TransferFee, amount: bigint): bigint {
-  const bps = BigInt(schedule.transferFeeBasisPoints);
-  if (bps === 0n || amount === 0n) return 0n;
-  const raw = (amount * bps + ONE_IN_BASIS_POINTS - 1n) / ONE_IN_BASIS_POINTS;
-  if (raw > schedule.maximumFee) return schedule.maximumFee;
-  return raw;
-}
-
-/**
- * The gross amount whose transfer leaves `net` after the fee, as
- * `TransferFee::calculate_pre_fee_amount` computes it.
- */
-function calculatePreFeeAmount(schedule: TransferFee, net: bigint): bigint {
-  const bps = BigInt(schedule.transferFeeBasisPoints);
-  if (bps === 0n) return net;
-  if (bps === ONE_IN_BASIS_POINTS) return net + schedule.maximumFee;
-  if (net === 0n) return 0n;
-  const numerator = net * ONE_IN_BASIS_POINTS;
-  const denominator = ONE_IN_BASIS_POINTS - bps;
-  const rawPreFee = (numerator + denominator - 1n) / denominator;
-  return rawPreFee - net >= schedule.maximumFee ? net + schedule.maximumFee : rawPreFee;
-}
-
 /** The schedule in effect in `epoch`, as `TransferFeeConfig::get_epoch_fee` picks it. */
 export function transferFeeForEpoch(schedule: TransferFeeSchedule, epoch: bigint): TransferFee {
   return epoch >= schedule.newer.epoch ? schedule.newer : schedule.older;
@@ -67,6 +39,11 @@ export function transferFeeForEpoch(schedule: TransferFeeSchedule, epoch: bigint
 
 /**
  * The gross transfer that delivers exactly `net` under one fee schedule.
+ *
+ * The round-trip below (`gross - fee === net`) is formally verified for every in-range schedule
+ * and every non-negative `net` — see `./transfer-fee-core` and
+ * `docs/testing/transfer-fee-round-trip.md` — so the internal-error guard can never fire. It
+ * stays as a tripwire for future edits to the math.
  *
  * @throws AppError `BAD_REQUEST` when the gross amount does not fit in a u64.
  */

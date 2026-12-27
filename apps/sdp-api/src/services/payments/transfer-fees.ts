@@ -12,7 +12,8 @@ import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
-import { calculateTransferFee, loadTransferFeeSchedule, transferFeeForEpoch } from "./transfer-fee";
+import { loadTransferFeeSchedule, transferFeeForEpoch } from "./transfer-fee";
+import { calculateTransferFee } from "./transfer-fee-core";
 import type { TransferFeeSchedule } from "./transfer-fee-schedule";
 
 /**
