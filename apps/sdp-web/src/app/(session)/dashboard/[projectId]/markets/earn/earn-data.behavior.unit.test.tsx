@@ -522,6 +522,23 @@ describe("customers polls", () => {
       expect(earnDashboardClient[method]).toHaveBeenCalledTimes(2);
     }
   );
+
+  it("recovers after three failed reads in a row, without a focus event", async () => {
+    startFakeClock();
+    const page = testEarnCustomersPage([]);
+    const failure = new Error("read failed");
+    vi.spyOn(earnDashboardClient, "customers")
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue(page);
+    const { result } = renderHook(() => useEarnCustomers({ view: "active", limit: 25 }), {
+      wrapper: dashboardWrapper,
+    });
+
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(result.current.customers).toEqual(page);
+  });
 });
 
 function completedDeposit(ageMs: number, positionId = position.id) {

@@ -602,13 +602,13 @@ describe("Customers by wallet", () => {
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   });
 
-  it("shows only the rows its view, strategy and search name, keeping the last between pages", async () => {
+  it("shows only the rows its view, strategy and search name, keeping the last and the page count between pages", async () => {
     let read = Promise.withResolvers<EarnCustomer>();
     renderCustomers({
       summary: testCustomersSummary([core, plus], {
         closed: { walletCount: 1, strategies: [testStrategyCount(core)] },
       }),
-      customers: async () => listed([await read.promise], { total: 26, nextCursor: "cursor_2" }),
+      customers: async () => listed([await read.promise], { total: 59, nextCursor: "cursor_2" }),
     });
     const lands = async (customer: EarnCustomer) => {
       read.resolve(customer);
@@ -628,7 +628,14 @@ describe("Customers by wallet", () => {
     await expectLastListRead({ view: "active", cursor: "cursor_2", limit: "25" });
     expect(walletTable().getByRole("button", { name: CUSTOMER_ADDRESS })).toBeTruthy();
     expect(listSkeleton()).toBeNull();
+    expect(screen.getByText("Page 2 of 3")).toBeTruthy();
+    const arrows = () =>
+      ["Previous page", "Next page"].map((name) =>
+        screen.getByRole("button", { name }).hasAttribute("disabled")
+      );
+    expect(arrows()).toEqual([true, true]);
     await lands(holdsPlus);
+    expect(arrows()).toEqual([false, false]);
 
     await filterByStrategy("Plus USDC");
     await loads();
