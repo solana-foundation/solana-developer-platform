@@ -10,10 +10,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testCustomersSummary, testEarnCustomersPage } from "@/test/earn-customers";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { FreshSWRCache } from "@/test/swr";
+import type { EarnCustomersSummary } from "./earn-data";
 import * as earnData from "./earn-data";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 
@@ -28,7 +30,6 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
 
 const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const SOL = WELL_KNOWN_TOKENS.SOL.mints.devnet.address;
-const CUSTOMER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const NONE = { actual: "0", quoted: "0" };
 const NO_FEES = { wallet: NONE, partner: NONE, sponsored: NONE };
 const NO_GAPS = {
@@ -38,63 +39,16 @@ const NO_GAPS = {
   undatedFeeCount: 0,
 };
 
-function summary(tokenMints: readonly string[] = [USDC]): EarnCorePositionSummary {
-  return {
-    costBasisCoverage: "complete",
-    unknownCostBasisPositionCount: 0,
-    walletCount: 1,
-    positionCount: tokenMints.length,
-    unavailablePositionCount: 0,
-    totalsByStrategy: tokenMints.map((tokenMint, index) => ({
-      provider: "kamino",
-      providerReference: `vault-${index}`,
+function summary(tokenMints: readonly string[] = [USDC]): EarnCustomersSummary {
+  return testCustomersSummary(
+    tokenMints.map((tokenMint, index) => ({
+      ref: `vault-${index}`,
       label: `Vault ${index}`,
-      walletCount: 1,
-      positionCount: 1,
-      ownerAddresses: [CUSTOMER],
-      totalsByToken: [],
-      positions: [
-        {
-          id: `position-${index}`,
-          ownerAddress: CUSTOMER,
-          provider: "kamino",
-          providerReference: `vault-${index}`,
-          label: `Vault ${index}`,
-          tokenMint,
-          shareMint: "share-mint",
-          createdAt: null,
-          closedAt: null,
-          tokenValue: "40",
-        },
-      ],
-    })),
-    totalsByToken: tokenMints.map((tokenMint) => ({
       tokenMint,
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      tokenValue: "40",
-      costBasis: "40",
-      earned: "0",
+      value: "40",
     })),
-    customerHistory: {
-      references: {},
-      positions: tokenMints.map((tokenMint, index) => ({
-        id: `position-${index}`,
-        provider: "kamino",
-        providerReference: `vault-${index}`,
-        ownerAddress: CUSTOMER,
-        tokenMint,
-        label: `Vault ${index}`,
-        deposits: "100",
-        withdrawals: "60",
-        earned: "0",
-        pending: false,
-        firstActivity: "2026-09-02T10:00:00.000Z",
-        lastActivity: "2026-12-20T10:00:00.000Z",
-      })),
-    },
-  };
+    { all: { deposits: tokenMints.map((tokenMint) => ({ tokenMint, value: "100" })) } }
+  );
 }
 
 /** What the tab reads: the summary, and no page of rows. */
@@ -137,6 +91,7 @@ beforeEach(() => {
   });
   positions.mockResolvedValue(customers(summary()));
   read.mockResolvedValue(totals());
+  vi.spyOn(earnDashboardClient, "customers").mockResolvedValue(testEarnCustomersPage([]));
 });
 
 afterEach(() => {
@@ -377,13 +332,9 @@ describe("Customers period totals", () => {
   });
 
   it("holds a zero for customers who only deposited outside SDP", async () => {
-    const outside = summary();
-    const [holding] = outside.customerHistory?.positions ?? [];
-    if (!holding) throw new Error("expected a holding");
-    outside.customerHistory = {
-      references: {},
-      positions: [{ ...holding, tracked: false, deposits: null, withdrawals: null, earned: null }],
-    };
+    const outside = testCustomersSummary([
+      { ref: "vault-0", label: "Vault 0", tokenMint: USDC, value: "40" },
+    ]);
     positions.mockResolvedValue(customers(outside));
     const first = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(first.promise);
@@ -401,7 +352,7 @@ describe("Customers period totals", () => {
     ["?customers=closed", "No wallets in this view"],
   ])("while the project has no customer (%s)", (search, message) => {
     beforeEach(() => {
-      positions.mockResolvedValue(customers({ ...summary([]), walletCount: 0 }));
+      positions.mockResolvedValue(customers(summary([])));
     });
 
     it("stays hidden after a failed refresh if nothing was ever charged", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import type { CustomerLedger, EarnCoreStrategy, EarnCustomerView } from "@sdp/types/earn-core";
+import type { EarnCoreStrategy, EarnCustomerView } from "@sdp/types/earn-core";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
@@ -161,26 +161,31 @@ function CustomersEmpty({ integrationHref }: { integrationHref: string }) {
   );
 }
 
+function depositMints(summary: EarnCustomersSummary) {
+  return summary.customerTotals.all.deposits.map((amount) => amount.tokenMint);
+}
+
 /** No wallet in this view: the first step under Active while the project has no customer. */
 function CustomersEmptyView({
   view,
-  history,
+  summary,
   integrationHref,
 }: {
   view: EarnCustomerView;
-  history: readonly CustomerLedger[];
+  summary: EarnCustomersSummary;
   integrationHref: string;
 }) {
   const t = useTranslations();
+  const hasCustomers = summary.customerTotals.all.walletCount > 0;
   return (
     <>
-      {view === "active" && !history.length ? (
+      {view === "active" && !hasCustomers ? (
         <CustomersEmpty integrationHref={integrationHref} />
       ) : (
         <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
       )}
-      {history.length ? (
-        <CustomerTotalsBlock positions={history} />
+      {hasCustomers ? (
+        <CustomerTotalsBlock tokenMints={depositMints(summary)} />
       ) : (
         <CustomerTotalsWithoutCustomers />
       )}
@@ -259,12 +264,11 @@ function CustomersPortfolio({
       }}
     />
   );
-  const history = summary.customerHistory?.positions ?? [];
   if (summary.customerTotals[view].walletCount === 0)
     return (
       <>
         {picker}
-        <CustomersEmptyView history={history} integrationHref={integrationHref} view={view} />
+        <CustomersEmptyView integrationHref={integrationHref} summary={summary} view={view} />
       </>
     );
 
@@ -275,7 +279,7 @@ function CustomersPortfolio({
       {summary.unavailablePositionCount > 0 ? (
         <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
       ) : null}
-      <CustomerTotalsBlock positions={history} />
+      <CustomerTotalsBlock tokenMints={depositMints(summary)} />
       <CustomersByStrategy
         definitions={strategies}
         detailsLoading={detailsLoading}
