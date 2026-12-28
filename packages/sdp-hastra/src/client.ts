@@ -37,6 +37,7 @@ import type {
   EarnVaultWithdrawQuoteInput,
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
+import { withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import { hastraDeployment } from "@sdp/types/hastra-programs";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -601,6 +602,7 @@ export class HastraVaultDirectClient
         const results = await readOwnerHoldings({
           holdings: input.holdings,
           assertActive,
+          isolate: withOwnRpcReadScope,
           derive: async (holding) => {
             this.assertKnownReference(config, holding.providerReference);
             const owner = publicKey("owner", holding.owner, "POSITION_UNREADABLE");
