@@ -1104,7 +1104,7 @@ describe("OpenAPI spec", () => {
         unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
         metered: modules.includes("earn")
           ? [
-              { operation: expect.stringMatching(/position reads/), actorMax: 30, orgMax: 120 },
+              { operation: expect.stringMatching(/position reads/), actorMax: 120, orgMax: 600 },
               { operation: expect.stringMatching(/eligibility/), actorMax: 30, orgMax: 120 },
               {
                 operation: expect.stringMatching(/deposit preparation and deposit refresh/),

@@ -14,7 +14,7 @@ it("forwards every customer filter exactly as sent", async () => {
     .spyOn(sdpApi, "proxyToSdpApi")
     .mockResolvedValue(NextResponse.json({ data: { customers: [] } }));
   const query =
-    "view=all&provider=kamino&providerReference=core&search=tide%26co&ownerAddress=owner&page=2&pageSize=50";
+    "view=all&provider=kamino&providerReference=core&search=tide%26co&ownerAddress=owner&cursor=next%3D%3D&limit=50";
   const request = new Request(`${URL_PATH}?${query}`);
 
   expect((await GET(request)).status).toBe(200);

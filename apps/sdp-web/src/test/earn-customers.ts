@@ -8,6 +8,7 @@ import type {
   EarnCustomersResponse,
   EarnCustomerView,
   EarnCustomerViewTotals,
+  EarnPositionsResponse,
 } from "@sdp/types/earn-core";
 import type { EarnCustomersSummary } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { requiredWellKnownMint } from "./well-known-mints";
@@ -63,6 +64,7 @@ export function testEarnCustomer(overrides: Partial<EarnCustomer> = {}): EarnCus
     ownerAddress: CUSTOMER_ADDRESS,
     reference: null,
     status: "active",
+    strategies: [],
     positions: [],
     history: [],
     ...overrides,
@@ -74,7 +76,7 @@ export function testEarnCustomersPage(
   customers: EarnCustomer[],
   overrides: Partial<Omit<EarnCustomersResponse, "customers">> = {}
 ): EarnCustomersResponse {
-  return { customers, page: 1, pageSize: 25, total: customers.length, ...overrides };
+  return { customers, total: customers.length, nextCursor: null, ...overrides };
 }
 
 /** What the project's customers hold in one strategy; no `value` is a position left unread. */
@@ -132,7 +134,6 @@ export function testCustomersSummary(
   const none: EarnCustomerViewTotals = {
     walletCount: 0,
     deposits: [],
-    withdrawals: [],
     earned: [],
     strategies: [],
     parIntermediatePositionCount: 0,
@@ -167,15 +168,18 @@ export function testCustomersSummary(
   };
 }
 
-/** The positions read's answer carrying `summary`, as the dashboard route streams it back. */
+/** The positions read's answer carrying `summary`, and no page of rows. */
+export function testCustomersSummaryPage(summary: EarnCustomersSummary): EarnPositionsResponse {
+  return {
+    positions: [],
+    hasMore: false,
+    nextCursor: null,
+    coverage: "integrated_catalogue_positions",
+    summary,
+  };
+}
+
+/** {@link testCustomersSummaryPage} as the dashboard route streams it back. */
 export function customersSummaryResponse(summary: EarnCustomersSummary): Response {
-  return Response.json({
-    data: {
-      positions: [],
-      hasMore: false,
-      nextCursor: null,
-      coverage: "integrated_catalogue_positions",
-      summary,
-    },
-  });
+  return Response.json({ data: testCustomersSummaryPage(summary) });
 }

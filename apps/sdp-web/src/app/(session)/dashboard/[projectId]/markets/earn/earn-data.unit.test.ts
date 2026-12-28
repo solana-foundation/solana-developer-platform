@@ -7,6 +7,7 @@ import {
   customersSummaryResponse,
   testCustomerPosition,
   testCustomersSummary,
+  testCustomersSummaryPage,
   testEarnCustomer,
   testEarnCustomersPage,
 } from "@/test/earn-customers";
@@ -16,7 +17,6 @@ import {
   type EarnCustodyPosition,
   type EarnVaultPositionsRead,
   earnVaultPositionsRefreshInterval,
-  earnWalletSummaryRefreshInterval,
   fetchEarnStrategies,
   fetchEarnVaultPositions,
   fetchEarnWalletPositionSummary,
@@ -123,15 +123,6 @@ function stubCatalogue(total: number, pageSize = 100) {
 beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/earn"));
 afterEach(() => {
   vi.unstubAllGlobals();
-});
-
-describe("earnWalletSummaryRefreshInterval", () => {
-  it("refreshes drawer details at the prior cadence without polling the overview as often", () => {
-    expect(earnWalletSummaryRefreshInterval(false, "production")).toBe(60_000);
-    expect(earnWalletSummaryRefreshInterval(true, "production")).toBe(15_000);
-    expect(earnWalletSummaryRefreshInterval(false, "development")).toBe(3_000);
-    expect(earnWalletSummaryRefreshInterval(true, "development")).toBe(3_000);
-  });
 });
 
 describe("fetchEarnStrategies", () => {
@@ -474,13 +465,7 @@ describe("customers summary read", () => {
   ])("refuses a summary with $name", async ({ drift }) => {
     stubDashboardFetch(() =>
       Response.json({
-        data: {
-          positions: [],
-          hasMore: false,
-          nextCursor: null,
-          coverage: "sdp_tracked_positions",
-          summary: { ...summary, ...drift },
-        },
+        data: { ...testCustomersSummaryPage(summary), summary: { ...summary, ...drift } },
       })
     );
 
@@ -488,20 +473,17 @@ describe("customers summary read", () => {
   });
 
   it("refuses a customers page whose position has a numeric amount", async () => {
-    const page = testEarnCustomersPage([testEarnCustomer({ positions: [testCustomerPosition()] })]);
-    const [customer] = page.customers;
+    const customer = {
+      ...testEarnCustomer(),
+      positions: [{ ...testCustomerPosition(), tokenValue: 0 }],
+    };
     stubDashboardFetch(() =>
-      Response.json({
-        data: {
-          ...page,
-          customers: [{ ...customer, positions: [{ ...testCustomerPosition(), tokenValue: 0 }] }],
-        },
-      })
+      Response.json({ data: { ...testEarnCustomersPage([]), customers: [customer] } })
     );
 
-    await expect(
-      earnDashboardClient.customers({ view: "active", page: 1, pageSize: 25 })
-    ).rejects.toThrow();
+    await expect(earnDashboardClient.customers({ view: "active", limit: 25 })).rejects.toThrow(
+      "tokenValue"
+    );
   });
 });
 

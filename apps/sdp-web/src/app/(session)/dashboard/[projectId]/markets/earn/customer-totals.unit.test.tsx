@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 
-import type {
-  CustomerTotals,
-  EarnCorePositionSummary,
-  EarnPositionsResponse,
-} from "@sdp/types/earn-core";
+import type { CustomerTotals } from "@sdp/types/earn-core";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { testCustomersSummary, testEarnCustomersPage } from "@/test/earn-customers";
+import {
+  testCustomersSummary,
+  testCustomersSummaryPage,
+  testEarnCustomersPage,
+} from "@/test/earn-customers";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { stubResizeObserver } from "@/test/resize-observer";
@@ -51,17 +51,6 @@ function summary(tokenMints: readonly string[] = [USDC]): EarnCustomersSummary {
   );
 }
 
-/** What the tab reads: the summary, and no page of rows. */
-function customers(summary: EarnCorePositionSummary): EarnPositionsResponse {
-  return {
-    positions: [],
-    hasMore: false,
-    nextCursor: null,
-    coverage: "sdp_tracked_positions",
-    summary,
-  };
-}
-
 function totals(overrides: Partial<CustomerTotals> = {}): CustomerTotals {
   return {
     totalsByToken: [{ tokenMint: USDC, deposits: "1250.5", withdrawals: "0.000001" }],
@@ -89,7 +78,7 @@ beforeEach(() => {
     error: undefined,
     refresh: async () => {},
   });
-  positions.mockResolvedValue(customers(summary()));
+  positions.mockResolvedValue(testCustomersSummaryPage(summary()));
   read.mockResolvedValue(totals());
   vi.spyOn(earnDashboardClient, "customers").mockResolvedValue(testEarnCustomersPage([]));
 });
@@ -233,7 +222,7 @@ describe("Customers period totals", () => {
   });
 
   it("keeps each deposit token on its own line, before and after the read", async () => {
-    positions.mockResolvedValue(customers(summary([USDC, SOL])));
+    positions.mockResolvedValue(testCustomersSummaryPage(summary([USDC, SOL])));
     const first = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(first.promise);
     await renderCustomers();
@@ -335,7 +324,7 @@ describe("Customers period totals", () => {
     const outside = testCustomersSummary([
       { ref: "vault-0", label: "Vault 0", tokenMint: USDC, value: "40" },
     ]);
-    positions.mockResolvedValue(customers(outside));
+    positions.mockResolvedValue(testCustomersSummaryPage(outside));
     const first = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(first.promise);
     await renderCustomers();
@@ -352,7 +341,7 @@ describe("Customers period totals", () => {
     ["?customers=closed", "No wallets in this view"],
   ])("while the project has no customer (%s)", (search, message) => {
     beforeEach(() => {
-      positions.mockResolvedValue(customers(summary([])));
+      positions.mockResolvedValue(testCustomersSummaryPage(summary([])));
     });
 
     it("stays hidden after a failed refresh if nothing was ever charged", async () => {

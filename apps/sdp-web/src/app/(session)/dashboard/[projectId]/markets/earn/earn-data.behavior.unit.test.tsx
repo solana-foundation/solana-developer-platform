@@ -6,8 +6,11 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { stubDashboardFetch } from "@/test/dashboard-fetch";
-import { testEarnCustomersPage } from "@/test/earn-customers";
+import {
+  testCustomersSummary,
+  testCustomersSummaryPage,
+  testEarnCustomersPage,
+} from "@/test/earn-customers";
 import {
   testEarnOperation,
   testPendingWithdrawal,
@@ -15,7 +18,12 @@ import {
   testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
 import { startFakeClock } from "@/test/fake-clock";
-import { useEarnCustomers, useEarnVaultPositions } from "./earn-data";
+import {
+  useEarnCustomers,
+  useEarnCustomerTotals,
+  useEarnVaultPositions,
+  useEarnWalletPositionSummary,
+} from "./earn-data";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -483,46 +491,37 @@ function dashboardWrapper({ children }: { children: ReactNode }) {
   );
 }
 
-describe("customers poll", () => {
-  function renderCustomersRead(refreshInterval: number) {
-    startFakeClock();
-    const reads = stubDashboardFetch(() => Response.json({ data: testEarnCustomersPage([]) }));
-    const { result, rerender } = renderHook(
-      (page) => useEarnCustomers({ view: "active", page, pageSize: 25 }, { refreshInterval }),
-      { wrapper: dashboardWrapper, initialProps: 1 }
-    );
-    const landed = (count: number) =>
-      waitFor(() => {
-        expect(reads).toHaveBeenCalledTimes(count);
-        expect(result.current.isReading).toBe(false);
+describe("customers polls", () => {
+  it.each([
+    { method: "customers", useRead: () => useEarnCustomers({ view: "active", limit: 25 }) },
+    { method: "positions", useRead: () => useEarnWalletPositionSummary() },
+    { method: "customerTotals", useRead: () => useEarnCustomerTotals({}) },
+  ] as const)(
+    "reads $method again after 3 s, inside the dashboard's dedupe window",
+    async ({ method, useRead }) => {
+      startFakeClock();
+      vi.spyOn(earnDashboardClient, "customers").mockResolvedValue(testEarnCustomersPage([]));
+      vi.spyOn(earnDashboardClient, "positions").mockResolvedValue(
+        testCustomersSummaryPage(testCustomersSummary([]))
+      );
+      const none = { actual: "0", quoted: "0" };
+      vi.spyOn(earnDashboardClient, "customerTotals").mockResolvedValue({
+        totalsByToken: [],
+        networkFees: { wallet: none, partner: none, sponsored: none },
+        coverage: {
+          unknownAmountCount: 0,
+          quotedFeeCount: 0,
+          unknownFeeCount: 0,
+          undatedFeeCount: 0,
+        },
       });
-    return { reads, landed, goToPage: rerender };
-  }
+      renderHook<unknown, void>(useRead, { wrapper: dashboardWrapper });
+      await waitFor(() => expect(earnDashboardClient[method]).toHaveBeenCalledOnce());
 
-  it("reads on every tick of a poll faster than the dashboard's dedupe window", async () => {
-    const { landed } = renderCustomersRead(3_000);
-    await landed(1);
-    for (const count of [2, 3, 4]) {
       await act(() => vi.advanceTimersByTimeAsync(3_000));
-      await landed(count);
+      expect(earnDashboardClient[method]).toHaveBeenCalledTimes(2);
     }
-  });
-
-  it("reads a page again only after the dashboard's dedupe window under a slower poll", async () => {
-    const { reads, landed, goToPage } = renderCustomersRead(60_000);
-    await landed(1);
-    goToPage(2);
-    await landed(2);
-
-    await act(() => vi.advanceTimersByTimeAsync(8_000));
-    goToPage(1);
-    await act(() => new Promise<number>((resolve) => requestAnimationFrame(resolve)));
-    expect(reads).toHaveBeenCalledTimes(2);
-
-    await act(() => vi.advanceTimersByTimeAsync(3_000));
-    goToPage(2);
-    await landed(3);
-  });
+  );
 });
 
 function completedDeposit(ageMs: number, positionId = position.id) {

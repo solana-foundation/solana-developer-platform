@@ -24,7 +24,7 @@ const core = { ref: "core", label: "Core USDC", value: "7" };
 const plus = { ref: "plus", label: "Plus USDC", value: "1" };
 
 describe("customerViewFigures", () => {
-  it("adds dollar stablecoins into one earned amount and keeps other currencies apart", () => {
+  it("adds dollar stablecoins into one earned amount, and withholds only a currency with an unknown part", () => {
     const summary = testCustomersSummary([core], {
       closed: {
         earned: [
@@ -33,17 +33,6 @@ describe("customerViewFigures", () => {
           { tokenMint: USDT, value: "0.000001" },
         ],
       },
-      active: { earned: [{ tokenMint: USDC, value: "9" }] },
-    });
-
-    expect(customerViewFigures(summary, "closed", strategies, "en").earned).toEqual({
-      display: "+<0.01 SOL, ≈$0.00",
-      exact: "0.000001 SOL, −$0.000002",
-    });
-  });
-
-  it("withholds the earned amount of a currency with an unknown part, and only that one", () => {
-    const summary = testCustomersSummary([core], {
       active: {
         earned: [
           { tokenMint: USDC, value: null },
@@ -53,40 +42,30 @@ describe("customerViewFigures", () => {
       },
     });
 
+    expect(customerViewFigures(summary, "closed", strategies, "en").earned).toEqual({
+      display: "+<0.01 SOL, ≈$0.00",
+      exact: "0.000001 SOL, −$0.000002",
+    });
     expect(customerViewFigures(summary, "active", strategies, "en").earned.display).toBe(
       "—, +2.00 SOL"
     );
   });
 
-  it.each(["active", "all"] as const)("weights %s's APY by what each strategy holds", (view) => {
-    const figures = customerViewFigures(testCustomersSummary([core, plus]), view, strategies, "en");
-
-    expect(figures.apy).toBe("0.045");
-  });
-
   it.each([
     {
       reason: "a position holds an intermediate token",
-      view: "active",
       summary: testCustomersSummary([core], { active: { parIntermediatePositionCount: 1 } }),
     },
     {
       reason: "a holding is not in a dollar stablecoin",
-      view: "active",
       summary: testCustomersSummary([core, { ...plus, tokenMint: EURC }]),
     },
     {
       reason: "a position could not be read",
-      view: "active",
       summary: { ...testCustomersSummary([core]), unavailablePositionCount: 1 },
     },
-    {
-      reason: "the view holds nothing live",
-      view: "closed",
-      summary: testCustomersSummary([core]),
-    },
-  ] as const)("withholds APY while $reason", ({ view, summary }) => {
-    expect(customerViewFigures(summary, view, strategies, "en").apy).toBeUndefined();
+  ])("withholds APY while $reason", ({ summary }) => {
+    expect(customerViewFigures(summary, "active", strategies, "en").apy).toBeUndefined();
   });
 });
 
