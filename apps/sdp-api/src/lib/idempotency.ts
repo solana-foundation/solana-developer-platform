@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { normalizeDecimalString } from "@sdp/types/idempotency";
 import { z } from "zod";
 import { conflict } from "@/lib/errors";
+import { frameLengthPrefixedParts } from "@/lib/idempotency-framing";
 
 /**
  * Turn a caller's `Idempotency-Key` into the stable request id a provider
@@ -18,7 +19,8 @@ import { conflict } from "@/lib/errors";
  * Derivation is a SHA-256 over the scope plus the key. Scope parts keep the
  * same key in two different places from colliding into one provider request;
  * they are length-prefixed so no combination of parts can be rearranged into
- * another.
+ * another (the framing's injectivity is formally verified - see
+ * idempotency-framing.verification.md).
  *
  * The result is stamped as version FOUR even though it is derived rather than
  * random, because providers validate the shape: a provider answered a version-5
@@ -29,7 +31,7 @@ import { conflict } from "@/lib/errors";
  * resistance comes from SHA-256, not from the version nibble.
  */
 export function deriveProviderRequestId(scope: readonly string[], key: string): string {
-  const material = [...scope, key].map((part) => `${part.length}:${part}`).join("|");
+  const material = frameLengthPrefixedParts([...scope, key]);
   const hash = createHash("sha256").update(material).digest("hex");
   // RFC 4122 variant: high bits 10xx, i.e. one of 8/9/a/b.
   const variant = ((Number.parseInt(hash[16], 16) & 0x3) | 0x8).toString(16);
