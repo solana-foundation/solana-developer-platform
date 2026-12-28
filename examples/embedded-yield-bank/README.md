@@ -169,8 +169,10 @@ Then use **Move to checking** to test a withdrawal.
    detects Next.js automatically.
 3. Set the required variables from `.env.example` in the intended environment.
    Use a long random `DEMO_ACCESS_PASSWORD`.
-4. Set `SDP_API_BASE_URL` to an SDP endpoint reachable from Vercel. A loopback
-   URL such as `127.0.0.1` only works locally.
+4. Set `SDP_API_BASE_URL` to an https SDP endpoint reachable from Vercel. A
+   loopback URL such as `127.0.0.1` only works locally; the demo refuses any
+   other http origin, since it would carry the API key and every transaction
+   it signs in cleartext.
 5. Deploy and authenticate with the configured Basic auth credentials.
 
 Keep the API key, wallet key, and optional fee-payer key limited to the Vercel
@@ -206,7 +208,7 @@ uncommitted changes ship too. Run the [validation](#validation) commands before 
 
 | Variable                     | Required | Purpose                                                                                                                                                                          |
 | ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                                                  |
+| `SDP_API_BASE_URL`           | No       | SDP API origin, https unless a loopback host. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                    |
 | `SDP_API_KEY`                | Yes      | Sandbox key with Earn Execute.                                                                                                                                                   |
 | `DEMO_ACCESS_USERNAME`       | No       | HTTP Basic username. Defaults to `northstar`.                                                                                                                                    |
 | `DEMO_ACCESS_PASSWORD`       | Yes      | HTTP Basic password protecting the page and all API routes.                                                                                                                      |
@@ -214,7 +216,7 @@ uncommitted changes ship too. Run the [validation](#validation) commands before 
 | `DEMO_FEE_PAYER_PRIVATE_KEY` | No       | Different funded keypair on `SOLANA_CLUSTER` that co-signs and pays network fees and account rent. This is the partner fee-payer path and does not use Kora.                     |
 | `DEMO_STRATEGY_ID`           | No       | Pins one indexed strategy, including catalogue-only strategies that still support withdrawals. Otherwise picks the first active DeFi strategy that accepts direct USDC deposits. |
 | `SOLANA_CLUSTER`             | No       | Defaults to `devnet`.                                                                                                                                                            |
-| `SOLANA_RPC_URL`             | No       | RPC for wallet balance reads. Its genesis hash must match `SOLANA_CLUSTER`.                                                                                                      |
+| `SOLANA_RPC_URL`             | No       | RPC for wallet balance reads, https unless a loopback host. Its genesis hash must match `SOLANA_CLUSTER`.                                                                        |
 
 Northstar shows one strategy. Pin `DEMO_STRATEGY_ID` to the strategy you
 deposited into to keep showing that position if the default changes.
