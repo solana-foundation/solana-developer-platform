@@ -124,6 +124,7 @@ export class HastraVaultDirectClient
     EarnVaultWithdrawQuoteProvider,
     EarnVaultParRedemptionProvider
 {
+  readonly ownerBatchCoverage = "complete";
   constructor(
     private readonly resolveProvenRpcUrl: EarnProvenRpcResolver,
     private readonly runOperation: EarnVaultOperationRunner,
