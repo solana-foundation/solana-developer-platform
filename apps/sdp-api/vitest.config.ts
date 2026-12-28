@@ -43,7 +43,13 @@ export default defineConfig({
       reporter: ["text", "json", "html"],
       reportsDirectory: "./coverage/node",
       include: ["src/**/*.ts"],
-      exclude: ["src/**/*.test.ts", "src/**/*.spec.ts", "src/types/**", "src/db/migrations/**"],
+      exclude: [
+        "src/**/*.test.ts",
+        "src/**/*.test-d.ts",
+        "src/**/*.spec.ts",
+        "src/types/**",
+        "src/db/migrations/**",
+      ],
       // Per-shard runs exclude thresholds: each shard only sees a fraction of
       // the suite, so threshold enforcement happens once in the CI merge job
       // over the blob-merged coverage of all shards. The merge run leaves

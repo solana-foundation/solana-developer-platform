@@ -21,8 +21,14 @@ const subject = { custodyWalletId: "wallet" };
 
 /**
  * HOO-2098: each signing waist takes only the calling module's movements, so a
- * flow cannot pass another module's exit and skip admission. Compile-time
- * only; never called.
+ * flow cannot pass another module's exit and skip admission.
+ *
+ * Type-only test file (`*.test-d.ts`, vitest's typecheck-test suffix): every
+ * assertion here — the `@ts-expect-error` directives and the `expectTypeOf`
+ * checks — is enforced by the type checker in `pnpm typecheck` (which compiles
+ * every file under `src` with `tsc --noEmit`), and nothing here executes at
+ * runtime. It deliberately does not run under `vitest run`, which would
+ * otherwise report these as passing tests that executed no assertions.
  */
 function waistMovementTypeChecks(): void {
   void custody.signer<"payments">(ref, "payments.transfer");

@@ -75,6 +75,31 @@ describe("@sdp/types re-export", () => {
     expect(KAMINO_DEVNET_KVAULT_PROGRAM_ID).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
     expect(KAMINO_KVAULT_PROGRAM_IDS.devnet).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
   });
+
+  it("pins each cluster's kvault program id to its verified on-chain address", () => {
+    // Every other kvault assertion here derives its expectation from
+    // KAMINO_KVAULT_PROGRAM_IDS — the same table the implementation reads — so
+    // they survive any edit to it, including one that re-points a cluster at a
+    // wrong-but-plausible program: exactly the silent mismatch (a confident
+    // empty shelf, and mainnet's id deployed on devnet besides) the table
+    // exists to prevent. These literals are independent of the table: both
+    // verified against Kamino's published program addresses
+    // (docs.kamino.com/build/resources/program-addresses,
+    // github.com/Kamino-Finance/kvault) and the vaults' `programId` on
+    // Kamino's own API. A table edit re-pointing either cluster fails here.
+    expect(KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"]).toBe(
+      "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd"
+    );
+    expect(KAMINO_KVAULT_PROGRAM_IDS.devnet).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
+    // And the config the instruction builders actually consume reads the same
+    // pinned table — a hardcoded bypass of it fails here rather than on chain.
+    expect(String(kaminoClusterConfig("mainnet-beta").kvaultProgramId)).toBe(
+      "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd"
+    );
+    expect(String(kaminoClusterConfig("devnet").kvaultProgramId)).toBe(
+      "devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY"
+    );
+  });
 });
 
 describe("depositFloorSupported", () => {
