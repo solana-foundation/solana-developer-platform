@@ -44,7 +44,12 @@ export function useCustodyApprovalWindow(expiresAt: string | undefined): Approva
 
 function isHttpsUrl(value: string): boolean {
   try {
-    return new URL(value).protocol === "https:";
+    const parsed = new URL(value);
+    // The handoff renders as "Open {provider}", so credentials in the URL
+    // string ("https://real-provider@attacker.example/") would navigate the
+    // operator to a host the provider never named, under the provider's label.
+    // The same credential-free https standard as isRenderableLogoUrl.
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "";
   } catch {
     return false;
   }

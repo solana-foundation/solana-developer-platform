@@ -149,6 +149,8 @@ describe("earnSubmissionToast", () => {
 
   it.each([
     "http://custody.example/transactions/provider-transaction",
+    "https://user:pass@custody.example/transactions/provider-transaction",
+    "https://user@custody.example/transactions/provider-transaction",
     "javascript:alert(1)",
     "malformed",
     null,
