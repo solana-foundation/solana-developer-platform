@@ -20,6 +20,7 @@ const EARN_ROUTE_ACTIONS = {
   "GET /positions/:positionId": "earn.read",
   "PUT /customer-reference": "earn.manage",
   [CUSTOMER_TOTALS_ROUTE]: "earn.read",
+  "GET /customers": "earn.read",
   "POST /deposit": "earn.execute",
   "POST /withdraw": "earn.execute",
   "GET /onboarding/wisdomtree/forms/:entityType": "earn.read",
@@ -37,6 +38,7 @@ const DASHBOARD_ROUTE_BODIES = new Map<string, Record<string, unknown>>([
     { ownerAddress: "11111111111111111111111111111111", reference: "customer_1" },
   ],
   [CUSTOMER_TOTALS_ROUTE, {}],
+  ["GET /customers", {}],
 ]);
 
 const EARN_ACTIONS = actionsInModule("earn");
@@ -240,6 +242,19 @@ describe("action conformance: each route needs exactly its declared action", () 
       });
     }
   );
+  it("refuses API keys on the dashboard customer list with earn.read, before reading the query", async () => {
+    const raw = rawKeyBySet.get(grantSetId(["earn.read"]));
+    assert(raw);
+    const res = await app.request(
+      "/v1/earn/customers?limit=0",
+      { headers: { Authorization: `Bearer ${raw}` } },
+      env
+    );
+    expect(res.status).toBe(403);
+    expect(errorBodySchema.parse(await res.json()).error.message).toBe(
+      "Dashboard session required"
+    );
+  });
   it("an earn.read-only key cannot reach any money route", async () => {
     const raw = rawKeyBySet.get(grantSetId(["earn.read"]));
     assert(raw, "Expected seeded API key");
