@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
+import { VEDA_BORING_VAULT_LAYOUT } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultOperationRunner, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import { withMinimumRpcSlot } from "@sdp/rpc/read-context";
 import {
   VEDA_DEVNET_USDC_SHARE_MINT as SHARE_MINT,
   WELL_KNOWN_TOKENS,
@@ -12,19 +14,23 @@ import {
   blockhash,
   compileTransaction,
   createTransactionMessage,
+  getAddressDecoder,
   getBase64Encoder,
   getTransactionEncoder,
+  getU128Encoder,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
+import { findAllowedUserPda } from "@vedatech/svm-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { VedaVaultDirectClient } from "./client";
+import { SdpVedaError } from "./errors";
 import depositWithdraw from "./fixtures/devnet-deposit-withdraw.json";
 import positionRead from "./fixtures/devnet-position-read.json";
 import queuedWithdrawal from "./fixtures/devnet-queued-withdrawal.json";
-import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "./programs";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, vedaShareAccountAddress } from "./programs";
 import { resetVedaReadCaches } from "./sdk";
 
 /**
@@ -58,6 +64,9 @@ const ALLOWED_USER = {
   [HOLDER_A]: "EuNr2hKomAGZUwADhBy7y2eD5AFjXWqnCoqp3hKsqQEc",
   [HOLDER_B]: "7iKQJhDraVdgCFiezkTygmZ5QNiQoQTccG1434o3GKrM",
 };
+// A wallet that never deposited: `devnet-deposit-withdraw.json` recorded its
+// share account and allowed-user record absent.
+const NEVER_DEPOSITED = "3Sr7ssBmfccHcRBd39CcB8XtErhXsWxMbfWPnN7RFY8x";
 
 const POSITION = {
   [HOLDER_A]: {
@@ -355,6 +364,176 @@ describe("Veda position read RPC budget (recorded devnet Test Vault)", () => {
       unexpected: [],
     });
     expect(warm).toEqual([[POSITION[HOLDER_A]], [POSITION[HOLDER_B]]]);
+  });
+});
+
+describe("Veda multi-owner position read (recorded devnet Test Vault)", () => {
+  const [COLD_SLOT, WARM_SLOT] = POSITION_READ.slots;
+  const NOT_A_VAULT = ASSET_DATA;
+  const holding = (owner: string, providerReference: string) => ({ owner, providerReference });
+
+  async function warmedOn(recording: Recording, slot: RecordedSlot | undefined) {
+    const chain = recordedChain(recording);
+    const client = vedaClient();
+    chain.at(slot);
+    await readHolding(client, HOLDER_A);
+    expect(chain.take().unexpected).toEqual([]);
+    return { chain, client };
+  }
+
+  async function ownersAcrossTwoRequests() {
+    const idleOwners = Array.from({ length: 47 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    const accounts: Record<string, RecordedAccount | null> = { ...POSITION_READ.accounts };
+    for (const owner of idleOwners) {
+      const [allowedUser] = await findAllowedUserPda(address(VAULT_PROGRAM), address(VAULT), owner);
+      accounts[allowedUser] = null;
+      accounts[await vedaShareAccountAddress(owner, address(SHARE_MINT))] = null;
+    }
+    const holdings = [HOLDER_A, ...idleOwners, HOLDER_B].map((owner) => holding(owner, VAULT));
+    return { accounts, holdings };
+  }
+
+  it("reads one vault's owners in one account request and one block time", async () => {
+    const { chain, client } = await warmedOn(POSITION_READ, COLD_SLOT);
+
+    chain.at(WARM_SLOT);
+    const read = await client.readVaultPositionsForOwners(sandbox, {
+      holdings: [holding(HOLDER_A, VAULT), holding(HOLDER_B, VAULT)],
+    });
+    expect(chain.take()).toEqual({
+      requests: { getMultipleAccounts: 1, getBlockTime: 1 },
+      rounds: 2,
+      accountLists: sorted([
+        ...holdingAccounts(HOLDER_A),
+        SHARE_ACCOUNT[HOLDER_B],
+        ALLOWED_USER[HOLDER_B],
+      ]),
+      unexpected: [],
+    });
+    expect(read).toEqual({ snapshots: [POSITION[HOLDER_A], POSITION[HOLDER_B]], failures: [] });
+  });
+
+  it("reads each owner as the single read does, and an owner without a share account as zero", async () => {
+    const slots = DEPOSIT_WITHDRAW.slots;
+    const { chain, client } = await warmedOn(DEPOSIT_WITHDRAW, slots[0]);
+    const owners = [HOLDER_A, HOLDER_B, NEVER_DEPOSITED];
+
+    chain.at(slots[1]);
+    const read = await client.readVaultPositionsForOwners(sandbox, {
+      holdings: owners.map((owner) => holding(owner, VAULT)),
+    });
+    const single = await Promise.all(owners.map((owner) => readHolding(client, owner)));
+    expect(chain.take().unexpected).toEqual([]);
+
+    expect(read).toEqual({ snapshots: single.flat(), failures: [] });
+    expect(read.snapshots[2]).toEqual({
+      providerReference: VAULT,
+      owner: NEVER_DEPOSITED,
+      cluster: "devnet",
+      shares: "0",
+      withdrawableShares: "0",
+      unlockTimestamp: null,
+      tokenValue: "0",
+      tokenMint: USDC,
+      shareMint: SHARE_MINT,
+    });
+  });
+
+  it("values each owner at the share price its own request read", async () => {
+    const { accounts, holdings } = await ownersAcrossTwoRequests();
+    const vault = accounts[VAULT];
+    if (!vault) throw new Error("test premise: the recording holds the vault");
+    const doubledPrice = Buffer.from(vault.data, "base64");
+    doubledPrice.set(
+      getU128Encoder().encode(2_000_000_000_000_000_000_000_000_000n),
+      VEDA_BORING_VAULT_LAYOUT.offsets["teller.vestingState.lastVirtualSharePrice"]
+    );
+
+    const { chain: earlier, client } = await warmedOn({ ...POSITION_READ, accounts }, COLD_SLOT);
+    const answerEarlier = globalThis.fetch;
+    const later = recordedChain({
+      ...POSITION_READ,
+      accounts: { ...accounts, [VAULT]: { ...vault, data: doubledPrice.toString("base64") } },
+    });
+    const answerLater = globalThis.fetch;
+    later.at(WARM_SLOT);
+    let laterAnswerRead: () => void = () => undefined;
+    const untilLaterAnswerRead = new Promise<void>((resolve) => {
+      laterAnswerRead = resolve;
+    });
+    const route: typeof fetch = async (url, init) => {
+      const body = String(init?.body);
+      if (body.includes(SHARE_ACCOUNT[HOLDER_B])) {
+        await untilLaterAnswerRead;
+        return answerEarlier(url, init);
+      }
+      if (body.includes("getBlockTime")) laterAnswerRead();
+      return answerLater(url, init);
+    };
+    vi.stubGlobal("fetch", route);
+
+    const read = await client.readVaultPositionsForOwners(sandbox, { holdings });
+
+    expect(read.failures).toEqual([]);
+    expect(read.snapshots).toHaveLength(49);
+    expect(read.snapshots[0]).toEqual({ ...POSITION[HOLDER_A], tokenValue: "2.999992" });
+    expect(read.snapshots[48]).toEqual(POSITION[HOLDER_B]);
+    expect(later.take().requests).toEqual({ getMultipleAccounts: 1, getBlockTime: 1 });
+    expect(earlier.take().requests).toEqual({ getMultipleAccounts: 1 });
+  });
+
+  it("fails only the owners of a failed request in a minimum-slot read", async () => {
+    const { accounts, holdings } = await ownersAcrossTwoRequests();
+    const { chain, client } = await warmedOn({ ...POSITION_READ, accounts }, COLD_SLOT);
+    const answerRecorded = globalThis.fetch;
+    chain.at(WARM_SLOT);
+    const route: typeof fetch = async (url, init) =>
+      String(init?.body).includes(SHARE_ACCOUNT[HOLDER_B])
+        ? new Response("overloaded", { status: 503 })
+        : answerRecorded(url, init);
+    vi.stubGlobal("fetch", route);
+
+    const read = await withMinimumRpcSlot(WARM_SLOT.slot, () =>
+      client.readVaultPositionsForOwners(sandbox, { holdings })
+    );
+
+    expect(read.snapshots).toHaveLength(48);
+    expect(read.snapshots[0]).toEqual(POSITION[HOLDER_A]);
+    expect(read.failures).toMatchObject([{ owner: HOLDER_B, providerReference: VAULT }]);
+  });
+
+  it("rejects only the holdings of a vault that cannot be opened", async () => {
+    const { chain, client } = await warmedOn(POSITION_READ, COLD_SLOT);
+
+    chain.at(WARM_SLOT);
+    const read = await client.readVaultPositionsForOwners(sandbox, {
+      holdings: [
+        holding(HOLDER_A, VAULT),
+        holding(HOLDER_A, NOT_A_VAULT),
+        holding(HOLDER_B, NOT_A_VAULT),
+        holding(HOLDER_B, VAULT),
+      ],
+    });
+
+    expect(read.snapshots).toEqual([POSITION[HOLDER_A], POSITION[HOLDER_B]]);
+    expect(read.failures).toMatchObject([
+      { owner: HOLDER_A, providerReference: NOT_A_VAULT, cause: { code: "VAULT_UNREADABLE" } },
+      { owner: HOLDER_B, providerReference: NOT_A_VAULT, cause: { code: "VAULT_UNREADABLE" } },
+    ]);
+  });
+
+  it("throws VAULT_UNREADABLE when no holding can be read", async () => {
+    const chain = recordedChain(POSITION_READ);
+    chain.at(COLD_SLOT);
+
+    const read = vedaClient().readVaultPositionsForOwners(sandbox, {
+      holdings: [holding(HOLDER_A, NOT_A_VAULT)],
+    });
+
+    await expect(read).rejects.toBeInstanceOf(SdpVedaError);
+    await expect(read).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
   });
 });
 
@@ -708,7 +887,7 @@ describe("Veda deposit and instant-exit RPC budget (recorded devnet Test Vault)"
   const QUEUE_STATE = "7XbSKzG8Kf1qsprNV1XE9YHNNpSV7jZBWLx1n4B6tSDf";
   // A wallet that never deposited: its share account and allowed-user record
   // were recorded absent.
-  const FIRST_OWNER = "3Sr7ssBmfccHcRBd39CcB8XtErhXsWxMbfWPnN7RFY8x";
+  const FIRST_OWNER = NEVER_DEPOSITED;
   const FIRST_SHARE_ACCOUNT = "EGerxys9apaYoN26kNcJ4yXkhmfFXqpW9uc44KkzwS8d";
   const FIRST_RECORDS = [FIRST_SHARE_ACCOUNT, "DALEdTBmSVhEcVHc46PtsWgaqmk5Tgy51exA2tHyLtgc"];
   const VAULT_ASSET_ACCOUNT = "UTh7DNJcfxm8vtQFKP7jr8wm8QpmU7QwWYW1GhuK9yE";
