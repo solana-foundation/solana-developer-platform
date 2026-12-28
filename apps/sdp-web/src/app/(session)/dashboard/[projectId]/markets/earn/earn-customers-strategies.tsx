@@ -74,7 +74,6 @@ type WalletPreviewRead =
 
 function walletPreviewRead(
   row: CustomerStrategyRow,
-  view: EarnCustomerView,
   { customers, error }: Pick<ReturnType<typeof useEarnCustomers>, "customers" | "error">
 ): WalletPreviewRead {
   if (customers === undefined) {
@@ -83,7 +82,7 @@ function walletPreviewRead(
   return {
     status: "read",
     wallets: customers.customers.map((customer) => ({
-      ...customerWalletRow(customer, view),
+      ...customerWalletRow(customer),
       holding: positionsHolding(
         customer.positions.filter(
           (position) =>
@@ -191,17 +190,13 @@ function StrategyWalletPreview({
   onShowAll: (strategyId: string) => void;
 }) {
   const t = useTranslations();
-  const customers = useEarnCustomers(
-    {
-      view,
-      provider: row.provider,
-      providerReference: row.providerReference,
-      page: 1,
-      pageSize: WALLET_PREVIEW_LIMIT,
-    },
-    { refreshInterval: undefined }
-  );
-  const read = walletPreviewRead(row, view, customers);
+  const customers = useEarnCustomers({
+    view,
+    provider: row.provider,
+    providerReference: row.providerReference,
+    limit: WALLET_PREVIEW_LIMIT,
+  });
+  const read = walletPreviewRead(row, customers);
   const visible = read.status === "read" ? read.wallets.length : 0;
   const hasMore = row.walletCount > visible;
   const unexplained =
@@ -212,6 +207,11 @@ function StrategyWalletPreview({
   return (
     <div className="ps-10 pt-2 pb-5 text-body">
       <PreviewWallets bareMint={row.tokenMint} onRetry={customers.retry} read={read} />
+      {read.status === "read" && customers.error ? (
+        <p className="border-t border-border-subtle py-2.5 text-xs text-secondary" role="status">
+          {t("DashboardMarkets.customers.refreshFailed")}
+        </p>
+      ) : null}
       {unexplained ? (
         <p className="max-w-prose border-t border-border-subtle py-2.5 text-xs text-secondary">
           {t("DashboardMarkets.customers.unreadWallets")}

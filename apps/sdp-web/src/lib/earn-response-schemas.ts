@@ -9,6 +9,7 @@ import type {
 import {
   customerLedgerSchema,
   EARN_CUSTOMER_STATUSES,
+  earnCustomerStrategySchema,
   earnCustomerViewTotalsSchema,
 } from "@sdp/types/earn-core";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
@@ -96,13 +97,13 @@ export const earnCustomersResponseSchema: z.ZodType<EarnCustomersResponse> = z.o
       ownerAddress: z.string(),
       reference: z.string().nullable(),
       status: z.enum(EARN_CUSTOMER_STATUSES),
+      strategies: z.array(earnCustomerStrategySchema),
       positions: z.array(summaryPosition),
       history: z.array(customerLedgerSchema),
     })
   ),
-  page: z.number().int().min(1),
-  pageSize: z.number().int().min(1),
   total: z.number().int().nonnegative(),
+  nextCursor: z.string().nullable(),
 });
 
 /** Detail and list reads validate the same position without fabricating unknown values. */

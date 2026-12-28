@@ -98,8 +98,8 @@ export interface EarnCustomersQuery {
   providerReference?: string;
   search?: string;
   ownerAddress?: string;
-  page: number;
-  pageSize: number;
+  cursor?: string;
+  limit: number;
 }
 
 /** A single holding uses the same movement-verification floor as the list. */

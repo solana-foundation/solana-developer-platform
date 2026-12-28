@@ -33,16 +33,10 @@ export type CustomerDollarTotal =
   | { status: "unread" }
   | { status: "none" };
 
-/** A strategy a wallet holds, as the By wallet list names it. */
-export interface CustomerWalletStrategy {
-  id: string;
-  name: string;
-}
-
 export interface CustomerWalletRow {
   reference: string | null;
   address: string;
-  strategies: readonly CustomerWalletStrategy[];
+  strategies: readonly string[];
   positionCount: number;
   holding: CustomerHolding;
 }
@@ -207,36 +201,11 @@ export function customerStrategyRows(
   );
 }
 
-function recordsInView(view: EarnCustomerView, history: EarnCustomer["history"]) {
-  switch (view) {
-    case "active":
-      return history.filter((record) => record.pending);
-    case "closed":
-    case "all":
-      return history;
-    default: {
-      const exhaustive: never = view;
-      throw new Error(`Unhandled customer view: ${String(exhaustive)}`);
-    }
-  }
-}
-
-export function customerWalletRow(
-  customer: EarnCustomer,
-  view: EarnCustomerView
-): CustomerWalletRow {
-  const strategies = new Map<string, CustomerWalletStrategy>();
-  for (const { provider, providerReference, label } of [
-    ...customer.positions,
-    ...recordsInView(view, customer.history),
-  ]) {
-    const id = earnStrategyReferenceKey(provider, providerReference);
-    if (!strategies.has(id)) strategies.set(id, { id, name: label });
-  }
+export function customerWalletRow(customer: EarnCustomer): CustomerWalletRow {
   return {
     address: customer.ownerAddress,
     reference: customer.reference,
-    strategies: [...strategies.values()],
+    strategies: customer.strategies.map((strategy) => strategy.label),
     positionCount: customer.positions.length,
     holding: positionsHolding(customer.positions),
   };

@@ -7,7 +7,6 @@ import {
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
-  type EarnCustomersResponse,
   type EarnCustomerView,
   type EarnCustomerViewTotals,
   LIVE_READ_LEDGER_MARGIN_MS,
@@ -897,13 +896,7 @@ export async function fetchEarnWalletPositionSummary(): Promise<EarnCustomersSum
   return { ...summary, customerTotals };
 }
 
-export function earnWalletSummaryRefreshInterval(
-  detailsVisible: boolean,
-  environment = process.env.NODE_ENV
-): number {
-  if (environment === "development") return 3_000;
-  return detailsVisible ? 15_000 : 60_000;
-}
+const CUSTOMERS_POLL = { refreshInterval: 3_000, dedupingInterval: 1_500 };
 
 /** Read time moves only when a new customer snapshot lands. */
 async function readCustomerPositions() {
@@ -912,15 +905,11 @@ async function readCustomerPositions() {
 }
 
 /** Live customer portfolio totals refresh while the Customers tab is mounted. */
-export function useEarnWalletPositionSummary({
-  detailsVisible = false,
-}: {
-  detailsVisible?: boolean;
-} = {}) {
+export function useEarnWalletPositionSummary() {
   const { data, error, isLoading, isValidating, mutate } = useSWR(
     earnQueryKeys.customerPositions(),
     readCustomerPositions,
-    customersPoll(earnWalletSummaryRefreshInterval(detailsVisible))
+    CUSTOMERS_POLL
   );
   return {
     summary: data?.summary,
@@ -952,9 +941,9 @@ export function useEarnCustomerTotals({
     earnQueryKeys.customerTotals(project, from, to),
     () => earnDashboardClient.customerTotals({ from, to }),
     {
+      ...CUSTOMERS_POLL,
       // Another period's figures never stand in for this one's.
       keepPreviousData: false,
-      refreshInterval: earnWalletSummaryRefreshInterval(false),
     }
   );
   if (error !== undefined) {
@@ -965,50 +954,33 @@ export function useEarnCustomerTotals({
     : { status: "ready", totals: data };
 }
 
-const DASHBOARD_DEDUPE_MS = 10_000;
-
-function customersPoll(refreshInterval: number | undefined) {
-  return refreshInterval !== undefined && refreshInterval < DASHBOARD_DEDUPE_MS
-    ? { refreshInterval, dedupingInterval: Math.floor(refreshInterval / 2) }
-    : { refreshInterval };
+function customersList(query: EarnCustomersQuery) {
+  return JSON.stringify([
+    query.view,
+    query.provider,
+    query.providerReference,
+    query.search,
+    query.ownerAddress,
+  ]);
 }
 
-function customersList(query: EarnCustomersQuery | null) {
-  return JSON.stringify(
-    query && [query.view, query.provider, query.providerReference, query.search, query.ownerAddress]
-  );
-}
-
-export function useEarnCustomers(
-  query: EarnCustomersQuery | null,
-  {
-    refreshInterval,
-    onRead,
-  }: {
-    refreshInterval: number | undefined;
-    onRead?: (customers: EarnCustomersResponse) => void;
-  }
-) {
-  const project = useProjectId();
-  const key = query === null ? null : earnQueryKeys.customers(project, query);
+export function useEarnCustomers(query: EarnCustomersQuery) {
+  const key = earnQueryKeys.customers(useProjectId(), query);
   const read = JSON.stringify(key);
   const list = customersList(query);
-  const { data, error, isValidating, mutate } = useSWR(
+  const { data, error, mutate } = useSWR(
     key,
-    query === null
-      ? null
-      : async () => ({ read, list, customers: await earnDashboardClient.customers(query) }),
-    {
-      ...customersPoll(refreshInterval),
-      keepPreviousData: true,
-      onSuccess: (answer) => onRead?.(answer.customers),
-    }
+    async () => {
+      const customers = await earnDashboardClient.customers(query);
+      return { read, list, customers, readAt: Date.now() };
+    },
+    { ...CUSTOMERS_POLL, keepPreviousData: true }
   );
   return {
     customers: data?.customers,
+    readAt: data?.readAt,
     isCurrent: data?.read === read,
     isSameList: data?.list === list,
-    isReading: isValidating,
     error,
     retry: () => void mutate(),
   };

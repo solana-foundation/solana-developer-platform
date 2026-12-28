@@ -7,7 +7,7 @@ import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import { ScopePicker } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
-import { EmbeddedYieldPortfolioSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
+import { CustomersSummarySkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
@@ -22,7 +22,6 @@ import { customerViewFigures, useCustomerStats } from "./customer-summary";
 import { CustomerTotalsBlock, CustomerTotalsWithoutCustomers } from "./customer-totals";
 import {
   type CustomerDollarTotal,
-  type CustomerStrategyRow,
   customerStrategyRows,
   dollarTotal,
   liveStrategiesInView,
@@ -35,7 +34,6 @@ import {
 } from "./earn-customers-wallets";
 import {
   type EarnCustomersSummary,
-  earnWalletSummaryRefreshInterval,
   useEarnStrategies,
   useEarnWalletPositionSummary,
 } from "./earn-data";
@@ -194,60 +192,54 @@ function CustomersEmptyView({
 }
 
 interface CustomersPortfolioProps {
-  summary: EarnCustomersSummary | undefined;
   strategies: readonly EarnCoreStrategy[] | undefined;
   detailsLoading: boolean;
   selectedId: string | null;
   onToggle: (id: string | null) => void;
-  onRetry: () => void;
   integrationHref: string;
-  refreshInterval: number;
   view: EarnCustomerView;
-  rows: readonly CustomerStrategyRow[] | undefined;
   wallets: ReturnType<typeof useCustomerWalletList>;
-  walletRead: ReturnType<typeof useCustomerWalletRead>;
 }
 
 /**
- * What Customers holds under its read stamp: the readings, then the holdings by strategy and by
- * wallet; the failure while nothing was read, and the first step while nothing is held.
+ * What Customers holds under its read stamp. The wallets and the summary are separate reads, so
+ * either shows while the other loads or fails.
  */
 function CustomersPortfolio({
-  summary,
   strategies,
   detailsLoading,
   selectedId,
   onToggle,
-  onRetry,
   integrationHref,
-  refreshInterval,
   view,
-  rows,
   wallets,
-  walletRead,
 }: CustomersPortfolioProps) {
   const t = useTranslations();
   const walletHeading = useRef<HTMLSpanElement>(null);
-  const address = useDashboardSearchParam("customer");
-
-  if (address)
-    return (
-      <CustomerDetail
-        key={address}
-        address={address}
-        definitions={strategies}
-        refreshInterval={refreshInterval}
-      />
-    );
-  if (!summary || !rows) {
-    return (
-      <RecordLoadError
-        description={t("DashboardMarkets.customers.readFailedLine")}
-        onRetry={onRetry}
-        title={t("DashboardMarkets.customers.readFailed")}
-      />
-    );
-  }
+  const { mutate } = useSWRConfig();
+  const project = useProjectId();
+  const { summary, error, readAt, refresh } = useEarnWalletPositionSummary();
+  const rows = useMemo(() => summary && customerStrategyRows(summary, view), [summary, view]);
+  const walletRead = useCustomerWalletRead(wallets, rows);
+  const stamp = (
+    <TabRowReadStamp
+      label={t("DashboardMarkets.customers.refresh")}
+      onRefresh={async () => {
+        await Promise.all([
+          refresh(),
+          mutate((key) => earnQueryKeys.isCustomerTotals(key, project)),
+          mutate((key) => earnQueryKeys.isCustomers(key, project)),
+        ]);
+      }}
+      readAt={readAt}
+    />
+  );
+  const refreshFailed =
+    (summary && error) || (walletRead.isCurrent && walletRead.error) ? (
+      <div role="status">
+        <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
+      </div>
+    ) : null;
   const picker = (
     <ScopePicker
       label={t("DashboardMarkets.customers.walletStatus")}
@@ -264,9 +256,11 @@ function CustomersPortfolio({
       }}
     />
   );
-  if (summary.customerTotals[view].walletCount === 0)
+  if (summary?.customerTotals[view].walletCount === 0)
     return (
       <>
+        {stamp}
+        {refreshFailed}
         {picker}
         <CustomersEmptyView integrationHref={integrationHref} summary={summary} view={view} />
       </>
@@ -274,24 +268,38 @@ function CustomersPortfolio({
 
   return (
     <>
+      {stamp}
+      {refreshFailed}
       {picker}
-      <CustomerReadings summary={summary} strategies={strategies} view={view} />
-      {summary.unavailablePositionCount > 0 ? (
-        <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
-      ) : null}
-      <CustomerTotalsBlock tokenMints={depositMints(summary)} />
-      <CustomersByStrategy
-        definitions={strategies}
-        detailsLoading={detailsLoading}
-        onShowAll={(strategyId) => {
-          wallets.showAll(strategyId);
-          walletHeading.current?.focus();
-        }}
-        onToggle={onToggle}
-        rows={rows}
-        selectedId={selectedId}
-        view={view}
-      />
+      {summary && rows ? (
+        <>
+          <CustomerReadings summary={summary} strategies={strategies} view={view} />
+          {summary.unavailablePositionCount > 0 ? (
+            <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
+          ) : null}
+          <CustomerTotalsBlock tokenMints={depositMints(summary)} />
+          <CustomersByStrategy
+            definitions={strategies}
+            detailsLoading={detailsLoading}
+            onShowAll={(strategyId) => {
+              wallets.showAll(strategyId);
+              walletHeading.current?.focus();
+            }}
+            onToggle={onToggle}
+            rows={rows}
+            selectedId={selectedId}
+            view={view}
+          />
+        </>
+      ) : error === undefined ? (
+        <CustomersSummarySkeleton />
+      ) : (
+        <RecordLoadError
+          description={t("DashboardMarkets.customers.readFailedLine")}
+          onRetry={() => void refresh()}
+          title={t("DashboardMarkets.customers.readFailed")}
+        />
+      )}
       <RecordBlock
         title={
           <span className="scroll-mt-24" ref={walletHeading} tabIndex={-1}>
@@ -299,73 +307,37 @@ function CustomersPortfolio({
           </span>
         }
       >
-        <CustomersByWallet customers={walletRead} list={wallets} strategies={rows} />
+        <CustomersByWallet customers={walletRead} list={wallets} strategies={rows ?? []} />
       </RecordBlock>
     </>
   );
 }
 
 export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: string }) {
-  const t = useTranslations();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { mutate } = useSWRConfig();
-  const project = useProjectId();
   const address = useDashboardSearchParam("customer");
   const { strategies, isLoading: detailsLoading, error: strategyError } = useEarnStrategies();
-  const detailsVisible = selectedId !== null;
-  const { summary, error, isInitialLoading, readAt, refresh } = useEarnWalletPositionSummary({
-    detailsVisible,
-  });
+  const definitions = strategyError ? undefined : strategies;
   const filter = useDashboardSearchParam("customers");
   const view = filter === "closed" || filter === "all" ? filter : "active";
-  const rows = useMemo(() => summary && customerStrategyRows(summary, view), [summary, view]);
   const wallets = useCustomerWalletList(view);
-  const refreshInterval = earnWalletSummaryRefreshInterval(detailsVisible);
-  const walletsListed =
-    !address &&
-    (summary === undefined ? error === undefined : summary.customerTotals[view].walletCount > 0);
-  const walletRead = useCustomerWalletRead(wallets, rows, {
-    refreshInterval: earnWalletSummaryRefreshInterval(false),
-    enabled: walletsListed,
-  });
-
-  if (isInitialLoading && !address) return <EmbeddedYieldPortfolioSkeleton />;
 
   return (
     <DashboardWorkspaceOverviewPanel>
-      <TabRowReadStamp
-        label={t("DashboardMarkets.customers.refresh")}
-        onRefresh={async () => {
-          await Promise.all([
-            refresh(),
-            mutate((key) => earnQueryKeys.isCustomerTotals(key, project)),
-            mutate((key) => earnQueryKeys.isCustomers(key, project)),
-            address && mutate((key) => earnQueryKeys.isCustomerOperations(key, project, address)),
-          ]);
-        }}
-        readAt={readAt}
-      />
       <RecordStack>
-        {summary &&
-        (error || (walletRead.customers && walletRead.isCurrent && walletRead.error)) ? (
-          <div role="status">
-            <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
-          </div>
-        ) : null}
-        <CustomersPortfolio
-          detailsLoading={detailsLoading}
-          integrationHref={integrationHref}
-          onRetry={() => void refresh()}
-          onToggle={(id) => setSelectedId((current) => (current === id ? null : id))}
-          refreshInterval={refreshInterval}
-          rows={rows}
-          selectedId={selectedId}
-          strategies={strategyError ? undefined : strategies}
-          summary={summary}
-          view={view}
-          walletRead={walletRead}
-          wallets={wallets}
-        />
+        {address ? (
+          <CustomerDetail key={address} address={address} definitions={definitions} />
+        ) : (
+          <CustomersPortfolio
+            detailsLoading={detailsLoading}
+            integrationHref={integrationHref}
+            onToggle={(id) => setSelectedId((current) => (current === id ? null : id))}
+            selectedId={selectedId}
+            strategies={definitions}
+            view={view}
+            wallets={wallets}
+          />
+        )}
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>
   );

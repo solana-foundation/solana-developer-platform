@@ -7,7 +7,7 @@ export function GET(request: Request) {
     "providerReference",
     "search",
     "ownerAddress",
-    "page",
-    "pageSize",
+    "cursor",
+    "limit",
   ]);
 }

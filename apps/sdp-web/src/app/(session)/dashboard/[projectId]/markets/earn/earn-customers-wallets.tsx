@@ -20,6 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useCursorPagination } from "@/app/(session)/dashboard/[projectId]/activity/use-cursor-pagination";
 import { CustomerWalletsSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import {
@@ -273,10 +274,16 @@ interface WalletQuery {
   strategyId: string | null;
 }
 
+interface WalletPaging {
+  scope: string;
+  cursor?: string;
+  cursors: string[];
+}
+
 const SEARCH_DEBOUNCE_MS = 300;
 
 function strategyNames(row: CustomerWalletRow): string {
-  return row.strategies.map((strategy) => strategy.name).join(", ");
+  return row.strategies.join(", ");
 }
 
 /**
@@ -365,23 +372,23 @@ export function useCustomerWalletList(view: EarnCustomerView) {
   }, [typed]);
   const search = typed === "" ? "" : settled;
   const scope = JSON.stringify([view, query.strategyId, search, pageSize]);
-  const [paging, setPaging] = useState({ scope, page: 1 });
-  if (paging.scope !== scope) setPaging({ scope, page: 1 });
-  const page = paging.scope === scope ? paging.page : 1;
+  const [stored, setPaging] = useState<WalletPaging>({ scope, cursors: [] });
+  if (stored.scope !== scope) setPaging({ scope, cursors: [] });
+  const paging = stored.scope === scope ? stored : { scope, cursors: [] };
   return {
     view,
     query,
     search,
     pageSize,
-    page,
-    setPage: (next: number) => setPaging({ scope, page: next }),
+    paging,
+    setPaging,
     updateQuery: (change: Partial<WalletQuery>) =>
       setQuery((current) => ({ ...current, ...change })),
     resize: setPageSize,
     showAll: (strategyId?: string) => {
       setQuery({ search: "", strategyId: strategyId ?? null });
       setPageSize(WALLET_PAGE_SIZES[0]);
-      setPaging((current) => ({ ...current, page: 1 }));
+      setPaging((current) => ({ scope: current.scope, cursors: [] }));
     },
   };
 }
@@ -389,60 +396,38 @@ export function useCustomerWalletList(view: EarnCustomerView) {
 type WalletListRead =
   | { status: "loading" }
   | { status: "failed" }
-  | { status: "read"; rows: readonly CustomerWalletRow[]; total: number };
+  | { status: "read"; rows: readonly CustomerWalletRow[] };
 
-function walletListRead(
-  view: EarnCustomerView,
-  filtered: boolean,
-  {
-    customers,
-    isCurrent,
-    isSameList,
-    isReading,
-    error,
-  }: Pick<
-    ReturnType<typeof useEarnCustomers>,
-    "customers" | "isCurrent" | "isSameList" | "isReading" | "error"
-  >
-): WalletListRead {
+function walletListRead({
+  customers,
+  isCurrent,
+  isSameList,
+  error,
+}: ReturnType<typeof useEarnCustomers>): WalletListRead {
   if (customers === undefined)
     return error === undefined ? { status: "loading" } : { status: "failed" };
   if (!isCurrent && error !== undefined) return { status: "failed" };
   if (!isSameList) return { status: "loading" };
-  if (customers.customers.length === 0 && (!isCurrent || (!filtered && isReading)))
-    return { status: "loading" };
+  if (customers.customers.length === 0 && !isCurrent) return { status: "loading" };
   return {
     status: "read",
-    rows: customers.customers.map((customer) => customerWalletRow(customer, view)),
-    total: customers.total,
+    rows: customers.customers.map(customerWalletRow),
   };
 }
 
 export function useCustomerWalletRead(
   list: ReturnType<typeof useCustomerWalletList>,
-  strategies: readonly CustomerStrategyRow[] | undefined,
-  { refreshInterval, enabled }: { refreshInterval: number; enabled: boolean }
+  strategies: readonly CustomerStrategyRow[] | undefined
 ) {
   const strategy = strategies?.find((row) => row.id === list.query.strategyId);
-  return useEarnCustomers(
-    enabled
-      ? {
-          view: list.view,
-          provider: strategy?.provider,
-          providerReference: strategy?.providerReference,
-          search: list.search === "" ? undefined : list.search,
-          page: list.page,
-          pageSize: list.pageSize,
-        }
-      : null,
-    {
-      refreshInterval,
-      onRead: ({ total }) => {
-        const lastPage = Math.max(Math.ceil(total / list.pageSize), 1);
-        if (list.page > lastPage) list.setPage(lastPage);
-      },
-    }
-  );
+  return useEarnCustomers({
+    view: list.view,
+    provider: strategy?.provider,
+    providerReference: strategy?.providerReference,
+    search: list.search === "" ? undefined : list.search,
+    cursor: list.paging.cursor,
+    limit: list.pageSize,
+  });
 }
 
 export function CustomersByWallet({
@@ -456,17 +441,20 @@ export function CustomersByWallet({
 }) {
   const t = useTranslations();
   const compact = useCompactViewport();
-  const { view, query, pageSize, page, setPage, updateQuery, resize } = list;
+  const { query, pageSize, paging, setPaging, updateQuery, resize } = list;
   const filtered = query.strategyId !== null || query.search.trim() !== "";
   const strategy = strategies.find((row) => row.id === query.strategyId);
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
   );
-  const read = walletListRead(view, filtered, customers);
+  const read = walletListRead(customers);
   const held = useHeldHeight(filtered);
-  const total = read.status === "read" ? read.total : 0;
-  const pageCount = Math.ceil(total / pageSize);
+  const nextCursor = customers.isCurrent ? (customers.customers?.nextCursor ?? null) : null;
+  const { page, pageCount, goToPage } = useCursorPagination(paging, nextCursor, setPaging);
+  const total = customers.customers?.total ?? 0;
+  const shownPageCount =
+    nextCursor === null ? pageCount : Math.max(pageCount, Math.ceil(total / pageSize));
 
   return (
     <>
@@ -494,7 +482,7 @@ export function CustomersByWallet({
           />
         }
       >
-        {(customers.customers?.total ?? 0) > WALLET_PAGE_SIZES[0] ? (
+        {total > WALLET_PAGE_SIZES[0] ? (
           <RowsPerPageSelect onChange={resize} sizes={WALLET_PAGE_SIZES} value={pageSize} />
         ) : null}
         <SearchInput
@@ -526,7 +514,7 @@ export function CustomersByWallet({
           read={read}
         />
         {pageCount > 1 ? (
-          <ArrowPagination onPageChange={setPage} page={page} pageCount={pageCount} />
+          <ArrowPagination onPageChange={goToPage} page={page} pageCount={shownPageCount} />
         ) : null}
       </div>
     </>

@@ -879,7 +879,7 @@ This table covers Earn operations only. Each row has its own pair of quotas. Ope
 
 | Requests per minute | Per key or member | Per organization |
 | --- | --- | --- |
-| Earn position reads (list and detail) | 30 | 120 |
+| Earn position reads (list and detail) | 120 | 600 |
 | Standalone Earn deposit eligibility checks | 30 | 120 |
 | Earn deposit preparation and deposit refresh | 60 | 240 |
 
@@ -38132,7 +38132,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`429`** Earn position reads (list and detail) have a combined limit of 30 requests per minute per key or member and 120 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
+- **`429`** Earn position reads (list and detail) have a combined limit of 120 requests per minute per key or member and 600 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 
@@ -38524,7 +38524,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`429`** Earn position reads (list and detail) have a combined limit of 30 requests per minute per key or member and 120 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
+- **`429`** Earn position reads (list and detail) have a combined limit of 120 requests per minute per key or member and 600 per organization. General [rate limits](/docs/reference/conventions/rate-limits) also apply. Follow `Retry-After`.
 
   Same fields as `401`.
 

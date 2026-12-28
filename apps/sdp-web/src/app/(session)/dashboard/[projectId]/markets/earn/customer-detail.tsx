@@ -9,9 +9,10 @@ import { StatusText } from "@sdp/ui/status-text";
 import { type Address, isAddress } from "@solana/kit";
 import Link from "next/link";
 import { useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { useCursorPagination } from "@/app/(session)/dashboard/[projectId]/activity/use-cursor-pagination";
 import { DashboardIdentity } from "@/components/dashboard-identity";
+import { TabRowReadStamp } from "@/components/read-stamp";
 import { RecordBlock } from "@/components/refresh-record";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -382,25 +383,32 @@ function CustomerReadState({
 function CustomerWallet({
   address,
   definitions,
-  refreshInterval,
   referenceState,
   onReferenceChange,
 }: {
   address: Address;
   definitions: readonly EarnCoreStrategy[] | undefined;
-  refreshInterval: number;
   referenceState: ReferenceState;
   onReferenceChange: (next: ReferenceState) => void;
 }) {
   const t = useTranslations();
-  const customers = useEarnCustomers(
-    { view: "all", ownerAddress: address, page: 1, pageSize: 1 },
-    { refreshInterval }
-  );
+  const { mutate } = useSWRConfig();
+  const project = useProjectId();
+  const customers = useEarnCustomers({ view: "all", ownerAddress: address, limit: 1 });
   const read = customerRead(address, customers);
   const strategyIds = strategyIdsByReference(definitions);
   return (
     <>
+      <TabRowReadStamp
+        label={t("DashboardMarkets.customers.refresh")}
+        onRefresh={async () => {
+          await Promise.all([
+            mutate((key) => earnQueryKeys.isCustomers(key, project)),
+            mutate((key) => earnQueryKeys.isCustomerOperations(key, project, address)),
+          ]);
+        }}
+        readAt={customers.readAt}
+      />
       {customers.customers && customers.error ? (
         <div role="status">
           <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
@@ -436,11 +444,9 @@ function CustomerWallet({
 export function CustomerDetail({
   address,
   definitions,
-  refreshInterval,
 }: {
   address: string;
   definitions: readonly EarnCoreStrategy[] | undefined;
-  refreshInterval: number;
 }) {
   const t = useTranslations();
   const [referenceState, setReferenceState] = useState<ReferenceState>({ stage: "viewing" });
@@ -461,7 +467,6 @@ export function CustomerDetail({
           definitions={definitions}
           onReferenceChange={setReferenceState}
           referenceState={referenceState}
-          refreshInterval={refreshInterval}
         />
       ) : (
         <Callout variant="warning">{t("DashboardMarkets.customers.readFailed")}</Callout>

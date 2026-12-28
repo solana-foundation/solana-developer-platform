@@ -64,8 +64,8 @@ export const earnQueryKeys = {
       query.providerReference,
       query.search,
       query.ownerAddress,
-      query.page,
-      query.pageSize,
+      query.cursor,
+      query.limit,
     ] as const,
   isCustomers: (key: Arguments, project: string) =>
     Array.isArray(key) && key[0] === CUSTOMERS_KEY && key[1] === project,
