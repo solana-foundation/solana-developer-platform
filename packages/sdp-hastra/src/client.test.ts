@@ -12,6 +12,7 @@ import type {
   EarnVaultInstruction,
 } from "@sdp/earn/types";
 import { withMinimumRpcSlot } from "@sdp/rpc/read-context";
+import { isTransientRpcError } from "@sdp/rpc/transient";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { type Address, address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
@@ -1707,6 +1708,35 @@ describe("Hastra multi-owner positions", () => {
     await expect(read).rejects.toBeInstanceOf(SdpHastraError);
     await expect(read).rejects.toMatchObject({ code: "POSITION_UNREADABLE" });
   });
+
+  it.each([
+    {
+      outage: "a rate limit",
+      answer: () => new Response("rate limited", { status: 429 }),
+      message: "The Solana RPC answered HTTP 429 while reading Hastra accounts.",
+    },
+    {
+      outage: "an unhealthy node",
+      answer: () => Response.json({ error: { code: -32005, message: "Node is unhealthy" } }),
+      message: "The Solana RPC returned an error while reading Hastra accounts.",
+    },
+  ])(
+    "keeps $outage recognisable as transient under its own message",
+    async ({ answer, message }) => {
+      vi.stubGlobal("fetch", async () => answer());
+      const causes: Error[] = [];
+      let cause: unknown = await makeClient()
+        .readVaultPositionsForOwners(CTX, { holdings: PRIME_HOLDINGS })
+        .catch((error: unknown) => error);
+      while (cause instanceof Error) {
+        causes.push(cause);
+        cause = cause.cause;
+      }
+
+      expect(causes.map((error) => error.message)).toContain(message);
+      expect(causes.some(isTransientRpcError)).toBe(true);
+    }
+  );
 
   it("answers an empty holdings list without resolving an endpoint or sending a request", async () => {
     stubRpc(fixtureState().accounts);
