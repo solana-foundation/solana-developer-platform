@@ -15,9 +15,10 @@ import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
+import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
+import { earnCorePositionSchema, earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { useProjectId } from "@/lib/use-dashboard-project";
 import {
@@ -249,16 +250,19 @@ export async function fetchAllCursorPages<T>(input: {
 
 /**
  * Reads every page of one live-position collection over the shared cursor
- * pager.
+ * pager. Every position is validated at the client boundary (`earnCorePositionSchema`):
+ * an untrusted or older response is refused whole rather than feeding a mint,
+ * a wallet identity or an amount the UI did not verify into holdings and the
+ * withdraw form.
  */
-async function fetchAllPositionPages<Position>(
+async function fetchAllPositionPages(
   path: (query: URLSearchParams) => string,
   subject: string,
   afterMovementIds: readonly string[] = [],
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
-): Promise<Position[]> {
-  return fetchAllCursorPages<Position>({
+): Promise<EarnCorePosition[]> {
+  return fetchAllCursorPages<EarnCorePosition>({
     subject,
     pageSize: EARN_PAGE_SIZE,
     async fetchPage(before) {
@@ -268,7 +272,7 @@ async function fetchAllPositionPages<Position>(
       if (!before && observeSummary) query.set("includeSummary", "true");
 
       const body = await requestJsonOk<{
-        data: PositionPage<Position> & { balanceReadContext?: unknown; summary?: unknown };
+        data: PositionPage<EarnCorePosition> & { balanceReadContext?: unknown; summary?: unknown };
       }>(path(query));
       if (!before && observeSummary) {
         const summary = earnCoreSummarySchema.safeParse(body.data.summary);
@@ -283,7 +287,7 @@ async function fetchAllPositionPages<Position>(
         observeMinimumSlot?.(context.data.minimumSlot);
       }
       return {
-        items: body.data.positions,
+        items: z.array(earnCorePositionSchema).parse(body.data.positions),
         hasMore: body.data.hasMore,
         nextCursor: body.data.nextCursor,
       };
@@ -301,7 +305,7 @@ export async function fetchEarnVaultPositions(
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnCustodyPosition[]> {
-  const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
+  const positions = await fetchAllPositionPages(
     // Each custody position carries its payout suggestion, so the withdraw form reads none of
     // its own; a targeted refresh reads position detail, which always carries it.
     (query) =>

@@ -70,6 +70,10 @@ function stubPositionReads() {
           answer: (status = 200, holdings = [position]) => {
             const page = {
               positions: holdings.map((holding) => ({
+                // Ledger figures the wire always carries; a holding that names
+                // its own (a read withholding earnings) keeps it.
+                costBasis: null,
+                earned: null,
                 ...holding,
                 source: { walletId: holding.custodyWalletId },
                 costBasisKnown: true,
