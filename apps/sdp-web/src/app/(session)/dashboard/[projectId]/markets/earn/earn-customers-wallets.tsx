@@ -453,8 +453,9 @@ export function CustomersByWallet({
   const nextCursor = customers.isCurrent ? (customers.customers?.nextCursor ?? null) : null;
   const { page, pageCount, goToPage } = useCursorPagination(paging, nextCursor, setPaging);
   const total = customers.customers?.total ?? 0;
+  const turning = customers.isSameList && !customers.isCurrent && customers.error === undefined;
   const shownPageCount =
-    nextCursor === null ? pageCount : Math.max(pageCount, Math.ceil(total / pageSize));
+    turning || nextCursor !== null ? Math.max(pageCount, Math.ceil(total / pageSize)) : pageCount;
 
   return (
     <>
@@ -513,8 +514,13 @@ export function CustomersByWallet({
           onRetry={customers.retry}
           read={read}
         />
-        {pageCount > 1 ? (
-          <ArrowPagination onPageChange={goToPage} page={page} pageCount={shownPageCount} />
+        {shownPageCount > 1 ? (
+          <ArrowPagination
+            disabled={turning}
+            onPageChange={goToPage}
+            page={page}
+            pageCount={shownPageCount}
+          />
         ) : null}
       </div>
     </>

@@ -1660,7 +1660,7 @@
       "openStrategy": "Mở chiến lược",
       "loadingStrategyDetails": "Đang tải chi tiết Strategy…",
       "strategyDetailsUnavailable": "Không có chi tiết Strategy.",
-      "largestWallets": "Lớn nhất {visible}/{total}",
+      "newestWallets": "Mới nhất {visible}/{total}",
       "showAllWallets": "Hiển thị tất cả {count}",
       "filter": "Bộ lọc",
       "searchFilters": "Bộ lọc tìm kiếm",

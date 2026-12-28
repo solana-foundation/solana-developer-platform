@@ -896,7 +896,11 @@ export async function fetchEarnWalletPositionSummary(): Promise<EarnCustomersSum
   return { ...summary, customerTotals };
 }
 
-const CUSTOMERS_POLL = { refreshInterval: 3_000, dedupingInterval: 1_500 };
+const CUSTOMERS_POLL = {
+  refreshInterval: 3_000,
+  dedupingInterval: 1_500,
+  errorRetryCount: Infinity,
+};
 
 /** Read time moves only when a new customer snapshot lands. */
 async function readCustomerPositions() {
