@@ -127,6 +127,7 @@ export class WisdomTreeVaultDirectClient
     EarnVaultOwnerBatchProvider,
     EarnProviderSettlementProvider
 {
+  readonly ownerBatchCoverage = "complete";
   // The dashboard links to Connect's homepage. Confirm the direct KYB URL
   // and how WisdomTree assigns the business before offering the fund.
   readonly depositEligibilityOnboarding = {
