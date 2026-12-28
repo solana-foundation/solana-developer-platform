@@ -397,6 +397,13 @@ account plus whatever the provider's own read counts outside token accounts
 `readVaultPositions`. A per-owner provider HTTP call, such as a quote, stays
 per owner; only the account reads are batched.
 
+`ownerBatchCoverage` says whether that count is everything `readVaultPositions`
+sees. Declare `complete` when the single-owner read also counts only the
+associated share account, so an empty answer is final. Declare
+`associated_account_only` when the single-owner read lists more token accounts
+(Kamino, Ondo): an empty answer is then confirmed by a single-owner read before
+it can close a position, and a nonzero answer can be lower than the full holding.
+
 Check it against the single-owner read on real holders, read-only:
 
 ```bash

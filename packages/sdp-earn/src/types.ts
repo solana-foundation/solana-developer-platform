@@ -1021,7 +1021,10 @@ export interface EarnVaultOwnerPositionsRead {
   failures: EarnVaultOwnerHoldingFailure[];
 }
 
+export type EarnVaultOwnerBatchCoverage = "complete" | "associated_account_only";
+
 export interface EarnVaultOwnerBatchProvider extends EarnVaultDirectProvider {
+  readonly ownerBatchCoverage: EarnVaultOwnerBatchCoverage;
   readVaultPositionsForOwners(
     ctx: EarnRuntimeContext,
     input: EarnVaultOwnerPositionsInput

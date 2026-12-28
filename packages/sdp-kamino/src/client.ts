@@ -92,6 +92,7 @@ export class KaminoVaultDirectClient
     EarnVaultWithdrawQuoteProvider,
     EarnVaultOwnerBatchProvider
 {
+  readonly ownerBatchCoverage = "associated_account_only";
   /**
    * Where a PROVEN RPC endpoint comes from and how its operation is bounded.
    *

@@ -411,6 +411,7 @@ function ownersHydrationJob(
         const positions = trustedByReference.get(snapshot.providerReference);
         if (
           positions &&
+          client.ownerBatchCoverage === "associated_account_only" &&
           isEarnVaultHoldingEmpty(snapshot) &&
           positions.some(({ id }) => !options.skipEmptyConfirmationFor?.has(id))
         ) {
