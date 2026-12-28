@@ -43,8 +43,10 @@ currencies. By wallet sends its view, strategy filter, search (after 300 ms)
 and `cursor` to the API, and any change but the page starts again at the first
 page, as does undoing one. It pages with Activity's `useCursorPagination`: Next
 sends the answer's `nextCursor`, Previous a cursor already used, and `total`
-gives the page count, which stays while a page loads. Its rows are always the
-ones its view, strategy and search name: a change to any of them shows the
+gives the page count, which stays while a page loads. A later page that reads
+empty steps back to the one before it. The strategy filter keeps the strategy
+it was given, so one that leaves the summary still filters. Its rows are always
+the ones its view, strategy and search name: a change to any of them shows the
 skeleton until its read lands, and only a new page or page size keeps the rows
 it replaces. A row names the strategies the API returns for it (`strategies`),
 which count a watch that just read zero; its positions give only the amounts.

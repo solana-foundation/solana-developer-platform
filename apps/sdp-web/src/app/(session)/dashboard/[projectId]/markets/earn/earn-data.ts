@@ -7,6 +7,7 @@ import {
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
+  type EarnCustomersResponse,
   type EarnCustomerView,
   type EarnCustomerViewTotals,
   LIVE_READ_LEDGER_MARGIN_MS,
@@ -905,7 +906,7 @@ const CUSTOMERS_POLL = {
 /** Read time moves only when a new customer snapshot lands. */
 async function readCustomerPositions() {
   const summary = await fetchEarnWalletPositionSummary();
-  return { summary, readAt: Date.now() };
+  return { summary, readAtMs: Date.now() };
 }
 
 /** Live customer portfolio totals refresh while the Customers tab is mounted. */
@@ -917,7 +918,7 @@ export function useEarnWalletPositionSummary() {
   );
   return {
     summary: data?.summary,
-    readAt: data?.readAt,
+    readAt: data?.readAtMs,
     error,
     isInitialLoading: isLoading && data === undefined,
     refresh: async () => {
@@ -968,7 +969,10 @@ function customersList(query: EarnCustomersQuery) {
   ]);
 }
 
-export function useEarnCustomers(query: EarnCustomersQuery) {
+export function useEarnCustomers(
+  query: EarnCustomersQuery,
+  onRead?: (customers: EarnCustomersResponse) => void
+) {
   const key = earnQueryKeys.customers(useProjectId(), query);
   const read = JSON.stringify(key);
   const list = customersList(query);
@@ -976,13 +980,17 @@ export function useEarnCustomers(query: EarnCustomersQuery) {
     key,
     async () => {
       const customers = await earnDashboardClient.customers(query);
-      return { read, list, customers, readAt: Date.now() };
+      return { read, list, customers, readAtMs: Date.now() };
     },
-    { ...CUSTOMERS_POLL, keepPreviousData: true }
+    {
+      ...CUSTOMERS_POLL,
+      keepPreviousData: true,
+      onSuccess: (answer) => onRead?.(answer.customers),
+    }
   );
   return {
     customers: data?.customers,
-    readAt: data?.readAt,
+    readAt: data?.readAtMs,
     isCurrent: data?.read === read,
     isSameList: data?.list === list,
     error,

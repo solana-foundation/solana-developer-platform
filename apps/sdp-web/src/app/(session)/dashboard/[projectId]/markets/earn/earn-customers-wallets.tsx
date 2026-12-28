@@ -271,7 +271,7 @@ const WALLET_HEADERS = [
 
 interface WalletQuery {
   search: string;
-  strategyId: string | null;
+  strategy: Pick<CustomerStrategyRow, "id" | "name" | "provider" | "providerReference"> | null;
 }
 
 interface WalletPaging {
@@ -360,7 +360,7 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
 
 /** The portfolio owns the list state so a visit to a wallet keeps the reader's place. */
 export function useCustomerWalletList(view: EarnCustomerView) {
-  const [query, setQuery] = useState<WalletQuery>({ search: "", strategyId: null });
+  const [query, setQuery] = useState<WalletQuery>({ search: "", strategy: null });
   const [pageSize, setPageSize] = useState<number>(WALLET_PAGE_SIZES[0]);
   const typed = query.search.trim();
   const [settled, setSettled] = useState("");
@@ -371,7 +371,7 @@ export function useCustomerWalletList(view: EarnCustomerView) {
     return () => clearTimeout(timer);
   }, [typed]);
   const search = typed === "" ? "" : settled;
-  const scope = JSON.stringify([view, query.strategyId, search, pageSize]);
+  const scope = JSON.stringify([view, query.strategy?.id, search, pageSize]);
   const [stored, setPaging] = useState<WalletPaging>({ scope, cursors: [] });
   if (stored.scope !== scope) setPaging({ scope, cursors: [] });
   const paging = stored.scope === scope ? stored : { scope, cursors: [] };
@@ -385,8 +385,8 @@ export function useCustomerWalletList(view: EarnCustomerView) {
     updateQuery: (change: Partial<WalletQuery>) =>
       setQuery((current) => ({ ...current, ...change })),
     resize: setPageSize,
-    showAll: (strategyId?: string) => {
-      setQuery({ search: "", strategyId: strategyId ?? null });
+    showAll: (strategy: WalletQuery["strategy"]) => {
+      setQuery({ search: "", strategy });
       setPageSize(WALLET_PAGE_SIZES[0]);
       setPaging((current) => ({ scope: current.scope, cursors: [] }));
     },
@@ -396,6 +396,7 @@ export function useCustomerWalletList(view: EarnCustomerView) {
 type WalletListRead =
   | { status: "loading" }
   | { status: "failed" }
+  | { status: "empty" }
   | { status: "read"; rows: readonly CustomerWalletRow[] };
 
 function walletListRead({
@@ -408,26 +409,35 @@ function walletListRead({
     return error === undefined ? { status: "loading" } : { status: "failed" };
   if (!isCurrent && error !== undefined) return { status: "failed" };
   if (!isSameList) return { status: "loading" };
-  if (customers.customers.length === 0 && !isCurrent) return { status: "loading" };
+  if (customers.customers.length === 0) return { status: isCurrent ? "empty" : "loading" };
   return {
     status: "read",
     rows: customers.customers.map(customerWalletRow),
   };
 }
 
-export function useCustomerWalletRead(
-  list: ReturnType<typeof useCustomerWalletList>,
-  strategies: readonly CustomerStrategyRow[] | undefined
-) {
-  const strategy = strategies?.find((row) => row.id === list.query.strategyId);
-  return useEarnCustomers({
-    view: list.view,
-    provider: strategy?.provider,
-    providerReference: strategy?.providerReference,
-    search: list.search === "" ? undefined : list.search,
-    cursor: list.paging.cursor,
-    limit: list.pageSize,
-  });
+export function useCustomerWalletRead(list: ReturnType<typeof useCustomerWalletList>) {
+  const { paging, setPaging } = list;
+  const { strategy } = list.query;
+  return useEarnCustomers(
+    {
+      view: list.view,
+      provider: strategy?.provider,
+      providerReference: strategy?.providerReference,
+      search: list.search === "" ? undefined : list.search,
+      cursor: paging.cursor,
+      limit: list.pageSize,
+    },
+    ({ customers }) => {
+      if (customers.length > 0 || paging.cursors.length === 0) return;
+      const cursors = paging.cursors.slice(0, -1);
+      setPaging((current) =>
+        current.scope === paging.scope && current.cursor === paging.cursor
+          ? { scope: paging.scope, cursor: cursors.at(-1), cursors }
+          : current
+      );
+    }
+  );
 }
 
 export function CustomersByWallet({
@@ -442,8 +452,7 @@ export function CustomersByWallet({
   const t = useTranslations();
   const compact = useCompactViewport();
   const { query, pageSize, paging, setPaging, updateQuery, resize } = list;
-  const filtered = query.strategyId !== null || query.search.trim() !== "";
-  const strategy = strategies.find((row) => row.id === query.strategyId);
+  const filtered = query.strategy !== null || query.search.trim() !== "";
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
@@ -469,13 +478,15 @@ export function CustomersByWallet({
               {
                 id: "strategy",
                 label: t("DashboardMarkets.customers.strategy"),
-                value: strategy?.name,
+                value: query.strategy?.name,
                 content: (
                   <FilterMenuOptions
                     anyLabel={t("DashboardMarkets.customers.allStrategies")}
-                    onChange={(strategyId) => updateQuery({ strategyId: strategyId ?? null })}
+                    onChange={(id) =>
+                      updateQuery({ strategy: strategies.find((row) => row.id === id) ?? null })
+                    }
                     options={options}
-                    value={strategy?.id}
+                    value={query.strategy?.id}
                   />
                 ),
               },
@@ -510,7 +521,9 @@ export function CustomersByWallet({
       >
         <WalletListBody
           filtered={filtered}
-          onClear={() => updateQuery({ search: "" })}
+          onClear={() =>
+            updateQuery(query.search.trim() === "" ? { strategy: null } : { search: "" })
+          }
           onRetry={customers.retry}
           read={read}
         />
@@ -550,13 +563,8 @@ function WalletListBody({
           title={t("DashboardMarkets.customers.readFailed")}
         />
       );
-    case "read":
-      return read.rows.length > 0 ? (
-        <>
-          <WalletRows rows={read.rows} />
-          <WalletTable rows={read.rows} />
-        </>
-      ) : filtered ? (
+    case "empty":
+      return filtered ? (
         <ListEmptyState
           action={
             <Button onClick={onClear} size="sm" type="button" variant="secondary">
@@ -568,6 +576,13 @@ function WalletListBody({
         />
       ) : (
         <ListEmptyState message={t("DashboardMarkets.customers.emptyView")} />
+      );
+    case "read":
+      return (
+        <>
+          <WalletRows rows={read.rows} />
+          <WalletTable rows={read.rows} />
+        </>
       );
     default: {
       const exhaustive: never = read;

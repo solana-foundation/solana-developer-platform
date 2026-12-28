@@ -187,7 +187,7 @@ function StrategyWalletPreview({
   view: EarnCustomerView;
   definition: EarnCoreStrategy | undefined;
   detailsLoading: boolean;
-  onShowAll: (strategyId: string) => void;
+  onShowAll: (strategy: CustomerStrategyRow) => void;
 }) {
   const t = useTranslations();
   const customers = useEarnCustomers({
@@ -226,7 +226,7 @@ function StrategyWalletPreview({
                 total: row.walletCount,
               })}
             </span>
-            <QuietAction onClick={() => onShowAll(row.id)}>
+            <QuietAction onClick={() => onShowAll(row)}>
               {t("DashboardMarkets.customers.showAllWallets", { count: row.walletCount })}
             </QuietAction>
           </>
@@ -252,7 +252,7 @@ function CustomerStrategy({
   onToggle: (id: string) => void;
   definition: EarnCoreStrategy | undefined;
   detailsLoading: boolean;
-  onShowAll: (id: string) => void;
+  onShowAll: (strategy: CustomerStrategyRow) => void;
 }) {
   const counts = useCustomerCounts();
   const detailsId = useId();
@@ -326,7 +326,7 @@ export function CustomersByStrategy({
   detailsLoading: boolean;
   selectedId: string | null;
   onToggle: (id: string | null) => void;
-  onShowAll: (id: string) => void;
+  onShowAll: (strategy: CustomerStrategyRow) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();

@@ -22,6 +22,7 @@ import { customerViewFigures, useCustomerStats } from "./customer-summary";
 import { CustomerTotalsBlock, CustomerTotalsWithoutCustomers } from "./customer-totals";
 import {
   type CustomerDollarTotal,
+  type CustomerStrategyRow,
   customerStrategyRows,
   dollarTotal,
   liveStrategiesInView,
@@ -191,6 +192,79 @@ function CustomersEmptyView({
   );
 }
 
+type CustomersSummaryRead =
+  | { status: "loading" }
+  | { status: "failed" }
+  | { status: "read"; summary: EarnCustomersSummary; rows: readonly CustomerStrategyRow[] };
+
+function customersSummaryRead(
+  summary: EarnCustomersSummary | undefined,
+  rows: readonly CustomerStrategyRow[] | undefined,
+  error: unknown
+): CustomersSummaryRead {
+  if (summary && rows) return { status: "read", summary, rows };
+  return { status: error === undefined ? "loading" : "failed" };
+}
+
+function CustomersSummary({
+  read,
+  strategies,
+  detailsLoading,
+  selectedId,
+  view,
+  onRetry,
+  onShowAll,
+  onToggle,
+}: {
+  read: CustomersSummaryRead;
+  strategies: readonly EarnCoreStrategy[] | undefined;
+  detailsLoading: boolean;
+  selectedId: string | null;
+  view: EarnCustomerView;
+  onRetry: () => void;
+  onShowAll: (strategy: CustomerStrategyRow) => void;
+  onToggle: (id: string | null) => void;
+}) {
+  const t = useTranslations();
+  switch (read.status) {
+    case "loading":
+      return <CustomersSummarySkeleton />;
+    case "failed":
+      return (
+        <RecordLoadError
+          description={t("DashboardMarkets.customers.readFailedLine")}
+          onRetry={onRetry}
+          title={t("DashboardMarkets.customers.readFailed")}
+        />
+      );
+    case "read": {
+      const { summary, rows } = read;
+      return (
+        <>
+          <CustomerReadings summary={summary} strategies={strategies} view={view} />
+          {summary.unavailablePositionCount > 0 ? (
+            <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
+          ) : null}
+          <CustomerTotalsBlock tokenMints={depositMints(summary)} />
+          <CustomersByStrategy
+            definitions={strategies}
+            detailsLoading={detailsLoading}
+            onShowAll={onShowAll}
+            onToggle={onToggle}
+            rows={rows}
+            selectedId={selectedId}
+            view={view}
+          />
+        </>
+      );
+    }
+    default: {
+      const exhaustive: never = read;
+      throw new Error(`Unhandled customers summary read: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
 interface CustomersPortfolioProps {
   strategies: readonly EarnCoreStrategy[] | undefined;
   detailsLoading: boolean;
@@ -220,7 +294,7 @@ function CustomersPortfolio({
   const project = useProjectId();
   const { summary, error, readAt, refresh } = useEarnWalletPositionSummary();
   const rows = useMemo(() => summary && customerStrategyRows(summary, view), [summary, view]);
-  const walletRead = useCustomerWalletRead(wallets, rows);
+  const walletRead = useCustomerWalletRead(wallets);
   const stamp = (
     <TabRowReadStamp
       label={t("DashboardMarkets.customers.refresh")}
@@ -251,7 +325,7 @@ function CustomersPortfolio({
       ]}
       onChange={(next) => {
         onToggle(null);
-        wallets.showAll();
+        wallets.showAll(null);
         replaceDashboardSearchParams({ customers: next === "active" ? null : next });
       }}
     />
@@ -271,35 +345,19 @@ function CustomersPortfolio({
       {stamp}
       {refreshFailed}
       {picker}
-      {summary && rows ? (
-        <>
-          <CustomerReadings summary={summary} strategies={strategies} view={view} />
-          {summary.unavailablePositionCount > 0 ? (
-            <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
-          ) : null}
-          <CustomerTotalsBlock tokenMints={depositMints(summary)} />
-          <CustomersByStrategy
-            definitions={strategies}
-            detailsLoading={detailsLoading}
-            onShowAll={(strategyId) => {
-              wallets.showAll(strategyId);
-              walletHeading.current?.focus();
-            }}
-            onToggle={onToggle}
-            rows={rows}
-            selectedId={selectedId}
-            view={view}
-          />
-        </>
-      ) : error === undefined ? (
-        <CustomersSummarySkeleton />
-      ) : (
-        <RecordLoadError
-          description={t("DashboardMarkets.customers.readFailedLine")}
-          onRetry={() => void refresh()}
-          title={t("DashboardMarkets.customers.readFailed")}
-        />
-      )}
+      <CustomersSummary
+        detailsLoading={detailsLoading}
+        onRetry={() => void refresh()}
+        onShowAll={(strategy) => {
+          wallets.showAll(strategy);
+          walletHeading.current?.focus();
+        }}
+        onToggle={onToggle}
+        read={customersSummaryRead(summary, rows, error)}
+        selectedId={selectedId}
+        strategies={strategies}
+        view={view}
+      />
       <RecordBlock
         title={
           <span className="scroll-mt-24" ref={walletHeading} tabIndex={-1}>
