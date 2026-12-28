@@ -106,6 +106,7 @@ function computeUnitLimitInstruction(units: number): EarnVaultInstruction {
 /** One reference deep: the position read never fans out unbounded. */
 const RPC_READ_TIMEOUT_MS = 30_000;
 const OWNER_QUOTE_CONCURRENCY = 8;
+const OWNER_QUOTE_BUDGET_MS = 8_000;
 
 interface OndoClusterConfig {
   cluster: SolanaCluster;
@@ -177,6 +178,7 @@ export class OndoVaultDirectClient
     EarnVaultWithdrawProvider,
     EarnVaultWithdrawQuoteProvider
 {
+  readonly ownerBatchCoverage = "associated_account_only";
   /**
    * Injected seams, same construction shape as the Kamino/Veda clients: the
    * API resolves and genesis-proves the per-request RPC endpoint, bounds every
@@ -585,11 +587,18 @@ export class OndoVaultDirectClient
   ): Promise<EarnVaultOwnerPositionsRead> {
     if (input.holdings.length === 0) return { snapshots: [], failures: [] };
     const swapPort = this.resolveSwapPort(ctx);
-    const valued = boundedConcurrency(OWNER_QUOTE_CONCURRENCY);
+    const queued = boundedConcurrency(OWNER_QUOTE_CONCURRENCY);
     return this.withRuntime(
       ctx,
       "Reading Ondo positions",
       async (runtime, config, assertActive) => {
+        const quoteBudget = AbortSignal.timeout(OWNER_QUOTE_BUDGET_MS);
+        const quoteSwap: EarnSwapPort["quoteSwap"] = (request) =>
+          queued(() => {
+            assertActive();
+            quoteBudget.throwIfAborted();
+            return untilAborted(swapPort.quoteSwap(request), quoteBudget);
+          });
         const results = await readOwnerHoldings({
           holdings: input.holdings,
           assertActive,
@@ -610,14 +619,11 @@ export class OndoVaultDirectClient
               holding.owner,
               holding.providerReference
             );
-            return valued(() => {
-              assertActive();
-              return ondoPositionSnapshot(swapPort, runtime, config, {
-                owner: holding.owner,
-                reference: holding.providerReference,
-                atoms: account?.atoms ?? 0n,
-                withdrawableAtoms: account && !account.frozen ? account.atoms : 0n,
-              });
+            return ondoPositionSnapshot({ quoteSwap }, runtime, config, {
+              owner: holding.owner,
+              reference: holding.providerReference,
+              atoms: account?.atoms ?? 0n,
+              withdrawableAtoms: account && !account.frozen ? account.atoms : 0n,
             });
           },
         });
@@ -710,6 +716,15 @@ function boundedConcurrency(limit: number): <T>(task: () => Promise<T>) => Promi
       else active -= 1;
     }
   };
+}
+
+function untilAborted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+  return Promise.race([
+    task,
+    new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+  ]);
 }
 
 async function rpcValues(
@@ -812,7 +827,7 @@ function associatedShareAccount(
 }
 
 async function ondoPositionSnapshot(
-  swapPort: EarnSwapPort,
+  swapPort: Pick<EarnSwapPort, "quoteSwap">,
   runtime: OndoRuntime,
   config: OndoClusterConfig,
   position: { owner: string; reference: string; atoms: bigint; withdrawableAtoms: bigint }

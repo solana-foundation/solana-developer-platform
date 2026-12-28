@@ -128,9 +128,12 @@ accounts, so it counts only the associated account: `shares` is its balance,
 frozen or not, and `withdrawableShares` the same balance unless frozen. A
 missing account is zero; so is an address the Token program does not own, and
 a valid token account whose token owner was reassigned, as the single read
-would list neither. A token account that fails its checks is unreadable. The exit quote stays one per owner with a
-balance, eight at a time across the whole read. Measured 2026-12-22 on 20 mainnet holders: 20 `getTokenAccountsByOwner`
-per-owner reads became 1 `getMultipleAccounts`.
+would list neither. A token account that fails its checks is unreadable. The
+exit quote stays one per owner with a balance, eight at a time across the whole
+read. Quotes share 8 seconds of the caller's 20-second budget
+(`OWNER_QUOTE_BUDGET_MS`): once that is spent, the remaining holdings answer
+with their balances and no value. Measured 2026-12-28 on 59 mainnet holders:
+59 `getTokenAccountsByOwner` per-owner reads became 1 `getMultipleAccounts`.
 
 Rent: deposits fund the USDY ATA from the owner (Jupiter's setup
 creates charge the taker), so a foreign `rentPayer` is refused; exits close
