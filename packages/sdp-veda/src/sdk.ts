@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readOwnerHoldings } from "@sdp/earn/owner-batch-read";
 import { decodeAssetData } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultQueuedWithdrawalReceipt } from "@sdp/earn/types";
+import { withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import {
   DEPOSIT_CAP_EXCEEDED,
   EARN_QUEUED_WITHDRAWAL_MAXIMUM_DEADLINE_SECONDS,
@@ -1799,6 +1800,7 @@ export async function readVedaPositionsForOwners(
   return readOwnerHoldings({
     holdings,
     assertActive,
+    isolate: withOwnRpcReadScope,
     derive: async (holding): Promise<OwnerHoldingRead> => {
       const { vault, operation, quoteAccounts } = await openVault(holding.vault);
       const owner = address(holding.owner);
