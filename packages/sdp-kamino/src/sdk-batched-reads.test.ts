@@ -586,15 +586,45 @@ describe("multi-owner position reads", () => {
     expect(sharesOf(results)).toEqual([holderA, holderB, nothing, nothing]);
   });
 
-  it("keeps the share counts without a value when the reserve batch fails", async () => {
-    chain({ fail: (request) => accountsOf(request)?.includes(RESERVE) === true });
+  it("re-reads failed reserves per vault, so only a vault that fails again has no value", async () => {
+    const sent = chain({
+      secondVault: true,
+      fail: (request) => accountsOf(request)?.includes(RESERVE_2) === true,
+    });
 
-    const results = await readForOwners(inVault(VAULT, [HOLDER_A, HOLDER_B]));
+    const results = await withMinimumRpcSlot(Number(SLOT), () =>
+      readForOwners([{ vault: VAULT, owner: HOLDER_A }, ...inVault(VAULT_2, [HOLDER_A, HOLDER_B])])
+    );
 
-    expect(sharesOf(results)).toEqual([holderA, holderB]);
+    expect(sharesOf(results)).toEqual([holderA, holderA, holderB]);
     expect(
-      results.map((result) => result.status === "fulfilled" && "tokenValue" in result.value)
-    ).toEqual([false, false]);
+      results.map((result) => result.status === "fulfilled" && result.value.tokenValue)
+    ).toEqual(["2.234567", undefined, undefined]);
+    const reserveReads = sent
+      .map((request) => String(accountsOf(request)))
+      .filter((accounts) => accounts.includes(RESERVE) || accounts.includes(RESERVE_2));
+    expect(reserveReads.sort()).toEqual(
+      [[RESERVE, RESERVE_2].sort().join(), RESERVE, RESERVE_2].sort()
+    );
+  });
+
+  it("rejects only the holdings of a failed owner request, minimum slot included", async () => {
+    chain({
+      unlistedAbsent: true,
+      fail: (request) => accountsOf(request)?.includes(SHARE_ATA_B) === true,
+    });
+    const empty = Array.from({ length: 50 }, (_, index) => generatedAddress(index + 1));
+
+    const results = await withMinimumRpcSlot(Number(SLOT), () =>
+      readForOwners(inVault(VAULT, [HOLDER_A, ...empty, HOLDER_B]))
+    );
+
+    expect(sharesOf(results)).toEqual([
+      holderA,
+      ...Array.from({ length: 49 }, () => nothing),
+      "rejected",
+      "rejected",
+    ]);
   });
 
   it("rejects only the holdings of an unreadable vault or a malformed address", async () => {

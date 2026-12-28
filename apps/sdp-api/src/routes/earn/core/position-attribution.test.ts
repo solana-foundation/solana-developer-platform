@@ -405,6 +405,25 @@ describe("Earn proportional accounting", () => {
     expect(replayPosition([later, { ...first, before: null }], live("200", "240"))).toBeNull();
   });
 
+  it("takes a low read as an outflow only when it counted every share account", () => {
+    const events = [deposit("100", "100")];
+    const partial = (shares: string, tokenValue: string) => ({
+      ...live(shares, tokenValue),
+      coverage: "associated_account_only" as const,
+    });
+
+    expect(replayPosition(events, partial("40", "50"))).toBeNull();
+    const complete = replayPosition(events, { ...live("40", "50"), coverage: "complete" });
+    expect(complete).toMatchObject({ period: { known: false }, observation: { shares: "40" } });
+    const matching = replayPosition(events, partial("100", "120"));
+    expect(matching).toMatchObject({ attribution: { sdpShares: "100", lifetimeEarned: "20" } });
+    expect(matching?.observation).toBeUndefined();
+    expect(replayPosition(events, partial("150", "180"))).toMatchObject({
+      attribution: { sdpShares: "100", externalShares: "50", lifetimeEarned: "20" },
+      observation: { shares: "150" },
+    });
+  });
+
   it("rounds cumulative proceeds and value only at the deposit mint scale", () => {
     const movements = [deposit("1", "1"), balance("3", 2), withdraw("1", "1", 3)];
     expect(replayAtMintPrecision(movements, live("2", "1"), 6)).toMatchObject({

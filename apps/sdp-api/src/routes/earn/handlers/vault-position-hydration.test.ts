@@ -22,8 +22,10 @@ import { type Address, address, type RpcTransport } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppContext } from "@/routes/earn/context";
 import { createVaultDeadline, VaultDeadline } from "@/services/earn/vault-deadline";
+import { createVaultRpcFailover } from "@/services/earn/vault-rpc-failover";
 import { installLogLineCapture } from "@/test/helpers/log-lines";
 import { required } from "@/test/helpers/required";
+import { rpcHttpError } from "@/test/helpers/rpc-errors";
 import {
   closeEmptyHydratedPositions,
   describeHydrationFailure,
@@ -610,6 +612,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     readVaultPositionsForOwners: mocks.readVaultPositionsForOwners,
     sponsoredPrograms: () => [],
   } satisfies Partial<EarnVaultOwnerBatchProvider>;
+  const BATCHED: HydratedVaultPositionValue = { ...VALUE, coverage: "associated_account_only" };
   const hydrate = (
     positions: readonly HydratableVaultPosition[],
     options: Partial<Parameters<typeof hydrateUnscoped>[2]> = {}
@@ -654,7 +657,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
       ],
     });
     expect(mocks.readVaultPositions).not.toHaveBeenCalled();
-    const value = { ...VALUE, slots: { oldest: 300, newest: 310 } };
+    const value = { ...BATCHED, slots: { oldest: 300, newest: 310 } };
     expect(live).toEqual(
       new Map([
         ["p1", value],
@@ -797,7 +800,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
       holding("p4", "vault-d", OTHER_OWNER),
     ]);
 
-    expect(live).toEqual(new Map([["p1", VALUE]]));
+    expect(live).toEqual(new Map([["p1", BATCHED]]));
   });
 
   it("keeps failed holdings unavailable, values the rest, and keeps every owner out of the warning", async () => {
@@ -816,7 +819,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
       sourceType: "address",
     });
 
-    expect(live).toEqual(new Map([["p1", VALUE]]));
+    expect(live).toEqual(new Map([["p1", BATCHED]]));
     const warning = required(
       lines.find((line) => line.message === "vault position: live hydration partially unavailable")
     );
@@ -824,6 +827,32 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     expect(warning.causeChain).toContain("Error: read failed for [owner] and [owner]");
     expect(JSON.stringify(warning)).not.toContain(OWNER);
     expect(JSON.stringify(warning)).not.toContain(OTHER_OWNER);
+  });
+
+  it("values a holding the first endpoint left unread from the next one", async () => {
+    vi.stubEnv("SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL", "https://primary.hydration.test");
+    vi.stubEnv("SOLANA_RPC_ALCHEMY_DEVNET_API_KEY_URL", "https://fallback.hydration.test");
+    const rpc = createVaultRpcFailover(createVaultDeadline(), async () => undefined);
+    mocks.readVaultPositionsForOwners.mockImplementation(
+      (ctx: EarnRuntimeContext, input: EarnVaultOwnerPositionsInput) =>
+        rpc.run("Reading vault positions", async () => {
+          const url = await rpc.resolve(ctx, "devnet");
+          if (url === "https://fallback.hydration.test") return answerHoldings(input);
+          return {
+            snapshots: [snapshot(OWNER, "vault-a")],
+            failures: [
+              { owner: OTHER_OWNER, providerReference: "vault-b", cause: rpcHttpError(429) },
+            ],
+          };
+        })
+    );
+
+    try {
+      const live = await hydrate([holding("p1", "vault-a"), holding("p2", "vault-b", OTHER_OWNER)]);
+      expect(Object.fromEntries(live)).toEqual({ p1: BATCHED, p2: BATCHED });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("confirms each empty batched holding with one single-owner read of only its empty references", async () => {
@@ -858,9 +887,9 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
       providerReferences: ["vault-c"],
     });
     expect(live).toEqual(
-      new Map([
+      new Map<string, HydratedVaultPositionValue>([
         ["p1", VALUE],
-        ["p2", VALUE],
+        ["p2", BATCHED],
         ["p3", EMPTY],
       ])
     );
@@ -881,8 +910,8 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     expect(mocks.readVaultPositions).not.toHaveBeenCalled();
     expect(live).toEqual(
       new Map([
-        ["p1", EMPTY],
-        ["p2", VALUE],
+        ["p1", { ...EMPTY, coverage: "complete" }],
+        ["p2", { ...VALUE, coverage: "complete" }],
       ])
     );
   });
@@ -931,7 +960,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
       sourceType: "address",
     });
 
-    expect(live).toEqual(new Map([["p2", VALUE]]));
+    expect(live).toEqual(new Map([["p2", BATCHED]]));
     const warning = required(
       lines.find((line) => line.message === "vault position: live hydration unavailable")
     );
@@ -963,7 +992,7 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     });
     expect(live).toEqual(
       new Map<string, HydratedVaultPositionValue>([
-        ["p1", { ...EMPTY, slots: { oldest: 300, newest: 300 } }],
+        ["p1", { ...BATCHED, ...EMPTY, slots: { oldest: 300, newest: 300 } }],
         ["p2", VALUE],
         ["p3", VALUE],
       ])
@@ -988,11 +1017,11 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     for (const read of pending) read.release();
 
     const expected = new Map([
-      ["p1", VALUE],
-      ["p2", VALUE],
+      ["p1", BATCHED],
+      ["p2", BATCHED],
     ]);
     await expect(first).resolves.toEqual(expected);
     await expect(second).resolves.toEqual(expected);
-    await expect(wider).resolves.toEqual(new Map([...expected, ["p3", VALUE]]));
+    await expect(wider).resolves.toEqual(new Map([...expected, ["p3", BATCHED]]));
   });
 });

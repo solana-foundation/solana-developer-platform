@@ -44,6 +44,7 @@ function recorder(
       if (!held.accounts.every((account) => batch.has(account))) throw new Error("split holding");
       return held.name;
     },
+    isolate: (read) => read(),
   };
   return { requests, steps, failed, peak: () => peak };
 }
@@ -151,6 +152,30 @@ describe("readOwnerHoldings", () => {
 
     assert.deepEqual(values(results), ["a", deriveFailure, readFailure, "d"]);
     assert.deepEqual(requests, [["a-0", "unread-0", "d-0"]]);
+  });
+
+  it("rejects only the holdings whose request or read its isolation refuses", async () => {
+    const holdings = [
+      holding("a", 50),
+      holding("stale", 50),
+      holding("lost", 60),
+      holding("c", 80),
+    ];
+    const { steps } = recorder(holdings);
+    const requestRefused = new Error("request refused");
+    const readRefused = new Error("read refused");
+
+    const results = await readOwnerHoldings({
+      ...steps,
+      isolate: async (read) => {
+        const value = await read();
+        if (value instanceof Set && value.has("lost-0")) throw requestRefused;
+        if (value === "stale") throw readRefused;
+        return value;
+      },
+    });
+
+    assert.deepEqual(values(results), ["a", readRefused, requestRefused, "c"]);
   });
 
   it("rejects a holding over 100 accounts before any request and reads the rest", async () => {
