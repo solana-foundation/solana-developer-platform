@@ -25,6 +25,7 @@ import type {
   EarnVaultTransactionPlan,
   EarnVaultWithdrawInput,
 } from "@sdp/earn/types";
+import { withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { EARN_PROVIDER_DESCRIPTORS } from "@sdp/types/provider-access";
 import {
@@ -415,6 +416,7 @@ export class WisdomTreeVaultDirectClient
       const results = await readOwnerHoldings({
         holdings: input.holdings,
         assertActive,
+        isolate: withOwnRpcReadScope,
         derive: async (holding) => {
           const fund = this.fundFor(holding.providerReference, runtime.cluster);
           const owner = address(holding.owner);
