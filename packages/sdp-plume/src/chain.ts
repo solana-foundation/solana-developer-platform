@@ -1,5 +1,10 @@
 import { readOwnerHoldings } from "@sdp/earn/owner-batch-read";
-import { currentMinimumRpcSlot, readFloor, readStamp } from "@sdp/rpc/read-context";
+import {
+  currentMinimumRpcSlot,
+  readFloor,
+  readStamp,
+  withOwnRpcReadScope,
+} from "@sdp/rpc/read-context";
 import type { SolanaRpc } from "@sdp/rpc/solana";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import { PLUME_PROGRAMS, type PlumeVaultDeployment } from "@sdp/types/plume-programs";
@@ -252,6 +257,7 @@ export function readPlumeVaultsForOwners(
   return readOwnerHoldings({
     holdings,
     assertActive: assertPlumeOperationActive,
+    isolate: withOwnRpcReadScope,
     derive: async ({ owner, vault }) => {
       const shareAta = await deriveAssociatedTokenAddress(owner, vault.shareMint, TOKEN);
       const needsMints = (mintCache.get(vault.shareMint) ?? 0) <= Date.now();
