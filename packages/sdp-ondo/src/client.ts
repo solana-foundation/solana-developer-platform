@@ -25,7 +25,7 @@ import type {
   EarnVaultWithdrawQuoteInput,
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
-import { contextAwareRpcFetch } from "@sdp/rpc/read-context";
+import { contextAwareRpcFetch, withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import { markRpcAttemptDeadline } from "@sdp/rpc/telemetry";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import {
@@ -602,6 +602,7 @@ export class OndoVaultDirectClient
         const results = await readOwnerHoldings({
           holdings: input.holdings,
           assertActive,
+          isolate: withOwnRpcReadScope,
           derive: async ({ owner, providerReference }) => {
             this.assertKnownReference(config, providerReference);
             const shareAccount = await deriveAssociatedTokenAddress(
