@@ -1,5 +1,6 @@
 import { EARN_CUSTOMER_VIEWS } from "@sdp/types/earn-core";
 import { z } from "zod";
+import type { EarnCustomerPagePosition } from "@/db/repositories/earn-customer-page.repository";
 import { decodeKeysetCursor } from "@/lib/keyset-cursor";
 import { withOpenApi } from "@/openapi/schemas/base";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
@@ -7,7 +8,9 @@ import { earnWalletPositionsQuerySchema, solanaAddressFilterSchema } from "@/rou
 
 const customerPagePositionSchema = z
   .object({ value: z.iso.datetime({ precision: 6 }), id: solanaAddressFilterSchema })
-  .transform(({ value, id }) => ({ newestHoldingAt: value, ownerAddress: id }));
+  .transform(
+    ({ value, id }): EarnCustomerPagePosition => ({ newestHoldingAt: value, ownerAddress: id })
+  );
 
 const customersCursorSchema = z
   .string()
