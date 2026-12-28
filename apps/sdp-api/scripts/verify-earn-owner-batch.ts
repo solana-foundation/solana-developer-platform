@@ -127,9 +127,8 @@ async function compare(
   if (!snapshot) return "BATCH-FAILED";
   const { tokenValue: singleValue, ...singleFields } = single.value;
   const { tokenValue: batchedValue, ...batchedFields } = snapshot;
-  if (isDeepStrictEqual(singleFields, batchedFields)) {
-    return (singleValue === undefined) === (batchedValue === undefined) ? "match" : "VALUE-MISSING";
-  }
+  if ((singleValue === undefined) !== (batchedValue === undefined)) return "VALUE-MISSING";
+  if (isDeepStrictEqual(singleFields, batchedFields)) return "match";
   return (await differsOnlyByOutsideShares(single.value, snapshot))
     ? "outside-associated-account"
     : "MISMATCH";
