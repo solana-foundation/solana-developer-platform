@@ -33,7 +33,7 @@ import type {
   EarnVaultWithdrawQuoteInput,
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
-import { readStamp } from "@sdp/rpc/read-context";
+import { readStamp, withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import { INSUFFICIENT_WITHDRAWAL_LIQUIDITY } from "@sdp/types/earn";
 import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
@@ -810,6 +810,7 @@ export class JupiterLendVaultDirectClient
         const results = await readOwnerHoldings({
           holdings: input.holdings,
           assertActive,
+          isolate: withOwnRpcReadScope,
           derive: ({ owner, providerReference }) => {
             const market = this.market(providerReference);
             const ownerKey = publicKey("owner", owner);

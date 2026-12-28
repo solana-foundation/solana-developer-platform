@@ -18,8 +18,13 @@ guard. The API owns swap admission and [rollout flags](../../docs/decisions/0002
 `jupiterLendConnection(url)` keeps one web3.js Connection per URL (the 32 most
 recently used) for reads, quotes and builds. Its fetch chain, outermost first:
 
+- `withTransientRpcErrorsFetch`: a transient answer throws an error that keeps
+  its HTTP status or JSON-RPC code, which web3.js drops, so the vault failover
+  runner tries the next endpoint.
 - `withRpcReadContextFetch`: scoped reads carry and validate their minimum
   slot.
+- `withRateLimitRetry`: a 429 is sent again up to four times. Below the read
+  context, so a retried 429 never fails a minimum-slot read.
 - `withJupiterLendReadSharing`: identical in-flight reads (`getAccountInfo`,
   `getMultipleAccounts`, `getProgramAccounts`, `getTokenAccountBalance`,
   `getTokenSupply`) share one request, keyed by the endpoint's hash (RPC URLs
@@ -31,10 +36,11 @@ recently used) for reads, quotes and builds. Its fetch chain, outermost first:
 - `fetchWithReadSocketRetry`: one re-send when a pooled socket died, which
   serves every joiner.
 
-429s keep web3.js's default retries (5 attempts, 500 ms doubling) for reads and
-builds before an error reaches the vault failover runner. Do not set
-`disableRetryOnRateLimit`: on a single-URL deployment one transient 429 would
-fail an exit build outright.
+429s keep web3.js's schedule (5 attempts, 500 ms doubling) for reads and builds
+before an error reaches the vault failover runner. `withRateLimitRetry` owns it,
+so `disableRetryOnRateLimit` is set to stop web3.js retrying on top. Do not remove
+the retries: on a single-URL deployment one transient 429 would fail an exit build
+outright.
 
 ## The getProgramAccounts shim
 
