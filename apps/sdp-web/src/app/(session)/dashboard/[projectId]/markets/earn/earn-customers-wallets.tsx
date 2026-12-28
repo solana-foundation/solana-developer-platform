@@ -452,13 +452,13 @@ export function CustomersByWallet({
   const t = useTranslations();
   const compact = useCompactViewport();
   const { query, pageSize, paging, setPaging, updateQuery, resize } = list;
-  const filtered = query.strategy !== null || query.search.trim() !== "";
+  const narrowedBy = narrowing(query);
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
   );
   const read = walletListRead(customers);
-  const held = useHeldHeight(filtered);
+  const held = useHeldHeight(narrowedBy !== null);
   const nextCursor = customers.isCurrent ? (customers.customers?.nextCursor ?? null) : null;
   const { page, pageCount, goToPage } = useCursorPagination(paging, nextCursor, setPaging);
   const total = customers.customers?.total ?? 0;
@@ -520,9 +520,9 @@ export function CustomersByWallet({
         style={held.style}
       >
         <WalletListBody
-          filtered={filtered}
+          narrowedBy={narrowedBy}
           onClear={() =>
-            updateQuery(query.search.trim() === "" ? { strategy: null } : { search: "" })
+            updateQuery(narrowedBy === "strategy" ? { strategy: null } : { search: "" })
           }
           onRetry={customers.retry}
           read={read}
@@ -540,14 +540,19 @@ export function CustomersByWallet({
   );
 }
 
+function narrowing({ search, strategy }: WalletQuery): "search" | "strategy" | null {
+  if (search.trim() !== "") return "search";
+  return strategy === null ? null : "strategy";
+}
+
 function WalletListBody({
   read,
-  filtered,
+  narrowedBy,
   onClear,
   onRetry,
 }: {
   read: WalletListRead;
-  filtered: boolean;
+  narrowedBy: ReturnType<typeof narrowing>;
   onClear: () => void;
   onRetry: () => void;
 }) {
@@ -564,14 +569,22 @@ function WalletListBody({
         />
       );
     case "empty":
-      return filtered ? (
+      return narrowedBy ? (
         <ListEmptyState
           action={
             <Button onClick={onClear} size="sm" type="button" variant="secondary">
-              {t("DashboardMarkets.customers.clearFilters")}
+              {t(
+                narrowedBy === "strategy"
+                  ? "DashboardMarkets.customers.clearStrategy"
+                  : "DashboardMarkets.customers.clearFilters"
+              )}
             </Button>
           }
-          description={t("DashboardMarkets.customers.noWalletMatchHint")}
+          description={t(
+            narrowedBy === "strategy"
+              ? "DashboardMarkets.customers.noStrategyMatchHint"
+              : "DashboardMarkets.customers.noWalletMatchHint"
+          )}
           message={t("DashboardMarkets.customers.noWalletMatch")}
         />
       ) : (
