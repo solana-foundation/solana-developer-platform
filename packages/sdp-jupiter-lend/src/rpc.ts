@@ -9,8 +9,10 @@ import { fetchWithReadSocketRetry } from "@sdp/rpc/socket-retry";
 import { withTransientRpcErrorsFetch } from "@sdp/rpc/transient";
 import { JUPITER_LEND_EARN_PROGRAM_IDS } from "@sdp/types/jupiter-lend-programs";
 import {
+  type AccountInfo,
   type Commitment,
   Connection,
+  type GetAccountInfoConfig,
   type GetProgramAccountsConfig,
   type GetProgramAccountsResponse,
   PublicKey,
@@ -167,6 +169,17 @@ function lendingLookup(programId: PublicKey, config: GetProgramAccountsConfig) {
  * or a PDA that does not match, runs the real scan.
  */
 class JupiterLendConnection extends Connection {
+  override async getAccountInfo(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoConfig
+  ): Promise<AccountInfo<Buffer> | null> {
+    try {
+      return (await this.getAccountInfoAndContext(publicKey, commitmentOrConfig)).value;
+    } catch (cause) {
+      throw new Error(`failed to get info about account ${publicKey.toBase58()}`, { cause });
+    }
+  }
+
   override getProgramAccounts(
     programId: PublicKey,
     configOrCommitment: GetProgramAccountsConfig & Readonly<{ withContext: true }>

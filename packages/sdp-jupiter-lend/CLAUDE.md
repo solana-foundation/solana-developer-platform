@@ -20,7 +20,8 @@ recently used) for reads, quotes and builds. Its fetch chain, outermost first:
 
 - `withTransientRpcErrorsFetch`: a transient answer throws an error that keeps
   its HTTP status or JSON-RPC code, which web3.js drops, so the vault failover
-  runner tries the next endpoint.
+  runner tries the next endpoint. `JupiterLendConnection.getAccountInfo` keeps it
+  as the cause, where web3.js would rethrow it as text.
 - `withRpcReadContextFetch`: scoped reads carry and validate their minimum
   slot.
 - `withRateLimitRetry`: a 429 is sent again up to four times. Below the read
