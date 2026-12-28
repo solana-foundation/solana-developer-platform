@@ -244,6 +244,7 @@ export class VedaVaultDirectClient
     EarnVaultWithdrawProvider,
     EarnVaultWithdrawQuoteProvider
 {
+  readonly ownerBatchCoverage = "complete";
   /**
    * Where a PROVEN RPC endpoint comes from and how its operation is bounded.
    *
