@@ -13,6 +13,7 @@ import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-mo
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { forbidden } from "@/lib/errors";
 import { invalidFields } from "@/lib/field-errors";
+import { encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { success } from "@/lib/response";
 import { meteredQuota } from "@/middleware/metered-quota";
 import { requireAction } from "@/middleware/require-action";
@@ -47,10 +48,13 @@ async function readEarnCustomers(
         : null,
     search: query.search ?? null,
     ownerAddress: query.ownerAddress ?? null,
-    page: query.page,
-    pageSize: query.pageSize,
+    after: query.cursor ?? null,
+    limit: query.limit,
   });
-  const response = { page: query.page, pageSize: query.pageSize, total: page.total };
+  const response = {
+    total: page.total,
+    nextCursor: page.next && encodeKeysetCursor(page.next.newestHoldingAt, page.next.ownerAddress),
+  };
   if (page.customers.length === 0) return { ...response, customers: [] };
   const owners = page.customers.map((customer) => customer.ownerAddress);
   const holders = page.customers
@@ -105,10 +109,11 @@ async function readEarnCustomers(
   );
   return {
     ...response,
-    customers: page.customers.map(({ ownerAddress, status }) => ({
+    customers: page.customers.map(({ ownerAddress, status, strategies }) => ({
       ownerAddress,
       reference: history.references[ownerAddress] ?? null,
       status,
+      strategies,
       positions: positions.filter((position) => position.ownerAddress === ownerAddress),
       history: history.positions.filter((record) => record.ownerAddress === ownerAddress),
     })),

@@ -265,10 +265,13 @@ export const earnCustomerAmountSchema = z.object({
     .describe("Signed decimal sum in this token. Null when any amount it adds is unknown."),
 });
 export type EarnCustomerAmount = z.infer<typeof earnCustomerAmountSchema>;
-export const earnCustomerStrategyCountSchema = z.object({
+export const earnCustomerStrategySchema = z.object({
   provider: z.string(),
   providerReference: z.string(),
   label: z.string(),
+});
+export type EarnCustomerStrategy = z.infer<typeof earnCustomerStrategySchema>;
+export const earnCustomerStrategyCountSchema = earnCustomerStrategySchema.extend({
   tokenMint: z.string(),
   walletCount: z.number().int().nonnegative(),
 });
@@ -278,9 +281,6 @@ export const earnCustomerViewTotalsSchema = z.object({
   deposits: z
     .array(earnCustomerAmountSchema)
     .describe("Finalized deposits of the view's tracked records, by token."),
-  withdrawals: z
-    .array(earnCustomerAmountSchema)
-    .describe("Observed payouts of the view's tracked records, by token."),
   earned: z
     .array(earnCustomerAmountSchema)
     .describe(
@@ -301,15 +301,15 @@ export interface EarnCustomer {
   ownerAddress: string;
   reference: string | null;
   status: EarnCustomerStatus;
+  strategies: EarnCustomerStrategy[];
   positions: EarnCoreSummaryPosition[];
   history: CustomerLedger[];
 }
 
 export interface EarnCustomersResponse {
   customers: EarnCustomer[];
-  page: number;
-  pageSize: number;
   total: number;
+  nextCursor: string | null;
 }
 
 /** Summary values retain their units and unknown discovered acquisition dates. */

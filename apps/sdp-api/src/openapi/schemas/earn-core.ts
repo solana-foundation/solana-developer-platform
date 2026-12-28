@@ -3,6 +3,7 @@ import {
   customerLedgerSchema,
   EARN_CUSTOMER_STATUSES,
   EARN_CUSTOMER_VIEWS,
+  earnCustomerStrategySchema,
   earnCustomerViewTotalsSchema,
 } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
@@ -296,6 +297,11 @@ export const earnCustomersResponseSchema = successResponseSchema(
             .describe(
               "active while the wallet has an open holding or a pending deposit or withdrawal; closed once every position has closed."
             ),
+          strategies: z
+            .array(earnCustomerStrategySchema)
+            .describe(
+              "Every strategy that puts the wallet in this view: an open holding or watch, a pending record under active, any record under closed and all. Can name one with no entry in positions."
+            ),
           positions: z
             .array(summaryPositionSchema)
             .describe(
@@ -306,13 +312,17 @@ export const earnCustomersResponseSchema = successResponseSchema(
             .describe("Every ledger record of this wallet, tracked and watched, closed included."),
         })
       ),
-      page: z.number().int().min(1),
-      pageSize: z.number().int().min(1).max(100),
       total: z
         .number()
         .int()
         .nonnegative()
-        .describe("Wallets the view and filters select, across all pages."),
+        .describe(
+          "Wallets the view and filters select, across all pages. Can change between pages as wallets open and close."
+        ),
+      nextCursor: z
+        .string()
+        .nullable()
+        .describe("Pass it back unchanged as cursor for the next page. Null on the last page."),
     }),
     { example: EARN_CUSTOMERS_EXAMPLE }
   )

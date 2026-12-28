@@ -5,6 +5,7 @@ import {
   type EarnCustomerStatus,
   type EarnCustomerStrategyCount,
   type EarnCustomerView,
+  earnCustomerStrategySchema,
 } from "@sdp/types/earn-core";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
@@ -24,14 +25,25 @@ export interface EarnCustomerPageQuery {
   strategy: { provider: string; providerReference: string } | null;
   search: string | null;
   ownerAddress: string | null;
-  page: number;
-  pageSize: number;
+  after: EarnCustomerPagePosition | null;
+  limit: number;
+}
+
+export interface EarnCustomerPagePosition {
+  newestHoldingAt: string;
+  ownerAddress: string;
 }
 
 const earnCustomerPageRowSchema = z.object({
   total: z.number().int().nonnegative(),
-  owner_address: z.string().nullable(),
-  status: z.enum(EARN_CUSTOMER_STATUSES).nullable(),
+  customer: z
+    .object({
+      ownerAddress: z.string(),
+      status: z.enum(EARN_CUSTOMER_STATUSES),
+      newestHoldingAt: z.string(),
+      strategies: z.array(earnCustomerStrategySchema),
+    })
+    .nullable(),
 });
 
 const earnCustomerMembershipRowSchema = z.object({
@@ -165,6 +177,9 @@ export async function listEarnCustomerPage(
     filters.push("customers.owner_address = ?");
     filterBinds.push(query.ownerAddress);
   }
+  const afterBinds = query.after
+    ? [query.after.newestHoldingAt, query.after.newestHoldingAt, query.after.ownerAddress]
+    : [];
   const rows = await db.queryMany(
     `WITH ${statuses.sql}, selected AS (
       SELECT customers.owner_address, customers.status, customers.newest_holding_at
@@ -175,32 +190,47 @@ export async function listEarnCustomerPage(
        WHERE ${filters.join("\n         AND ")}
     ), page AS (
       SELECT * FROM selected
-       ORDER BY newest_holding_at DESC NULLS LAST, owner_address
-       LIMIT ? OFFSET ?
+       ${
+         query.after
+           ? `WHERE newest_holding_at < ?::timestamptz
+          OR (newest_holding_at = ?::timestamptz AND owner_address > ?)`
+           : ""
+       }
+       ORDER BY newest_holding_at DESC, owner_address
+       LIMIT ?
+    ), named AS (
+      SELECT DISTINCT owner_address, provider, vault_address,
+             min(label) OVER (PARTITION BY provider, vault_address) AS label
+        FROM (${viewStrategyWalletsSql(query.view)}) members
     )
-    SELECT total.count::int AS total, page.owner_address, page.status
+    SELECT total.count::int AS total,
+           CASE WHEN page.owner_address IS NOT NULL THEN json_build_object(
+             'ownerAddress', page.owner_address, 'status', page.status,
+             'newestHoldingAt', to_char(page.newest_holding_at AT TIME ZONE 'UTC',
+                                        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+             'strategies', (SELECT json_agg(json_build_object(
+                                     'provider', named.provider,
+                                     'providerReference', named.vault_address,
+                                     'label', named.label)
+                                     ORDER BY named.label, named.provider, named.vault_address)
+                              FROM named WHERE named.owner_address = page.owner_address)
+           ) END AS customer
       FROM (SELECT count(*) FROM selected) total
       LEFT JOIN page ON true
-     ORDER BY page.newest_holding_at DESC NULLS LAST, page.owner_address`,
-    [
-      ...statuses.binds,
-      ...tenant,
-      ...filterBinds,
-      query.pageSize,
-      (query.page - 1) * query.pageSize,
-    ]
+     ORDER BY page.newest_holding_at DESC, page.owner_address`,
+    [...statuses.binds, ...tenant, ...filterBinds, ...afterBinds, query.limit + 1]
   );
   const parsed = rows.map((row) => earnCustomerPageRowSchema.parse(row));
   const [first] = parsed;
   if (!first) throw internalError("Earn customer page returned no total row");
-  return {
-    total: first.total,
-    customers: parsed.flatMap((row) =>
-      row.owner_address !== null && row.status !== null
-        ? [{ ownerAddress: row.owner_address, status: row.status }]
-        : []
-    ),
-  };
+  const found = parsed.flatMap(({ customer }) => (customer ? [customer] : []));
+  const customers = found.slice(0, query.limit);
+  const last = customers.at(-1);
+  const next: EarnCustomerPagePosition | null =
+    last && found.length > customers.length
+      ? { newestHoldingAt: last.newestHoldingAt, ownerAddress: last.ownerAddress }
+      : null;
+  return { total: first.total, customers, next };
 }
 
 export interface EarnCustomerMembership {

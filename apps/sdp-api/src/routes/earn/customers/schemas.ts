@@ -1,8 +1,24 @@
 import { EARN_CUSTOMER_VIEWS } from "@sdp/types/earn-core";
 import { z } from "zod";
+import { decodeKeysetCursor } from "@/lib/keyset-cursor";
 import { withOpenApi } from "@/openapi/schemas/base";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
 import { earnWalletPositionsQuerySchema, solanaAddressFilterSchema } from "@/routes/earn/schemas";
+
+const customerPagePositionSchema = z
+  .object({ value: z.iso.datetime({ precision: 6 }), id: solanaAddressFilterSchema })
+  .transform(({ value, id }) => ({ newestHoldingAt: value, ownerAddress: id }));
+
+const customersCursorSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .transform((cursor, ctx) => {
+    const position = customerPagePositionSchema.safeParse(decodeKeysetCursor(cursor));
+    if (position.success) return position.data;
+    ctx.addIssue({ code: "custom", message: "Use nextCursor from the previous page" });
+    return z.NEVER;
+  });
 
 export const earnCustomersQuerySchema = z
   .strictObject({
@@ -37,8 +53,10 @@ export const earnCustomersQuerySchema = z
         .optional(),
       { param: { example: EARN_OWNER_ADDRESS_EXAMPLE } }
     ),
-    page: z.coerce.number().int().min(1).default(1).describe("Page number, from 1."),
-    pageSize: z.coerce.number().int().min(1).max(100).default(25).describe("Wallets per page."),
+    cursor: customersCursorSchema
+      .describe("nextCursor from the previous page, unchanged. Omit it for the first page.")
+      .optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(25).describe("Wallets per page."),
   })
   .superRefine((query, ctx) => {
     if ((query.provider === undefined) !== (query.providerReference === undefined)) {

@@ -166,6 +166,13 @@ export const EARN_CUSTOMERS_EXAMPLE = {
       ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE,
       reference: "customer_4821",
       status: "active",
+      strategies: [
+        {
+          provider: "kamino",
+          providerReference: EARN_EXAMPLE_VAULT.providerReference,
+          label: EARN_EXAMPLE_VAULT.label,
+        },
+      ],
       positions: [
         {
           id: IDS.position,
@@ -201,7 +208,6 @@ export const EARN_CUSTOMERS_EXAMPLE = {
       ],
     },
   ],
-  page: 1,
-  pageSize: 25,
   total: 1,
+  nextCursor: null,
 } satisfies EarnCustomersResponse;

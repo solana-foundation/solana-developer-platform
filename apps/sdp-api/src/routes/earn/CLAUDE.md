@@ -518,7 +518,13 @@ watch no such position claims) or a pending ledger on a tracked history
 position (`pendingLedgerPositionsSql`, the facts `aggregatePositionLedgers`
 sums); `closed` while it is only in `listCustomerHistory`. Reuse the exported
 SQL fragments; never copy a predicate. Wallets sort by their newest holding,
-open or exited, then address, and `total` counts the same filtered set. The strategy filter
+open or exited, then address, and `total` counts the same filtered set.
+Pages continue from a cursor holding the last wallet's place in that order,
+never an offset: reading a page closes the holdings it finds empty, which
+shortens the list before the next page. The place keeps PostgreSQL's
+microseconds, since a watch's time has them and a rounded one skips or repeats
+a wallet. Each wallet's `strategies` come from the view's membership too, so a
+watch that read empty still names its strategy. The strategy filter
 matches what puts a wallet in the view: an open holding or a pending record
 for `active`, any record for `closed` and `all`, through the same builder that
 counts `customerTotals`' strategies. Only the page's open
@@ -532,7 +538,7 @@ With `includeCustomerRoutes`, the summary's `customerTotals`
 after the live reads and before `listCustomerHistory`, so a position the read
 just closed counts as closed and every member wallet's history rows are there.
 A history record whose wallet is not in that membership (it appeared between
-the two statements) belongs to no view in that read. Deposits, withdrawals,
+the two statements) belongs to no view in that read. Deposits,
 earnings and `parIntermediatePositionCount` sum the member wallets' history and
 counted live holdings, with no extra RPC call; `customerHistory` still needs
 `includeOwnerAddresses`. A watch names its strategy as a tracked holding

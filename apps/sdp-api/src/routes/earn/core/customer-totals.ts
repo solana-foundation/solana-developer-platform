@@ -51,9 +51,6 @@ function viewTotals(
     deposits: sumByMint(
       tracked.map((record) => ({ tokenMint: record.tokenMint, value: record.deposits }))
     ),
-    withdrawals: sumByMint(
-      tracked.map((record) => ({ tokenMint: record.tokenMint, value: record.withdrawals }))
-    ),
     earned: sumByMint([
       ...records.map((record) => ({
         tokenMint: record.tokenMint,
