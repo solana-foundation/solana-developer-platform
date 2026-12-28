@@ -246,7 +246,7 @@ describe("action conformance: each route needs exactly its declared action", () 
     const raw = rawKeyBySet.get(grantSetId(["earn.read"]));
     assert(raw);
     const res = await app.request(
-      "/v1/earn/customers?pageSize=0",
+      "/v1/earn/customers?limit=0",
       { headers: { Authorization: `Bearer ${raw}` } },
       env
     );

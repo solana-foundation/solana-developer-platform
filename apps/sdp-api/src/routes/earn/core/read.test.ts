@@ -3028,10 +3028,17 @@ describe("Earn position earnings", () => {
       Object.fromEntries(
         data.customers.map((customer) => [
           customer.ownerAddress,
-          customer.positions.map((position) => position.tokenValue),
+          {
+            strategies: customer.strategies.map((named) => named.providerReference),
+            values: customer.positions.map((position) => position.tokenValue),
+          },
         ])
       )
-    ).toEqual({ [OWNER]: ["10"], [emptied]: [], [unread]: [undefined] });
+    ).toEqual({
+      [OWNER]: { strategies: ["held-vault"], values: ["10"] },
+      [emptied]: { strategies: ["emptied-watch"], values: [] },
+      [unread]: { strategies: ["unread-vault"], values: [undefined] },
+    });
   });
 
   it("leaves every summary total null while cost basis coverage is unknown", async () => {

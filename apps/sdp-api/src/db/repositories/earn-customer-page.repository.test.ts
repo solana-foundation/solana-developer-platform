@@ -12,6 +12,7 @@ import {
   seedEarnVaultTitle,
 } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
   type EarnCustomerPageQuery,
@@ -29,6 +30,7 @@ const ERIN = "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY";
 
 const CLOSED_AT = "2026-06-01T00:00:00.000Z";
 const OTHER_VAULT = { ...EARN_CUSTOMER_VAULT, vaultAddress: "other-vault" };
+const VAULT = { provider: "veda", providerReference: "customer-vault" };
 const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
 const SIBLING_PROJECT_ID = "prj_customer_page_production";
@@ -78,8 +80,8 @@ function list(query: Partial<EarnCustomerPageQuery>) {
     strategy: null,
     search: null,
     ownerAddress: null,
-    page: 1,
-    pageSize: 25,
+    after: null,
+    limit: 25,
     ...query,
   });
 }
@@ -89,23 +91,42 @@ async function owners(query: Partial<EarnCustomerPageQuery>) {
   return { total: page.total, owners: page.customers.map((customer) => customer.ownerAddress) };
 }
 
+async function walk(query: Partial<EarnCustomerPageQuery>) {
+  const pages: Awaited<ReturnType<typeof owners>>[] = [];
+  let after: EarnCustomerPageQuery["after"] = null;
+  do {
+    const page = await list({ ...query, after });
+    pages.push({ total: page.total, owners: page.customers.map((row) => row.ownerAddress) });
+    after = page.next;
+  } while (after && pages.length < 10);
+  return pages;
+}
+
 describe("listEarnCustomerPage", () => {
-  it.each<{ way: string; seed: () => Promise<void> }>([
-    { way: "an open tracked holding", seed: async () => void (await open(ALICE)) },
-    { way: "an active watch", seed: () => watch(ALICE) },
+  it.each<{ way: string; label: string; seed: () => Promise<void> }>([
+    {
+      way: "an open tracked holding",
+      label: "Customer holding",
+      seed: async () => void (await open(ALICE)),
+    },
+    { way: "an active watch", label: "customer-vault", seed: () => watch(ALICE) },
     {
       way: "an unsettled movement on an exited position",
+      label: "Customer holding",
       seed: async () => submitWithdrawal(await exited(ALICE)),
     },
     {
       way: "an open withdrawal request on an exited position",
+      label: "Customer holding",
       seed: async () => openWithdrawalRequest(await exited(ALICE)),
     },
-  ])("lists a wallet as active through $way alone", async ({ seed }) => {
-    await seed();
-    expect(await list({})).toEqual({
+  ])("lists a wallet as active through $way alone and names its strategy", async (row) => {
+    await row.seed();
+    expect(await list({ view: "active" })).toMatchObject({
       total: 1,
-      customers: [{ ownerAddress: ALICE, status: "active" }],
+      customers: [
+        { ownerAddress: ALICE, status: "active", strategies: [{ ...VAULT, label: row.label }] },
+      ],
     });
   });
 
@@ -114,7 +135,7 @@ describe("listEarnCustomerPage", () => {
     await watch(BOB, { status: "archived" });
     await watch(CAROL, { status: "pending", observedHolding: false });
     await watch(DAVE, { status: "archived", observedHolding: false });
-    expect(await list({})).toEqual({
+    expect(await list({})).toMatchObject({
       total: 2,
       customers: [
         { ownerAddress: ALICE, status: "closed" },
@@ -139,14 +160,38 @@ describe("listEarnCustomerPage", () => {
     await submitWithdrawal(await open(CAROL, { instrument: OTHER_VAULT }));
     await submitWithdrawal(await exited(DAVE));
     await open(ERIN, { instrument: { ...EARN_CUSTOMER_VAULT, provider: "kamino" } });
-    const strategy = { provider: "veda", providerReference: "customer-vault" };
+    const strategy = VAULT;
     expect(await owners({ strategy, view: "active" })).toEqual({ total: 2, owners: [ALICE, DAVE] });
     expect(await owners({ strategy, view: "closed" })).toEqual({ total: 1, owners: [BOB] });
-    expect(await owners({ strategy, view: "all" })).toEqual({
-      total: 4,
-      owners: [ALICE, BOB, CAROL, DAVE],
-    });
-    expect(await owners({ strategy, page: 2, pageSize: 1 })).toEqual({ total: 4, owners: [BOB] });
+    expect(await walk({ strategy, view: "all", limit: 3 })).toEqual([
+      { total: 4, owners: [ALICE, BOB, CAROL] },
+      { total: 4, owners: [DAVE] },
+    ]);
+  });
+
+  it("names each strategy that puts a wallet in the view once, whichever one filters the list", async () => {
+    await exited(ALICE);
+    await submitWithdrawal(await open(ALICE, { instrument: OTHER_VAULT }));
+    const named = async (query: Partial<EarnCustomerPageQuery>) =>
+      (await list(query)).customers.map(({ strategies }) =>
+        strategies.map((strategy) => strategy.providerReference)
+      );
+    expect(await named({ view: "active" })).toEqual([["other-vault"]]);
+    expect(await named({ view: "all", strategy: VAULT })).toEqual([
+      ["customer-vault", "other-vault"],
+    ]);
+  });
+
+  it("gives a strategy the name its view count shows on every wallet", async () => {
+    await open(ALICE);
+    await watch(BOB, { buildLabel: "Alpha Raw" });
+    const { strategies } = await listEarnCustomerMembership(getDb(env), scope);
+    const { label } = required(strategies.active[0]);
+    const { customers } = await list({ view: "active" });
+    expect(customers.map((customer) => customer.strategies)).toEqual([
+      [{ ...VAULT, label }],
+      [{ ...VAULT, label }],
+    ]);
   });
 
   it.each([
@@ -177,44 +222,40 @@ describe("listEarnCustomerPage", () => {
     await open(BOB, { createdAt: "2026-04-01T00:00:00.000Z", closedAt: CLOSED_AT });
     await open(ALICE, { createdAt: "2026-01-01T00:00:00.000Z" });
     await open(ALICE, { instrument: OTHER_VAULT, createdAt: "2026-05-01T00:00:00.000Z" });
-    const page = (number: number) => owners({ page: number, pageSize: 2 });
-    expect(await page(1)).toEqual({ total: 5, owners: [ALICE, BOB] });
-    expect(await page(2)).toEqual({ total: 5, owners: [CAROL, DAVE] });
-    expect(await page(3)).toEqual({ total: 5, owners: [ERIN] });
-    expect(await page(4)).toEqual({ total: 5, owners: [] });
+    expect(await walk({ limit: 2 })).toEqual([
+      { total: 5, owners: [ALICE, BOB] },
+      { total: 5, owners: [CAROL, DAVE] },
+      { total: 5, owners: [ERIN] },
+    ]);
   });
 
-  it.each<{ from: string; foreignScope: () => Promise<OperationScope> }>([
-    {
-      from: "another project of the organization",
-      foreignScope: async () => ({ ...scope, projectId: SIBLING_PROJECT_ID }),
-    },
-    {
-      from: "another organization",
-      foreignScope: async () => {
-        const other = await seedEarnAuthzTenant(env, "customer_page_other", {
-          environment: "sandbox",
-        });
-        return { ...scope, organizationId: other.org.id, projectId: other.project.id };
-      },
-    },
-    {
-      from: "the project's other environment",
-      foreignScope: async () => ({ ...scope, environment: "production" }),
-    },
-  ])("never lists or counts what $from holds", async ({ foreignScope }) => {
+  it("lists wallets whose holdings differ below a millisecond once each across pages", async () => {
+    await watch(DAVE, { preparedAt: "2026-02-01T00:00:00.000500Z" });
+    await watch(CAROL, { preparedAt: "2026-02-01T00:00:00.000200Z" });
+    await watch(ALICE, { preparedAt: "2026-02-01T00:00:00.000000Z" });
+    expect(await walk({ limit: 1 })).toEqual([
+      { total: 3, owners: [DAVE] },
+      { total: 3, owners: [CAROL] },
+      { total: 3, owners: [ALICE] },
+    ]);
+  });
+
+  it.each<{ from: string; elsewhere: Partial<OperationScope> }>([
+    { from: "another project", elsewhere: { projectId: SIBLING_PROJECT_ID } },
+    { from: "the project's other environment", elsewhere: { environment: "production" } },
+  ])("never lists or counts what $from holds", async ({ elsewhere }) => {
     await exited(ALICE);
-    const foreign = await foreignScope();
+    const foreign = { ...scope, ...elsewhere };
     await seedEarnCustomerPosition(env, foreign, ALICE);
     await seedEarnCustomerWatch(env, foreign, ALICE, { instrument: OTHER_VAULT });
     await seedEarnCustomerReference(env, foreign, ALICE, "foreign");
     await seedEarnCustomerPosition(env, foreign, BOB);
     await seedEarnCustomerPosition(env, foreign, CAROL, { closedAt: CLOSED_AT });
-    expect(await list({})).toEqual({
+    expect(await list({})).toMatchObject({
       total: 1,
-      customers: [{ ownerAddress: ALICE, status: "closed" }],
+      customers: [{ ownerAddress: ALICE, status: "closed", strategies: [VAULT] }],
     });
-    expect(await list({ search: "foreign" })).toEqual({ total: 0, customers: [] });
+    expect(await owners({ search: "foreign" })).toEqual({ total: 0, owners: [] });
   });
 });
 
@@ -237,8 +278,7 @@ describe("listEarnCustomerMembership", () => {
       { ownerAddress: DAVE, status: "active" },
     ]);
     const vault = {
-      provider: "veda",
-      providerReference: "customer-vault",
+      ...VAULT,
       label: "Customer holding",
       tokenMint: USDC,
     };

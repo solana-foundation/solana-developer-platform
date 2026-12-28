@@ -10,7 +10,7 @@ const USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
 const membership: EarnCustomerMembership = {
   wallets: [
     { ownerAddress: "live", status: "active" },
-    { ownerAddress: "pending", status: "active" },
+    { ownerAddress: "saved", status: "active" },
     { ownerAddress: "watched", status: "active" },
     { ownerAddress: "closed", status: "closed" },
     { ownerAddress: "untracked", status: "closed" },
@@ -43,37 +43,24 @@ describe("earnCustomerTotals", () => {
   it("sums each view over its member wallets, mint by mint", () => {
     const totals = earnCustomerTotals(
       [
-        record({ id: "live", ownerAddress: "live", deposits: "10", withdrawals: "2", earned: "1" }),
-        record({
-          id: "pending",
-          ownerAddress: "pending",
-          deposits: "4",
-          earned: "9",
-          pending: true,
-        }),
-        record({ id: "exit-a", deposits: "5", withdrawals: "6", earned: "1" }),
-        record({ id: "exit-b", deposits: null, withdrawals: "3", earned: "-0.25" }),
-        record({
-          id: "exit-c",
-          tokenMint: USDG,
-          deposits: "7",
-          withdrawals: "7.5",
-          earned: "0.5",
-        }),
+        record({ id: "live", ownerAddress: "live", deposits: "10", earned: "1" }),
+        record({ id: "saved", ownerAddress: "saved", deposits: "4", earned: "9" }),
+        record({ ...watched, deposits: "1", earned: "2" }),
+        record({ id: "exit-a", deposits: "5", earned: "1" }),
+        record({ id: "exit-b", deposits: null, earned: "-0.25" }),
+        record({ id: "exit-c", tokenMint: USDG, deposits: "7", earned: "0.5" }),
         record({
           id: "untracked",
           ownerAddress: "untracked",
           tokenMint: USDG,
           tracked: false,
           deposits: null,
-          withdrawals: null,
           earned: null,
         }),
         record({
           id: "unlisted",
           ownerAddress: "unlisted",
           deposits: "100",
-          withdrawals: "100",
           earned: "100",
         }),
       ],
@@ -95,11 +82,13 @@ describe("earnCustomerTotals", () => {
     expect(totals).toEqual({
       active: {
         walletCount: 3,
-        deposits: [{ tokenMint: USDC, value: "14" }],
-        withdrawals: [{ tokenMint: USDC, value: "2" }],
+        deposits: [
+          { tokenMint: USDG, value: "1" },
+          { tokenMint: USDC, value: "14" },
+        ],
         earned: [
-          { tokenMint: USDG, value: null },
-          { tokenMint: USDC, value: null },
+          { tokenMint: USDG, value: "2" },
+          { tokenMint: USDC, value: "10" },
         ],
         strategies: [],
         parIntermediatePositionCount: 1,
@@ -109,10 +98,6 @@ describe("earnCustomerTotals", () => {
         deposits: [
           { tokenMint: USDG, value: "7" },
           { tokenMint: USDC, value: null },
-        ],
-        withdrawals: [
-          { tokenMint: USDG, value: "7.5" },
-          { tokenMint: USDC, value: "9" },
         ],
         earned: [
           { tokenMint: USDG, value: null },
@@ -124,16 +109,12 @@ describe("earnCustomerTotals", () => {
       all: {
         walletCount: 5,
         deposits: [
-          { tokenMint: USDG, value: "7" },
+          { tokenMint: USDG, value: "8" },
           { tokenMint: USDC, value: null },
-        ],
-        withdrawals: [
-          { tokenMint: USDG, value: "7.5" },
-          { tokenMint: USDC, value: "11" },
         ],
         earned: [
           { tokenMint: USDG, value: null },
-          { tokenMint: USDC, value: null },
+          { tokenMint: USDC, value: "10.75" },
         ],
         strategies: [],
         parIntermediatePositionCount: 1,
