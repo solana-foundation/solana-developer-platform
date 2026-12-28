@@ -15,9 +15,10 @@ import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
+import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
+import { earnCorePositionSchema, earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { useProjectId } from "@/lib/use-dashboard-project";
 import {
@@ -193,13 +194,6 @@ export function useEarnStrategies(options?: {
   return { strategies: data, error, isLoading, refresh };
 }
 
-/** The keyset page both live-position collections return. */
-interface PositionPage<Position> {
-  positions: Position[];
-  hasMore: boolean;
-  nextCursor: string | null;
-}
-
 /**
  * The cursor-paging loop every keyset-paged earn read shares. There is one
  * copy on purpose: the guard ladder here is what stops a bad server from
@@ -248,17 +242,31 @@ export async function fetchAllCursorPages<T>(input: {
 }
 
 /**
+ * The slice of a live-positions page this reader consumes, parsed at the client
+ * boundary. `earnCorePositionSchema` is the same contract the detail read and
+ * `earnDashboardClient.positions` enforce, so a malformed or older upstream
+ * answer refuses the whole read instead of putting unvalidated mints, wallet
+ * identities or amounts on a money surface. The summary and balance-read
+ * context stay outside it: each keeps its own deliberate tolerance below.
+ */
+const vaultPositionsPageSchema = z.object({
+  positions: z.array(earnCorePositionSchema),
+  hasMore: z.boolean(),
+  nextCursor: z.string().nullable(),
+});
+
+/**
  * Reads every page of one live-position collection over the shared cursor
  * pager.
  */
-async function fetchAllPositionPages<Position>(
+async function fetchAllPositionPages(
   path: (query: URLSearchParams) => string,
   subject: string,
   afterMovementIds: readonly string[] = [],
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
-): Promise<Position[]> {
-  return fetchAllCursorPages<Position>({
+): Promise<EarnCorePosition[]> {
+  return fetchAllCursorPages<EarnCorePosition>({
     subject,
     pageSize: EARN_PAGE_SIZE,
     async fetchPage(before) {
@@ -268,8 +276,10 @@ async function fetchAllPositionPages<Position>(
       if (!before && observeSummary) query.set("includeSummary", "true");
 
       const body = await requestJsonOk<{
-        data: PositionPage<Position> & { balanceReadContext?: unknown; summary?: unknown };
+        data: { balanceReadContext?: unknown; summary?: unknown };
       }>(path(query));
+      const page = vaultPositionsPageSchema.safeParse(body.data);
+      if (!page.success) throw new Error("Invalid vault positions response");
       if (!before && observeSummary) {
         const summary = earnCoreSummarySchema.safeParse(body.data.summary);
         if (summary.success) observeSummary(summary.data);
@@ -283,9 +293,9 @@ async function fetchAllPositionPages<Position>(
         observeMinimumSlot?.(context.data.minimumSlot);
       }
       return {
-        items: body.data.positions,
-        hasMore: body.data.hasMore,
-        nextCursor: body.data.nextCursor,
+        items: page.data.positions,
+        hasMore: page.data.hasMore,
+        nextCursor: page.data.nextCursor,
       };
     },
   });
@@ -301,7 +311,7 @@ export async function fetchEarnVaultPositions(
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnCustodyPosition[]> {
-  const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
+  const positions = await fetchAllPositionPages(
     // Each custody position carries its payout suggestion, so the withdraw form reads none of
     // its own; a targeted refresh reads position detail, which always carries it.
     (query) =>
