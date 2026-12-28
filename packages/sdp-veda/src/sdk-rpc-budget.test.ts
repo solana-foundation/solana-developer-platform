@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
 import { VEDA_BORING_VAULT_LAYOUT } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultOperationRunner, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import { withMinimumRpcSlot } from "@sdp/rpc/read-context";
 import {
   VEDA_DEVNET_USDC_SHARE_MINT as SHARE_MINT,
   WELL_KNOWN_TOKENS,
@@ -380,6 +381,20 @@ describe("Veda multi-owner position read (recorded devnet Test Vault)", () => {
     return { chain, client };
   }
 
+  async function ownersAcrossTwoRequests() {
+    const idleOwners = Array.from({ length: 47 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    const accounts: Record<string, RecordedAccount | null> = { ...POSITION_READ.accounts };
+    for (const owner of idleOwners) {
+      const [allowedUser] = await findAllowedUserPda(address(VAULT_PROGRAM), address(VAULT), owner);
+      accounts[allowedUser] = null;
+      accounts[await vedaShareAccountAddress(owner, address(SHARE_MINT))] = null;
+    }
+    const holdings = [HOLDER_A, ...idleOwners, HOLDER_B].map((owner) => holding(owner, VAULT));
+    return { accounts, holdings };
+  }
+
   it("reads one vault's owners in one account request and one block time", async () => {
     const { chain, client } = await warmedOn(POSITION_READ, COLD_SLOT);
 
@@ -427,15 +442,7 @@ describe("Veda multi-owner position read (recorded devnet Test Vault)", () => {
   });
 
   it("values each owner at the share price its own request read", async () => {
-    const idleOwners = Array.from({ length: 47 }, (_, index) =>
-      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
-    );
-    const accounts: Record<string, RecordedAccount | null> = { ...POSITION_READ.accounts };
-    for (const owner of idleOwners) {
-      const [allowedUser] = await findAllowedUserPda(address(VAULT_PROGRAM), address(VAULT), owner);
-      accounts[allowedUser] = null;
-      accounts[await vedaShareAccountAddress(owner, address(SHARE_MINT))] = null;
-    }
+    const { accounts, holdings } = await ownersAcrossTwoRequests();
     const vault = accounts[VAULT];
     if (!vault) throw new Error("test premise: the recording holds the vault");
     const doubledPrice = Buffer.from(vault.data, "base64");
@@ -467,9 +474,7 @@ describe("Veda multi-owner position read (recorded devnet Test Vault)", () => {
     };
     vi.stubGlobal("fetch", route);
 
-    const read = await client.readVaultPositionsForOwners(sandbox, {
-      holdings: [HOLDER_A, ...idleOwners, HOLDER_B].map((owner) => holding(owner, VAULT)),
-    });
+    const read = await client.readVaultPositionsForOwners(sandbox, { holdings });
 
     expect(read.failures).toEqual([]);
     expect(read.snapshots).toHaveLength(49);
@@ -477,6 +482,26 @@ describe("Veda multi-owner position read (recorded devnet Test Vault)", () => {
     expect(read.snapshots[48]).toEqual(POSITION[HOLDER_B]);
     expect(later.take().requests).toEqual({ getMultipleAccounts: 1, getBlockTime: 1 });
     expect(earlier.take().requests).toEqual({ getMultipleAccounts: 1 });
+  });
+
+  it("fails only the owners of a failed request in a minimum-slot read", async () => {
+    const { accounts, holdings } = await ownersAcrossTwoRequests();
+    const { chain, client } = await warmedOn({ ...POSITION_READ, accounts }, COLD_SLOT);
+    const answerRecorded = globalThis.fetch;
+    chain.at(WARM_SLOT);
+    const route: typeof fetch = async (url, init) =>
+      String(init?.body).includes(SHARE_ACCOUNT[HOLDER_B])
+        ? new Response("overloaded", { status: 503 })
+        : answerRecorded(url, init);
+    vi.stubGlobal("fetch", route);
+
+    const read = await withMinimumRpcSlot(WARM_SLOT.slot, () =>
+      client.readVaultPositionsForOwners(sandbox, { holdings })
+    );
+
+    expect(read.snapshots).toHaveLength(48);
+    expect(read.snapshots[0]).toEqual(POSITION[HOLDER_A]);
+    expect(read.failures).toMatchObject([{ owner: HOLDER_B, providerReference: VAULT }]);
   });
 
   it("rejects only the holdings of a vault that cannot be opened", async () => {
