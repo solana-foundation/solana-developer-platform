@@ -35,7 +35,7 @@ function jsonSafe<T>(value: T): T {
 /**
  * Send a successful JSON response
  */
-export function success<T>(c: Context<{ Bindings: Env }>, data: T, status = 200) {
+export function success<T>(c: Context<{ Bindings: Env }>, data: T, status = 200): Response {
   const response: SuccessResponse<T> = {
     data,
     meta: {
@@ -53,7 +53,7 @@ export function paginated<T>(
   c: Context<{ Bindings: Env }>,
   data: T[],
   options: { total: number; page: number; pageSize: number }
-) {
+): Response {
   const response: PaginatedResponse<T> = {
     data,
     meta: {
@@ -120,7 +120,7 @@ export function appErrorResponse(c: Context<{ Bindings: Env }>, err: AppError): 
 /**
  * Send a 201 Created response with location header
  */
-export function created<T>(c: Context<{ Bindings: Env }>, data: T, location?: string) {
+export function created<T>(c: Context<{ Bindings: Env }>, data: T, location?: string): Response {
   if (location) {
     c.header("Location", location);
   }
