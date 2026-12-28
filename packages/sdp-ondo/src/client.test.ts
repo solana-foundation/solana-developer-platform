@@ -465,6 +465,10 @@ describe("readVaultPositionsForOwners", () => {
     tokenMint: USDC,
     shareMint: USDY,
   });
+  const unvaluedSnapshot = (owner: string) => {
+    const { tokenValue: _unvalued, ...unvalued } = snapshot(owner, "1", "1", "2");
+    return unvalued;
+  };
 
   function rpcCall(init: RequestInit | undefined): { method: string; params: unknown[] } {
     if (typeof init?.body !== "string") throw new Error("expected a JSON-RPC body");
@@ -661,6 +665,35 @@ describe("readVaultPositionsForOwners", () => {
     expect(quoteSwap).toHaveBeenCalledTimes(8);
   });
 
+  it("returns every balance, and the values already quoted, when exit quotes run out of time", async () => {
+    const callerDeadlineMs = 20_000;
+    const budget = new AbortController();
+    const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms < callerDeadlineMs ? budget.signal : nativeTimeout(ms)
+    );
+    const stalled = Array.from({ length: 11 }, (_, index) => wallet(index + 1));
+    fakeChain([
+      await holder(OWNER, "2500000"),
+      ...(await Promise.all(stalled.map((owner) => holder(owner, "1000000")))),
+    ]);
+    const quoteSwap = vi.fn((request: { amount: string }) =>
+      request.amount === "2.5" ? valuedAtTwice(request) : new Promise<never>(() => {})
+    );
+
+    const read = makeClient({ quoteSwap }).readVaultPositionsForOwners(CTX, {
+      holdings: holdingsOf([OWNER, ...stalled]),
+    });
+    await vi.waitFor(() => expect(quoteSwap).toHaveBeenCalledTimes(9));
+    budget.abort();
+
+    expect(await read).toEqual({
+      snapshots: [snapshot(OWNER, "2.5", "2.5", "5"), ...stalled.map(unvaluedSnapshot)],
+      failures: [],
+    });
+    expect(quoteSwap).toHaveBeenCalledTimes(9);
+  });
+
   it("sends no quote for an owner with a zero balance", async () => {
     const empty = wallet(2);
     fakeChain([await holder(OWNER, "1000000"), await holder(empty, "0")]);
@@ -686,9 +719,8 @@ describe("readVaultPositionsForOwners", () => {
       holdings: holdingsOf([OWNER, funded]),
     });
 
-    const { tokenValue: _unvalued, ...unvalued } = snapshot(OWNER, "1", "1", "2");
     expect(read).toEqual({
-      snapshots: [unvalued, snapshot(funded, "2.5", "2.5", "5")],
+      snapshots: [unvaluedSnapshot(OWNER), snapshot(funded, "2.5", "2.5", "5")],
       failures: [],
     });
   });
