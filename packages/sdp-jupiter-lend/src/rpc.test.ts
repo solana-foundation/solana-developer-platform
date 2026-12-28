@@ -4,6 +4,7 @@ import {
   withReadFloor,
   withRpcReadContextFetch,
 } from "@sdp/rpc/read-context";
+import { isTransientRpcError } from "@sdp/rpc/transient";
 import { JUPITER_LEND_EARN_PROGRAM_IDS, JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
 import { PublicKey } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -260,20 +261,45 @@ describe("jupiterLendConnection", () => {
     expect(jupiterLendConnection(url(1))).not.toBe(first[1]);
   });
 
-  it("retries a 429 with web3.js's default backoff", async () => {
+  it("answers a minimum-slot read whose first attempt was rate limited", async () => {
     vi.useFakeTimers();
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
     let calls = 0;
     const methods = stubRpc(() => {
       calls += 1;
       return calls === 1
-        ? new Response("rate limited", { status: 429, statusText: "Too Many Requests" })
-        : { context: { slot: 3 }, value: null };
+        ? new Response("rate limited", { status: 429 })
+        : { context: { slot: 3 }, value: [null] };
     });
-    const read = jupiterLendConnection(`${RPC}/limited`).getAccountInfo(new PublicKey(ACCOUNT));
+    const read = withMinimumRpcSlot(3, () =>
+      jupiterLendConnection(`${RPC}/limited-once`).getMultipleAccountsInfo([new PublicKey(ACCOUNT)])
+    );
     await vi.advanceTimersByTimeAsync(500);
-    await expect(read).resolves.toBeNull();
-    expect(methods).toEqual(["getAccountInfo", "getAccountInfo"]);
+    await expect(read).resolves.toEqual([null]);
+    expect(methods).toEqual(["getMultipleAccounts", "getMultipleAccounts"]);
+  });
+
+  it("gives up on a rate-limited read after five attempts with a transient error", async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const sentAfterMs: number[] = [];
+    stubRpc(() => {
+      sentAfterMs.push(Date.now() - startedAt);
+      return new Response("rate limited", { status: 429 });
+    });
+    const rejection = expect(
+      jupiterLendConnection(`${RPC}/limited`).getMultipleAccountsInfo([new PublicKey(ACCOUNT)])
+    ).rejects.toSatisfy(isTransientRpcError);
+    await vi.advanceTimersByTimeAsync(7_500);
+    await rejection;
+    expect(sentAfterMs).toEqual([0, 500, 1_500, 3_500, 7_500]);
+  });
+
+  it("fails an overloaded read at once with a transient error", async () => {
+    const methods = stubRpc(() => new Response("overloaded", { status: 503 }));
+    await expect(
+      jupiterLendConnection(`${RPC}/overloaded`).getMultipleAccountsInfo([new PublicKey(ACCOUNT)])
+    ).rejects.toSatisfy(isTransientRpcError);
+    expect(methods).toEqual(["getMultipleAccounts"]);
   });
 
   it("re-sends a read once when its socket dies, for every joined reader", async () => {

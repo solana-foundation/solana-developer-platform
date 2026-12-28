@@ -18,8 +18,14 @@ guard. The API owns swap admission and [rollout flags](../../docs/decisions/0002
 `jupiterLendConnection(url)` keeps one web3.js Connection per URL (the 32 most
 recently used) for reads, quotes and builds. Its fetch chain, outermost first:
 
+- `withTransientRpcErrorsFetch`: a transient answer throws an error that keeps
+  its HTTP status or JSON-RPC code, which web3.js drops, so the vault failover
+  runner tries the next endpoint. `JupiterLendConnection.getAccountInfo` keeps it
+  as the cause, where web3.js would rethrow it as text.
 - `withRpcReadContextFetch`: scoped reads carry and validate their minimum
   slot.
+- `withRateLimitRetry`: a 429 is sent again up to four times. Below the read
+  context, so a retried 429 never fails a minimum-slot read.
 - `withJupiterLendReadSharing`: identical in-flight reads (`getAccountInfo`,
   `getMultipleAccounts`, `getProgramAccounts`, `getTokenAccountBalance`,
   `getTokenSupply`) share one request, keyed by the endpoint's hash (RPC URLs
@@ -31,10 +37,11 @@ recently used) for reads, quotes and builds. Its fetch chain, outermost first:
 - `fetchWithReadSocketRetry`: one re-send when a pooled socket died, which
   serves every joiner.
 
-429s keep web3.js's default retries (5 attempts, 500 ms doubling) for reads and
-builds before an error reaches the vault failover runner. Do not set
-`disableRetryOnRateLimit`: on a single-URL deployment one transient 429 would
-fail an exit build outright.
+429s keep web3.js's schedule (5 attempts, 500 ms doubling) for reads and builds
+before an error reaches the vault failover runner. `withRateLimitRetry` owns it,
+so `disableRetryOnRateLimit` is set to stop web3.js retrying on top. Do not remove
+the retries: on a single-URL deployment one transient 429 would fail an exit build
+outright.
 
 ## The getProgramAccounts shim
 
@@ -77,6 +84,15 @@ be reassigned). A missing account is a confirmed zero; anything else is
 unreadable, never zero. Concurrent reads share one in-flight withdrawal
 liquidity request to lite-api, under the same read-floor and 2 s join-window
 rules.
+
+`readVaultPositionsForOwners` reads every holding's associated share account
+through `getMultipleAccountsInfo` (100 accounts a request) and counts only that
+account, decoded as above. A market's rate and withdrawal liquidity are read
+once per reference, the first time a holding of it has shares. Measured on
+mainnet on 2026-12-22 for the 20 largest holders of each market: 53 and 46 RPC
+requests read per owner, 6 and 7 read together (1 `getMultipleAccounts` plus the
+market's 5 or 6 reads), and one catalogue call per market instead of one per
+holder.
 
 ## Amount limits and rounding
 

@@ -13,6 +13,7 @@ import {
   isRpcUpstreamUnavailable,
   isTransientJsonRpcError,
   isTransientRpcError,
+  withTransientRpcErrorsFetch,
   withTransientRpcRetry,
 } from "./transient";
 
@@ -278,6 +279,33 @@ test("does not retry a Kit HTTP 400", async () => {
     (error) => error === badRequest
   );
   assert.equal(calls, 1);
+});
+
+function readAnswering(response: Response): Promise<Response> {
+  return withTransientRpcErrorsFetch(async () => response)("https://rpc.example.test");
+}
+
+test("throws an overloaded endpoint's HTTP answer as a transient error", async () => {
+  await assert.rejects(
+    readAnswering(new Response("overloaded", { status: 503 })),
+    isTransientRpcError
+  );
+});
+
+test("throws a transient JSON-RPC error served with HTTP 200", async () => {
+  const error = { code: -32005, message: "Node is unhealthy", data: { numSlotsBehind: 42 } };
+  await assert.rejects(readAnswering(Response.json({ error })), isTransientRpcError);
+});
+
+test("leaves a persistent failure for the caller to read", async () => {
+  const badRequest = await readAnswering(new Response("missing api key", { status: 400 }));
+  assert.equal(badRequest.status, 400);
+  assert.equal(await badRequest.text(), "missing api key");
+
+  const invalidParams = await readAnswering(
+    Response.json({ error: { code: -32602, message: "Invalid params" } })
+  );
+  assert.equal(await invalidParams.text(), '{"error":{"code":-32602,"message":"Invalid params"}}');
 });
 
 test("names only RPC-sourced transient failures upstream-unavailable", async () => {
