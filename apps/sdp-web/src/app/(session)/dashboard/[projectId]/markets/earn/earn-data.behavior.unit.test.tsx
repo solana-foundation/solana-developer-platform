@@ -7,13 +7,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
+  testCustomersSummary,
+  testCustomersSummaryPage,
+  testEarnCustomersPage,
+} from "@/test/earn-customers";
+import {
   testEarnOperation,
   testPendingWithdrawal,
   testUnpaidWithdrawal,
   testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
-import { useEarnVaultPositions } from "./earn-data";
+import { startFakeClock } from "@/test/fake-clock";
+import {
+  useEarnCustomers,
+  useEarnCustomerTotals,
+  useEarnVaultPositions,
+  useEarnWalletPositionSummary,
+} from "./earn-data";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
+
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const position: EarnVaultPosition = {
   id: "position",
@@ -477,6 +490,56 @@ function dashboardWrapper({ children }: { children: ReactNode }) {
     <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>{children}</SWRConfig>
   );
 }
+
+describe("customers polls", () => {
+  it.each([
+    { method: "customers", useRead: () => useEarnCustomers({ view: "active", limit: 25 }) },
+    { method: "positions", useRead: () => useEarnWalletPositionSummary() },
+    { method: "customerTotals", useRead: () => useEarnCustomerTotals({}) },
+  ] as const)(
+    "reads $method again after 3 s, inside the dashboard's dedupe window",
+    async ({ method, useRead }) => {
+      startFakeClock();
+      vi.spyOn(earnDashboardClient, "customers").mockResolvedValue(testEarnCustomersPage([]));
+      vi.spyOn(earnDashboardClient, "positions").mockResolvedValue(
+        testCustomersSummaryPage(testCustomersSummary([]))
+      );
+      const none = { actual: "0", quoted: "0" };
+      vi.spyOn(earnDashboardClient, "customerTotals").mockResolvedValue({
+        totalsByToken: [],
+        networkFees: { wallet: none, partner: none, sponsored: none },
+        coverage: {
+          unknownAmountCount: 0,
+          quotedFeeCount: 0,
+          unknownFeeCount: 0,
+          undatedFeeCount: 0,
+        },
+      });
+      renderHook<unknown, void>(useRead, { wrapper: dashboardWrapper });
+      await waitFor(() => expect(earnDashboardClient[method]).toHaveBeenCalledOnce());
+
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(earnDashboardClient[method]).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it("recovers after three failed reads in a row, without a focus event", async () => {
+    startFakeClock();
+    const page = testEarnCustomersPage([]);
+    const failure = new Error("read failed");
+    vi.spyOn(earnDashboardClient, "customers")
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue(page);
+    const { result } = renderHook(() => useEarnCustomers({ view: "active", limit: 25 }), {
+      wrapper: dashboardWrapper,
+    });
+
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(result.current.customers).toEqual(page);
+  });
+});
 
 function completedDeposit(ageMs: number, positionId = position.id) {
   return testEarnOperation({

@@ -1,6 +1,6 @@
 "use client";
 
-import type { CustomerLedger, CustomerTotals } from "@sdp/types/earn-core";
+import type { CustomerTotals } from "@sdp/types/earn-core";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { DateField } from "@sdp/ui/date-field";
@@ -288,14 +288,11 @@ function PeriodTotals({
  * The dates live in the URL and belong to this block alone: the readings above it are current or
  * lifetime figures. It counts every customer wallet, so a filtered list never shortens it.
  */
-export function CustomerTotalsBlock({ positions }: { positions: readonly CustomerLedger[] }) {
+export function CustomerTotalsBlock({ tokenMints }: { tokenMints: readonly string[] }) {
   const t = useTranslations();
   const now = useClientNow(60_000);
   const from = useDashboardSearchParam("from");
   const to = useDashboardSearchParam("to");
-  const tokenMints = new Set(
-    positions.filter((row) => row.tracked !== false).map((row) => row.tokenMint)
-  );
   // The clock is read before the first paint, so the page never shows without the block.
   if (now === null) return null;
   const period = readCustomerPeriod(from, to, now);
@@ -305,7 +302,7 @@ export function CustomerTotalsBlock({ positions }: { positions: readonly Custome
       title={t("DashboardMarkets.customers.periodTotals")}
     >
       <PeriodControls period={period} />
-      <PeriodTotals period={period} tokenMints={[...tokenMints]} />
+      <PeriodTotals period={period} tokenMints={tokenMints} />
     </RecordBlock>
   );
 }
@@ -317,5 +314,5 @@ export function CustomerTotalsBlock({ positions }: { positions: readonly Custome
 export function CustomerTotalsWithoutCustomers() {
   const { totals, status } = useEarnCustomerTotals({});
   const show = totals ? hasNetworkFees(totals) : status === "failed";
-  return show ? <CustomerTotalsBlock positions={[]} /> : null;
+  return show ? <CustomerTotalsBlock tokenMints={[]} /> : null;
 }

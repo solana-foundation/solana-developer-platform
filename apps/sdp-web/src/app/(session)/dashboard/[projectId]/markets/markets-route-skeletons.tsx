@@ -295,46 +295,82 @@ function CustomerTotalsSkeleton() {
   );
 }
 
+export function CustomerWalletsSkeleton() {
+  return (
+    <>
+      <div className="flex flex-col @4xl:hidden" data-earn-loading="customer-wallets">
+        {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
+          <div className={CUSTOMER_WALLET_ROW} key={id}>
+            <div className="flex h-6 items-center justify-between gap-3">
+              <SkeletonBlock className="h-3.5 w-24" />
+              <SkeletonBlock className="h-3.5 w-20" />
+            </div>
+            <div className="flex h-4 items-center">
+              <SkeletonBlock className="h-3 w-40 max-w-full" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden @4xl:block">
+        <EarnTableSkeleton
+          columns={CUSTOMER_WALLET_COLUMNS}
+          frame={CUSTOMER_TABLE_FRAME}
+          lead="address"
+          rows={2}
+        />
+      </div>
+    </>
+  );
+}
+
+/** The readings, the period's totals and two ruled strategy rows, in the ready tab's footprint. */
+export function CustomersSummarySkeleton() {
+  return (
+    <>
+      <div data-earn-loading="customer-readings">
+        <EarnSummarySkeleton />
+      </div>
+      <CustomerTotalsSkeleton />
+      <section className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-h-6 items-center justify-between gap-4">
+          <SkeletonBlock className="h-4 w-24" />
+          <SkeletonBlock className="h-7 w-32" />
+        </div>
+        <div className="-mt-1 flex flex-col" data-earn-loading="customer-strategies">
+          {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
+            <div className="border-b border-border-subtle last:border-b-0" key={id}>
+              <div className={CUSTOMER_STRATEGY_ROW}>
+                <SkeletonBlock className="size-7 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex h-5 items-center">
+                    <SkeletonBlock className="h-3.5 w-32 max-w-full" />
+                  </div>
+                  <div className="flex h-4 items-center">
+                    <SkeletonBlock className="h-3 w-24 max-w-full" />
+                  </div>
+                </div>
+                <SkeletonBlock className="h-3.5 w-20 shrink-0" />
+                <SkeletonBlock className="size-4 shrink-0" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
 /**
- * Customers while its summary loads, in the ready tab's footprint: the readings, the period's
- * totals, two ruled strategy rows, then the wallets as a phone's two-line rows or, from 56rem,
- * the table.
+ * Customers while it loads: the status picker and the summary, then the wallets as a phone's
+ * two-line rows or, from 56rem, the table.
  */
 export function EmbeddedYieldPortfolioSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="portfolio">
       <TabRowReadStampHold />
       <RecordStack>
-        <div data-earn-loading="customer-readings">
-          <SkeletonBlock className="mb-6 h-7 w-44" />
-          <EarnSummarySkeleton />
-        </div>
-        <CustomerTotalsSkeleton />
-        <section className="flex min-w-0 flex-col gap-4">
-          <div className="flex min-h-6 items-center justify-between gap-4">
-            <SkeletonBlock className="h-4 w-24" />
-            <SkeletonBlock className="h-7 w-32" />
-          </div>
-          <div className="-mt-1 flex flex-col" data-earn-loading="customer-strategies">
-            {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
-              <div className="border-b border-border-subtle last:border-b-0" key={id}>
-                <div className={CUSTOMER_STRATEGY_ROW}>
-                  <SkeletonBlock className="size-7 shrink-0 rounded-full" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex h-5 items-center">
-                      <SkeletonBlock className="h-3.5 w-32 max-w-full" />
-                    </div>
-                    <div className="flex h-4 items-center">
-                      <SkeletonBlock className="h-3 w-24 max-w-full" />
-                    </div>
-                  </div>
-                  <SkeletonBlock className="h-3.5 w-20 shrink-0" />
-                  <SkeletonBlock className="size-4 shrink-0" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        <SkeletonBlock className="h-7 w-44" />
+        <CustomersSummarySkeleton />
         <EarnSectionSkeleton>
           <ListToolbar
             className={CUSTOMER_WALLET_TOOLBAR}
@@ -342,27 +378,7 @@ export function EmbeddedYieldPortfolioSkeleton() {
           >
             <SkeletonBlock className={cn("h-control-sm", CUSTOMER_WALLET_SEARCH)} />
           </ListToolbar>
-          <div className="flex flex-col @4xl:hidden" data-earn-loading="customer-wallets">
-            {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
-              <div className={CUSTOMER_WALLET_ROW} key={id}>
-                <div className="flex h-6 items-center justify-between gap-3">
-                  <SkeletonBlock className="h-3.5 w-24" />
-                  <SkeletonBlock className="h-3.5 w-20" />
-                </div>
-                <div className="flex h-4 items-center">
-                  <SkeletonBlock className="h-3 w-40 max-w-full" />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="hidden @4xl:block">
-            <EarnTableSkeleton
-              columns={CUSTOMER_WALLET_COLUMNS}
-              frame={CUSTOMER_TABLE_FRAME}
-              lead="address"
-              rows={2}
-            />
-          </div>
+          <CustomerWalletsSkeleton />
         </EarnSectionSkeleton>
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>

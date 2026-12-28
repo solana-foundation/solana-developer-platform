@@ -21,6 +21,7 @@ import {
   testFundingWallet,
   testTokenBalance,
 } from "@/test/earn-funding-wallets";
+import { startFakeClock } from "@/test/fake-clock";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { EarnDepositSection } from "./earn-deposit-section";
 import { EarnEstimateRow, EarnOperationReviewModal } from "./earn-operation-review";
@@ -415,8 +416,7 @@ describe("Earn deposit section", () => {
   it.each(["failed", "partial"] as const)(
     "keeps the swap amount through a %s eligibility poll",
     async (result) => {
-      // Keep Base UI's shared animation frame scheduler on the real clock.
-      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+      startFakeClock();
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       stubFundingWallets(
         testFundingWallet("wallet", "Treasury", [

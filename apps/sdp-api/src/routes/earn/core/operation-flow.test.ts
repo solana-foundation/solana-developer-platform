@@ -3471,6 +3471,7 @@ describe("Earn core operation HTTP flow", () => {
       `metered:earn-deposit-eligibility:org:${tenant.org.id}:key:${apiKey.id}`,
       29
     );
+    await seedRateLimit(env, `metered:earn-chain-read:org:${tenant.org.id}:key:${apiKey.id}`, 118);
 
     const last = await request(path);
     expect(last.status, await last.clone().text()).toBe(200);
@@ -3483,8 +3484,8 @@ describe("Earn core operation HTTP flow", () => {
 
     const positions = await request("earn/positions");
     expect(positions.status, await positions.clone().text()).toBe(200);
-    expect(positions.headers.get("X-RateLimit-Limit")).toBe("30");
-    expect(positions.headers.get("X-RateLimit-Remaining")).toBe("29");
+    expect(positions.headers.get("X-RateLimit-Limit")).toBe("120");
+    expect(positions.headers.get("X-RateLimit-Remaining")).toBe("1");
   });
 
   it("hides under-$10M mainnet vaults and refuses new deposits while retaining withdrawals", async () => {

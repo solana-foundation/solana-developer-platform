@@ -1,10 +1,12 @@
 import type { ActivityScope } from "@sdp/types/unified-transactions";
 import type { Arguments } from "swr";
+import type { EarnCustomersQuery } from "@/lib/earn-client";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 
 const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
 const CUSTOMER_TOTALS_KEY = "dashboard-earn-customer-totals";
+const CUSTOMERS_KEY = "dashboard-earn-customers";
 
 export const earnQueryKeys = {
   depositEligibility: (
@@ -53,6 +55,20 @@ export const earnQueryKeys = {
     key[0] === "customer-operations" &&
     key[1] === project &&
     key[2] === address,
+  customers: (project: string, query: EarnCustomersQuery) =>
+    [
+      CUSTOMERS_KEY,
+      project,
+      query.view,
+      query.provider,
+      query.providerReference,
+      query.search,
+      query.ownerAddress,
+      query.cursor,
+      query.limit,
+    ] as const,
+  isCustomers: (key: Arguments, project: string) =>
+    Array.isArray(key) && key[0] === CUSTOMERS_KEY && key[1] === project,
   customerPositions: () => "dashboard-earn-wallet-position-summary",
   /** One period's customer totals, apart from the positions so new dates never re-read those. */
   customerTotals: (project: string, from?: string, to?: string) =>

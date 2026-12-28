@@ -5,8 +5,8 @@ export const EARN_QUOTAS = {
   positions: {
     name: "earn-chain-read",
     operation: "Earn position reads (list and detail)",
-    actorMax: 30,
-    orgMax: 120,
+    actorMax: 120,
+    orgMax: 600,
   },
   eligibility: {
     name: "earn-deposit-eligibility",

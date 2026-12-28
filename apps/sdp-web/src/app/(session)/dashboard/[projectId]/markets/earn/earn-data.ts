@@ -7,6 +7,9 @@ import {
   type EarnCorePosition,
   type EarnCorePositionSummary,
   type EarnCoreStrategy,
+  type EarnCustomersResponse,
+  type EarnCustomerView,
+  type EarnCustomerViewTotals,
   LIVE_READ_LEDGER_MARGIN_MS,
 } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
@@ -16,6 +19,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
+import type { EarnCustomersQuery } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
@@ -875,49 +879,46 @@ export function useEarnVaultPositions(operations?: readonly Operation[], feedUna
   return { positions: newest?.positions, reads, error, isLoading, refresh };
 }
 
-export async function fetchEarnWalletPositionSummary(): Promise<EarnCorePositionSummary> {
+export type EarnCustomersSummary = EarnCorePositionSummary & {
+  customerTotals: Record<EarnCustomerView, EarnCustomerViewTotals>;
+};
+
+export async function fetchEarnWalletPositionSummary(): Promise<EarnCustomersSummary> {
   const response = await earnDashboardClient.positions({
     sourceType: "address",
     includeSummary: true,
-    includeOwnerAddresses: true,
-    includePositions: true,
     includeCustomerRoutes: true,
     limit: 1,
   });
-  if (!response.summary) throw new Error("Missing wallet position summary");
-  return response.summary;
+  const { summary } = response;
+  if (!summary) throw new Error("Missing wallet position summary");
+  const { customerTotals } = summary;
+  if (!customerTotals) throw new Error("Missing customer totals");
+  return { ...summary, customerTotals };
 }
 
-export function earnWalletSummaryRefreshInterval(
-  detailsVisible: boolean,
-  environment = process.env.NODE_ENV
-): number {
-  if (environment === "development") return 3_000;
-  return detailsVisible ? 15_000 : 60_000;
-}
+const CUSTOMERS_POLL = {
+  refreshInterval: 3_000,
+  dedupingInterval: 1_500,
+  errorRetryCount: Infinity,
+};
 
 /** Read time moves only when a new customer snapshot lands. */
 async function readCustomerPositions() {
   const summary = await fetchEarnWalletPositionSummary();
-  return { summary, readAt: Date.now() };
+  return { summary, readAtMs: Date.now() };
 }
 
 /** Live customer portfolio totals refresh while the Customers tab is mounted. */
-export function useEarnWalletPositionSummary({
-  detailsVisible = false,
-}: {
-  detailsVisible?: boolean;
-} = {}) {
+export function useEarnWalletPositionSummary() {
   const { data, error, isLoading, isValidating, mutate } = useSWR(
     earnQueryKeys.customerPositions(),
     readCustomerPositions,
-    {
-      refreshInterval: earnWalletSummaryRefreshInterval(detailsVisible),
-    }
+    CUSTOMERS_POLL
   );
   return {
     summary: data?.summary,
-    readAt: data?.readAt,
+    readAt: data?.readAtMs,
     error,
     isInitialLoading: isLoading && data === undefined,
     refresh: async () => {
@@ -945,9 +946,9 @@ export function useEarnCustomerTotals({
     earnQueryKeys.customerTotals(project, from, to),
     () => earnDashboardClient.customerTotals({ from, to }),
     {
+      ...CUSTOMERS_POLL,
       // Another period's figures never stand in for this one's.
       keepPreviousData: false,
-      refreshInterval: earnWalletSummaryRefreshInterval(false),
     }
   );
   if (error !== undefined) {
@@ -956,4 +957,43 @@ export function useEarnCustomerTotals({
   return data === undefined
     ? { status: "loading", totals: undefined }
     : { status: "ready", totals: data };
+}
+
+function customersList(query: EarnCustomersQuery) {
+  return JSON.stringify([
+    query.view,
+    query.provider,
+    query.providerReference,
+    query.search,
+    query.ownerAddress,
+  ]);
+}
+
+export function useEarnCustomers(
+  query: EarnCustomersQuery,
+  onRead?: (customers: EarnCustomersResponse) => void
+) {
+  const key = earnQueryKeys.customers(useProjectId(), query);
+  const read = JSON.stringify(key);
+  const list = customersList(query);
+  const { data, error, mutate } = useSWR(
+    key,
+    async () => {
+      const customers = await earnDashboardClient.customers(query);
+      return { read, list, customers, readAtMs: Date.now() };
+    },
+    {
+      ...CUSTOMERS_POLL,
+      keepPreviousData: true,
+      onSuccess: (answer) => onRead?.(answer.customers),
+    }
+  );
+  return {
+    customers: data?.customers,
+    readAt: data?.readAtMs,
+    isCurrent: data?.read === read,
+    isSameList: data?.list === list,
+    error,
+    retry: () => void mutate(),
+  };
 }
