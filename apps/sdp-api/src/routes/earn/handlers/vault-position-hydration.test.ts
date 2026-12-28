@@ -1,6 +1,7 @@
 import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
 import type {
   EarnRuntimeContext,
+  EarnVaultOwnerBatchProvider,
   EarnVaultOwnerPositionsInput,
   EarnVaultOwnerPositionsRead,
   EarnVaultPositionInput,
@@ -603,11 +604,12 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
     return { minimumSlot: currentMinimumRpcSlot(), request };
   };
   const batchClient = {
+    ownerBatchCoverage: "associated_account_only",
     buildVaultDeposit: vi.fn(),
     readVaultPositions: mocks.readVaultPositions,
     readVaultPositionsForOwners: mocks.readVaultPositionsForOwners,
     sponsoredPrograms: () => [],
-  };
+  } satisfies Partial<EarnVaultOwnerBatchProvider>;
   const hydrate = (
     positions: readonly HydratableVaultPosition[],
     options: Partial<Parameters<typeof hydrateUnscoped>[2]> = {}
@@ -860,6 +862,27 @@ describe("hydrateVaultPositions reads several owners in one batched provider rea
         ["p1", VALUE],
         ["p2", VALUE],
         ["p3", EMPTY],
+      ])
+    );
+  });
+
+  it("attaches an empty batched holding as zero without a single-owner read when the provider's batched read is complete", async () => {
+    mocks.resolveClient.mockReturnValue({
+      ...batchClient,
+      ownerBatchCoverage: "complete",
+    } satisfies Partial<EarnVaultOwnerBatchProvider>);
+    mocks.readVaultPositionsForOwners.mockResolvedValue({
+      snapshots: [snapshot(OWNER, "vault-a", EMPTY), snapshot(OTHER_OWNER, "vault-b")],
+      failures: [],
+    } satisfies EarnVaultOwnerPositionsRead);
+
+    const live = await hydrate([holding("p1", "vault-a"), holding("p2", "vault-b", OTHER_OWNER)]);
+
+    expect(mocks.readVaultPositions).not.toHaveBeenCalled();
+    expect(live).toEqual(
+      new Map([
+        ["p1", EMPTY],
+        ["p2", VALUE],
       ])
     );
   });
