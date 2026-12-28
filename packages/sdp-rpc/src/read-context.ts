@@ -69,6 +69,17 @@ export function withMinimumRpcSlot<T>(
   });
 }
 
+/** Run one read of a minimum-slot scope so its failure leaves the scope's other reads valid. */
+export async function withOwnRpcReadScope<T>(read: () => Promise<T>): Promise<T> {
+  const parent = reads.getStore();
+  if (!parent) return read();
+  const own = { ...parent, observations: 0, stale: false };
+  const value = await reads.run(own, read);
+  if (own.stale) throw new Error("Balance read did not establish its RPC context slot");
+  parent.observations += own.observations;
+  return value;
+}
+
 /** The minimum slot the current balance-read scope requires, if any. */
 export function currentMinimumRpcSlot(): number | undefined {
   return reads.getStore()?.minimumSlot;

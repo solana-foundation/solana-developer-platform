@@ -399,12 +399,10 @@ describe("wallet position reads", () => {
         },
       ],
     });
-    expect(resolveVaultDirectClient).toHaveBeenCalledTimes(2);
     // Every owner shares one route-wide provider budget. Portfolio size may
     // increase work, but it cannot multiply the request's latency ceiling.
-    expect(resolveVaultDirectClient.mock.calls[0]?.[2]).toBe(
-      resolveVaultDirectClient.mock.calls[1]?.[2]
-    );
+    expect(resolveVaultDirectClient).toHaveBeenCalledOnce();
+    expect(readVaultPositions).toHaveBeenCalledTimes(2);
     const strategies = body.data.summary?.totalsByStrategy ?? [];
     expect(strategies.find((strategy) => strategy.label === "USDC vault")?.positions).toEqual(
       expect.arrayContaining([

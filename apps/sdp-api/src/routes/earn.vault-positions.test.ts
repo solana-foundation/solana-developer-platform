@@ -582,8 +582,6 @@ describe("GET /v1/earn/positions custody holdings", () => {
     expect(response.status).toBe(200);
     expect(readVaultPositions).toHaveBeenCalledTimes(10);
     expect(maximum).toBe(8);
-    expect(
-      new Set(resolveVaultDirectClient.mock.calls.map(([, , deadline]) => deadline)).size
-    ).toBe(1);
+    expect(resolveVaultDirectClient).toHaveBeenCalledOnce();
   });
 });

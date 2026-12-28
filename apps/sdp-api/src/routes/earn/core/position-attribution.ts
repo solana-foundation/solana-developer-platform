@@ -564,6 +564,9 @@ export function replayPosition(
   period.deposits = report(period.deposits);
   period.payouts = report(period.payouts);
   if (!live) return { period, unitsChanged: false };
+  // The missing shares may sit in an account this read did not count, so it proves no outflow.
+  if (live.coverage === "associated_account_only" && compare(live.shares, shares.total) < 0)
+    return null;
   const residual = live.parIntermediate;
   const amount = residual?.amount ?? "0";
   // Save one matching post-exit observation when a pre-balance was absent.
