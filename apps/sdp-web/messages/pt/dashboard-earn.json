@@ -819,7 +819,7 @@
       "openStrategy": "Abrir a estratégia",
       "loadingStrategyDetails": "Carregando detalhes da estratégia…",
       "strategyDetailsUnavailable": "Detalhes da estratégia indisponíveis.",
-      "newestWallets": "Mais recentes {visible} de {total}",
+      "largestWallets": "Maiores {visible} de {total}",
       "showAllWallets": "Mostrar todos os {count}",
       "filter": "Filtrar",
       "searchFilters": "Filtros de busca",

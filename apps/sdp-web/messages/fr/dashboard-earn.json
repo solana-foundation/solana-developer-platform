@@ -826,7 +826,7 @@
       "openStrategy": "Ouvrir la stratégie",
       "loadingStrategyDetails": "Chargement des détails de la stratégie…",
       "strategyDetailsUnavailable": "Les détails de la stratégie ne sont pas disponibles.",
-      "newestWallets": "Plus récents {visible} sur {total}",
+      "largestWallets": "Plus gros {visible} sur {total}",
       "showAllWallets": "Afficher les {count}",
       "filter": "Filtrer",
       "searchFilters": "Filtres de recherche",
