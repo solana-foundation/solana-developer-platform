@@ -518,7 +518,11 @@ minimum slot, and only that read can close a position or retire a watch. For a
 `complete` provider an empty answer is final and costs no second read. The
 customer-route cron skips the confirmation for a
 watch that an empty balance cannot close yet (`skipEmptyConfirmationFor`).
-Holdings it reports as failed stay unavailable. `pnpm --filter @sdp/api verify:earn-owner-batch` compares the two
+A nonzero answer below the ledger's units shows the balance, withholds earnings
+and saves no observation: the read never counted every account, so it proves no
+outflow. Holdings a transient failure left unread are read again on the next
+endpoint, until the pool is used up; the rest stay unavailable. Each request checks its own minimum slot, so
+one failure never drops the others. `pnpm --filter @sdp/api verify:earn-owner-batch` compares the two
 reads on a strategy's largest holders and prints their request counts; the
 provider guide's "Add a multi-owner position read" has the recipe.
 

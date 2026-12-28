@@ -22,6 +22,7 @@ export interface OwnerHoldingReadSteps<
   derive: (holding: Holding) => Derived | Promise<Derived>;
   fetch: (accounts: Array<Derived["accounts"][number]>) => Promise<Batch>;
   read: (derived: Derived, batch: Batch) => Position | Promise<Position>;
+  isolate: <T>(read: () => Promise<T>) => Promise<T>;
 }
 
 interface DerivedHolding<Derived> {
@@ -62,7 +63,7 @@ export async function readOwnerHoldings<
   const derivations = await Promise.all(
     steps.holdings.map(async (holding, index): Promise<Array<DerivedHolding<Derived>>> => {
       try {
-        const derived = await steps.derive(holding);
+        const derived = await steps.isolate(async () => steps.derive(holding));
         if (derived.accounts.length > OWNER_READ_ACCOUNTS_PER_REQUEST) {
           throw new RangeError(
             `A holding needs ${derived.accounts.length} accounts; one request reads at most ${OWNER_READ_ACCOUNTS_PER_REQUEST}.`
@@ -84,7 +85,9 @@ export async function readOwnerHoldings<
       for (const chunk of queue) {
         steps.assertActive();
         const batch = await steps
-          .fetch([...new Set(chunk.flatMap((holding) => holding.derived.accounts))])
+          .isolate(() =>
+            steps.fetch([...new Set(chunk.flatMap((holding) => holding.derived.accounts))])
+          )
           .then(
             (value): PromiseSettledResult<Batch> => ({ status: "fulfilled", value }),
             (reason: unknown): PromiseSettledResult<Batch> => ({ status: "rejected", reason })
@@ -95,7 +98,7 @@ export async function readOwnerHoldings<
               if (batch.status === "rejected") throw batch.reason;
               settled[index] = {
                 status: "fulfilled",
-                value: await steps.read(derived, batch.value),
+                value: await steps.isolate(async () => steps.read(derived, batch.value)),
               };
             } catch (reason) {
               settled[index] = { status: "rejected", reason };

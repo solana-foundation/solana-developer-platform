@@ -300,7 +300,9 @@ states, ONE for the union of their reserves, and the owners' accounts 100 per
 request, each owner's share ATA plus one farm user state per configured farm.
 It sends no `getTokenAccountsByOwner`, so it counts the share ATA and staked
 shares and never a second token account of the share mint; an owner with
-neither reads as zero. A failed owner request rejects only its own holdings.
+neither reads as zero. A failed owner request rejects only its own holdings. A
+failed reserve union is re-read per vault, so only a vault that fails again goes
+without a value.
 Single-owner reads, builds and quotes still list every share account. Devnet,
 2026-12-22: 59 wallets in one farm vault went from 150 requests and 6.3 s to 5
 requests and 1.3 s, shares and values identical. Mainnet, same day

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { supportsVaultOwnerBatchRead } from "@sdp/earn/capabilities";
-import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
+import type { EarnVaultOwnerBatchCoverage, EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { setRpcTelemetrySink } from "@sdp/rpc/telemetry";
 import { parseDecimalAmount } from "@sdp/solana/amount";
@@ -32,7 +32,11 @@ if (args.cluster !== "mainnet-beta" && args.cluster !== "devnet") {
 }
 if (args.reference && !args.provider) throw new Error("--reference needs --provider");
 const cluster: SolanaCluster = args.cluster;
-const holderLimit = Number.parseInt(args.holders, 10);
+const holderLimit = Number(args.holders);
+if (!Number.isSafeInteger(holderLimit) || holderLimit < 1) {
+  throw new Error("--holders is a whole number above zero");
+}
+const VALUE_DRIFT_LIMIT = 0.005;
 const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" };
 if (process.env.JUPITER_SWAP_API_KEY) {
   env.JUPITER_SWAP_API_KEY = process.env.JUPITER_SWAP_API_KEY;
@@ -119,7 +123,8 @@ async function differsOnlyByOutsideShares(
 
 async function compare(
   single: PromiseSettledResult<EarnVaultPositionSnapshot | undefined> | undefined,
-  snapshot: EarnVaultPositionSnapshot | undefined
+  snapshot: EarnVaultPositionSnapshot | undefined,
+  coverage: EarnVaultOwnerBatchCoverage
 ): Promise<string> {
   if (single?.status !== "fulfilled" || single.value === undefined) {
     return snapshot ? "SINGLE-UNREADABLE" : "UNREADABLE";
@@ -128,8 +133,12 @@ async function compare(
   const { tokenValue: singleValue, ...singleFields } = single.value;
   const { tokenValue: batchedValue, ...batchedFields } = snapshot;
   if ((singleValue === undefined) !== (batchedValue === undefined)) return "VALUE-MISSING";
-  if (isDeepStrictEqual(singleFields, batchedFields)) return "match";
-  return (await differsOnlyByOutsideShares(single.value, snapshot))
+  if (isDeepStrictEqual(singleFields, batchedFields)) {
+    const drift = Math.abs(Number(singleValue ?? 0) - Number(batchedValue ?? 0));
+    return drift <= Number(singleValue ?? 0) * VALUE_DRIFT_LIMIT ? "match" : "VALUE-MISMATCH";
+  }
+  return coverage === "associated_account_only" &&
+    (await differsOnlyByOutsideShares(single.value, snapshot))
     ? "outside-associated-account"
     : "MISMATCH";
 }
@@ -165,6 +174,11 @@ async function verify(provider: string, providerReference: string): Promise<void
     });
     return position;
   });
+  if (holders.length === 0) {
+    process.stdout.write(`${label} has no holders to compare\n`);
+    process.exitCode = 1;
+    return;
+  }
   const singleMs = Math.round(performance.now() - singleStarted);
 
   phase = "batched";
@@ -184,7 +198,7 @@ async function verify(provider: string, providerReference: string): Promise<void
   for (const [index, owner] of holders.entries()) {
     const single = singles[index];
     const snapshot = batchedByOwner.get(owner);
-    const verdict = await compare(single, snapshot);
+    const verdict = await compare(single, snapshot, batchedClient.ownerBatchCoverage);
     tally.set(verdict, (tally.get(verdict) ?? 0) + 1);
     if (verdict === verdict.toUpperCase()) process.exitCode = 1;
     const own = single?.status === "fulfilled" ? single.value : undefined;

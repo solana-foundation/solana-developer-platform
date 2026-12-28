@@ -3,6 +3,7 @@ import { supportsVaultOwnerBatchRead } from "@sdp/earn/capabilities";
 import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
 import type {
   EarnVaultDirectProvider,
+  EarnVaultOwnerBatchCoverage,
   EarnVaultOwnerBatchProvider,
   EarnVaultOwnerPositionsRead,
   EarnVaultPositionSnapshot,
@@ -28,6 +29,7 @@ import { earnProviderEndpointUrls } from "@/services/earn/cluster-rpc";
 import { resolveVaultDirectClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { createVaultDeadline, type VaultDeadline } from "@/services/earn/vault-deadline";
+import { readOwnerPositionsWithFailover } from "@/services/earn/vault-rpc-failover";
 
 const MAX_IN_FLIGHT_VAULT_POSITION_READS = 256;
 
@@ -114,6 +116,8 @@ export interface HydratableVaultPosition {
 export interface HydratedVaultPositionValue {
   /** Internal evidence only. Never expose bank slots in the position response. */
   slots?: RpcReadSlots;
+  /** Which share accounts the read counted; absent when it counted every one. */
+  coverage?: EarnVaultOwnerBatchCoverage;
   shares: string;
   withdrawableShares: string;
   tokenValue: string | undefined;
@@ -372,7 +376,10 @@ function ownersHydrationJob(
     positionCount: batches.reduce((count, batch) => count + batch.positions.length, 0),
     hydrate: async () => {
       const runtime = earnRuntime(hydration.env);
-      const read = () => client.readVaultPositionsForOwners(runtime, { holdings });
+      const read = () =>
+        readOwnerPositionsWithFailover(holdings, (requested) =>
+          client.readVaultPositionsForOwners(runtime, { holdings: requested })
+        );
       const {
         value: { snapshots, failures },
         slots,
@@ -420,7 +427,15 @@ function ownersHydrationJob(
           else unconfirmedEmpty.set(snapshot.owner, [...positions]);
           continue;
         }
-        attachSnapshot(hydration, provider, snapshot.owner, trustedByReference, snapshot, slots);
+        attachSnapshot(
+          hydration,
+          provider,
+          snapshot.owner,
+          trustedByReference,
+          snapshot,
+          slots,
+          client.ownerBatchCoverage
+        );
       }
       const confirmations = [...unconfirmedEmpty].map(([owner, positions]) =>
         ownerHydrationJob(hydration, provider, client, { owner, minimumSlot, positions })
@@ -458,7 +473,8 @@ function attachSnapshot(
   owner: string,
   trustedByReference: ReadonlyMap<string, HydratableVaultPosition[]>,
   snapshot: EarnVaultPositionSnapshot,
-  slots: RpcReadSlots | undefined
+  slots: RpcReadSlots | undefined,
+  coverage?: EarnVaultOwnerBatchCoverage
 ): void {
   const trustedPositions = trustedByReference.get(snapshot.providerReference);
   if (
@@ -493,6 +509,7 @@ function attachSnapshot(
     matched = true;
     live.set(trusted.id, {
       slots,
+      coverage,
       shares: snapshot.shares,
       withdrawableShares: snapshot.withdrawableShares,
       tokenValue: snapshot.tokenValue,

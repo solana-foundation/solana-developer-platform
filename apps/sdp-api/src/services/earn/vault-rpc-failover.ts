@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { EarnRuntimeContext } from "@sdp/earn/types";
+import type {
+  EarnRuntimeContext,
+  EarnVaultOwnerHolding,
+  EarnVaultOwnerPositionsRead,
+} from "@sdp/earn/types";
+import { withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import {
   emitPinnedRpcFailover,
   pinRpcTelemetryEndpoint,
@@ -44,6 +49,40 @@ function transientCause(error: unknown): boolean {
   return visit(error, 0);
 }
 
+const ownerReadEndpoints = new AsyncLocalStorage<{ index: number; count: number }>();
+
+/**
+ * Read many owners, then read again, on the next endpoint, only the holdings a
+ * transient failure left unread. Each holding's figures still come from one
+ * endpoint, and what was already read survives a later failure.
+ */
+export function readOwnerPositionsWithFailover(
+  holdings: readonly EarnVaultOwnerHolding[],
+  read: (holdings: readonly EarnVaultOwnerHolding[]) => Promise<EarnVaultOwnerPositionsRead>
+): Promise<EarnVaultOwnerPositionsRead> {
+  const endpoint = { index: 0, count: 0 };
+  return ownerReadEndpoints.run(endpoint, async () => {
+    let { snapshots, failures } = await read(holdings);
+    for (;;) {
+      const retried = failures.filter(({ cause }) => transientCause(cause));
+      if (retried.length === 0 || endpoint.index + 1 >= endpoint.count) break;
+      endpoint.index += 1;
+      let next: EarnVaultOwnerPositionsRead;
+      try {
+        next = await read(
+          retried.map(({ owner, providerReference }) => ({ owner, providerReference }))
+        );
+      } catch {
+        break;
+      }
+      const kept = failures.filter((failure) => !retried.includes(failure));
+      snapshots = [...snapshots, ...next.snapshots];
+      failures = [...kept, ...next.failures];
+    }
+    return { snapshots, failures };
+  });
+}
+
 /**
  * Provider operations build unsigned plans or read chain state. They never sign
  * or broadcast. Retry that whole read/build on a proven alternative from the
@@ -70,18 +109,29 @@ export function createVaultRpcFailover(
       return url;
     },
     run<T>(label: string, operation: (assertActive: () => void) => Promise<T>): Promise<T> {
-      const attempt: { index: number; urls: readonly string[] } = { index: 0, urls: [] };
+      const endpoint = ownerReadEndpoints.getStore();
+      const attempt: { index: number; urls: readonly string[] } = {
+        index: endpoint?.index ?? 0,
+        urls: [],
+      };
       return runWithPinnedRpcTelemetry(() =>
         deadline.run(label, () =>
           attempts.run(attempt, async () => {
             for (;;) {
               deadline.assertActive(label);
               try {
-                return await operation(() => deadline.assertActive(label));
+                return await withOwnRpcReadScope(() =>
+                  operation(() => deadline.assertActive(label))
+                );
               } catch (error) {
                 if (!transientCause(error) || attempt.index + 1 >= attempt.urls.length) throw error;
                 emitPinnedRpcFailover();
                 attempt.index += 1;
+              } finally {
+                if (endpoint) {
+                  endpoint.index = attempt.index;
+                  endpoint.count = attempt.urls.length;
+                }
               }
             }
           })

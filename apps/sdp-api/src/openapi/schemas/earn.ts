@@ -193,7 +193,7 @@ export const earnWalletPositionSchema = z
     closedAt: isoDateTimeSchema.nullable(),
     shares: earnLiveDecimalAmountSchema.optional().openapi({
       description:
-        "Live share balance. Absent when the live read is unavailable, instead of zero. A list that covers several wallets counts each wallet's associated token account for the share mint, plus staked shares.",
+        "Live share balance. Absent when the live read is unavailable, instead of zero. A list that covers several wallets counts each wallet's associated token account for the share mint, plus staked shares, and can leave out shares held in another token account of that mint.",
     }),
     withdrawableShares: earnLiveDecimalAmountSchema.optional().openapi({
       description:

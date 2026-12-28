@@ -12,6 +12,7 @@ import {
   getUserSharesInTokensStakedInFarm,
 } from "@kamino-finance/klend-sdk/dist/classes/farm_utils.js";
 import { readOwnerHoldings } from "@sdp/earn/owner-batch-read";
+import { withOwnRpcReadScope } from "@sdp/rpc/read-context";
 import { formatDecimalAmount, isDecimalString, parseDecimalAmount } from "@sdp/solana/amount";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { type Address, address, getBase64Encoder, type Instruction } from "@solana/kit";
@@ -307,12 +308,12 @@ function isObject(value: unknown): value is object {
   return value !== null && typeof value === "object";
 }
 
-/** The payload of an account returned as base64, else undefined. */
 interface BatchedAccount {
   owner?: unknown;
   data?: unknown;
 }
 
+/** The payload of an account returned as base64, else undefined. */
 function base64Data(value: BatchedAccount): string | undefined {
   const { data } = value;
   if (!Array.isArray(data)) return undefined;
@@ -1286,6 +1287,31 @@ interface OwnerHolding extends BoundHolding {
   accounts: readonly string[];
 }
 
+async function readReservesByVault(
+  rpc: AccountsReader,
+  holdings: ReadonlyArray<Pick<BoundHolding, "bound" | "vault">>,
+  assertActive: AssertActive
+): Promise<ReadonlyMap<Address, AccountBatch>> {
+  const reserves = holdings.map(({ bound }) => vaultReserves(bound.client, bound.state));
+  try {
+    const batch = await withOwnRpcReadScope(() => readAccountBatch(rpc, reserves.flat()));
+    return new Map(holdings.map(({ vault }) => [vault, batch]));
+  } catch {
+    const reads = await mapSettledWithConcurrency(
+      reserves,
+      KAMINO_POSITION_READ_CONCURRENCY,
+      assertActive,
+      (addresses) => withOwnRpcReadScope(() => readAccountBatch(rpc, addresses))
+    );
+    return new Map(
+      reads.map((read, index) => [
+        holdings[index].vault,
+        read.status === "fulfilled" ? read.value : failedBatch(read.reason),
+      ])
+    );
+  }
+}
+
 export async function readKaminoPositionsForOwners(
   runtime: KaminoRuntime,
   input: { holdings: ReadonlyArray<{ vault: string; owner: string }>; slot: bigint },
@@ -1324,21 +1350,20 @@ export async function readKaminoPositionsForOwners(
     })
   );
 
-  const reserves = readAccountBatch(
+  const reserves = readReservesByVault(
     rpc,
-    [...vaultReads.values()].flatMap((read) =>
-      read.status === "fulfilled"
-        ? vaultReserves(read.value.bound.client, read.value.bound.state)
-        : []
-    )
-  ).catch(failedBatch);
+    [...vaultReads.values()].flatMap((read) => (read.status === "fulfilled" ? [read.value] : [])),
+    assertActive
+  );
+  void reserves.catch(() => undefined);
   const rates = new Map<Address, Promise<Decimal | undefined>>();
   const tokensPerShare = (holding: OwnerHolding): Promise<Decimal | undefined> => {
     const known = rates.get(holding.vault);
     if (known) return known;
-    const rate = reserves.then((batch) =>
-      vaultTokensPerShare(runtime, holding, input.slot, batch.rpc)
-    );
+    const rate = reserves.then((byVault) => {
+      const batch = byVault.get(holding.vault);
+      return batch && vaultTokensPerShare(runtime, holding, input.slot, batch.rpc);
+    });
     rates.set(holding.vault, rate);
     return rate;
   };
@@ -1371,6 +1396,7 @@ export async function readKaminoPositionsForOwners(
         accounts: [shareAccount, ...farmStates],
       };
     },
+    isolate: withOwnRpcReadScope,
     fetch: (accounts) => readAccountBatch(rpc, accounts),
     read: async (holding, batch) => {
       const shareAccount = listedShareAccount(
