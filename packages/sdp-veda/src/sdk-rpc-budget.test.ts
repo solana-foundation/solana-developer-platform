@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
+import { VEDA_BORING_VAULT_LAYOUT } from "@sdp/earn/providers/veda/vault-state";
 import type { EarnVaultOperationRunner, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import {
   VEDA_DEVNET_USDC_SHARE_MINT as SHARE_MINT,
@@ -12,12 +13,15 @@ import {
   blockhash,
   compileTransaction,
   createTransactionMessage,
+  getAddressDecoder,
   getBase64Encoder,
   getTransactionEncoder,
+  getU128Encoder,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
+import { findAllowedUserPda } from "@vedatech/svm-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { VedaVaultDirectClient } from "./client";
@@ -25,7 +29,7 @@ import { SdpVedaError } from "./errors";
 import depositWithdraw from "./fixtures/devnet-deposit-withdraw.json";
 import positionRead from "./fixtures/devnet-position-read.json";
 import queuedWithdrawal from "./fixtures/devnet-queued-withdrawal.json";
-import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "./programs";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, vedaShareAccountAddress } from "./programs";
 import { resetVedaReadCaches } from "./sdk";
 
 /**
@@ -420,6 +424,59 @@ describe("Veda multi-owner position read (recorded devnet Test Vault)", () => {
       tokenMint: USDC,
       shareMint: SHARE_MINT,
     });
+  });
+
+  it("values each owner at the share price its own request read", async () => {
+    const idleOwners = Array.from({ length: 47 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    const accounts: Record<string, RecordedAccount | null> = { ...POSITION_READ.accounts };
+    for (const owner of idleOwners) {
+      const [allowedUser] = await findAllowedUserPda(address(VAULT_PROGRAM), address(VAULT), owner);
+      accounts[allowedUser] = null;
+      accounts[await vedaShareAccountAddress(owner, address(SHARE_MINT))] = null;
+    }
+    const vault = accounts[VAULT];
+    if (!vault) throw new Error("test premise: the recording holds the vault");
+    const doubledPrice = Buffer.from(vault.data, "base64");
+    doubledPrice.set(
+      getU128Encoder().encode(2_000_000_000_000_000_000_000_000_000n),
+      VEDA_BORING_VAULT_LAYOUT.offsets["teller.vestingState.lastVirtualSharePrice"]
+    );
+
+    const { chain: earlier, client } = await warmedOn({ ...POSITION_READ, accounts }, COLD_SLOT);
+    const answerEarlier = globalThis.fetch;
+    const later = recordedChain({
+      ...POSITION_READ,
+      accounts: { ...accounts, [VAULT]: { ...vault, data: doubledPrice.toString("base64") } },
+    });
+    const answerLater = globalThis.fetch;
+    later.at(WARM_SLOT);
+    let laterAnswerRead: () => void = () => undefined;
+    const untilLaterAnswerRead = new Promise<void>((resolve) => {
+      laterAnswerRead = resolve;
+    });
+    const route: typeof fetch = async (url, init) => {
+      const body = String(init?.body);
+      if (body.includes(SHARE_ACCOUNT[HOLDER_B])) {
+        await untilLaterAnswerRead;
+        return answerEarlier(url, init);
+      }
+      if (body.includes("getBlockTime")) laterAnswerRead();
+      return answerLater(url, init);
+    };
+    vi.stubGlobal("fetch", route);
+
+    const read = await client.readVaultPositionsForOwners(sandbox, {
+      holdings: [HOLDER_A, ...idleOwners, HOLDER_B].map((owner) => holding(owner, VAULT)),
+    });
+
+    expect(read.failures).toEqual([]);
+    expect(read.snapshots).toHaveLength(49);
+    expect(read.snapshots[0]).toEqual({ ...POSITION[HOLDER_A], tokenValue: "2.999992" });
+    expect(read.snapshots[48]).toEqual(POSITION[HOLDER_B]);
+    expect(later.take().requests).toEqual({ getMultipleAccounts: 1, getBlockTime: 1 });
+    expect(earlier.take().requests).toEqual({ getMultipleAccounts: 1 });
   });
 
   it("rejects only the holdings of a vault that cannot be opened", async () => {
