@@ -107,6 +107,7 @@ export class PlumeVaultDirectClient
     EarnProviderSettlementProvider,
     EarnProviderRedemptionModesProvider
 {
+  readonly ownerBatchCoverage = "complete";
   constructor(
     private readonly runOperation: EarnVaultOperationRunner = async (_label, operation) =>
       operation(() => undefined)
