@@ -260,6 +260,7 @@ export class JupiterLendVaultDirectClient
     EarnVaultWithdrawQuoteProvider,
     EarnVaultOwnerBatchProvider
 {
+  readonly ownerBatchCoverage = "complete";
   constructor(
     private readonly resolveProvenRpcUrl: EarnProvenRpcResolver,
     private readonly runOperation: EarnVaultOperationRunner
