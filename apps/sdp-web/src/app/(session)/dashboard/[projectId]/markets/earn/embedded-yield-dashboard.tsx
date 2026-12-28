@@ -200,10 +200,10 @@ type CustomersSummaryRead =
 function customersSummaryRead(
   summary: EarnCustomersSummary | undefined,
   rows: readonly CustomerStrategyRow[] | undefined,
-  error: unknown
+  failed: boolean
 ): CustomersSummaryRead {
   if (summary && rows) return { status: "read", summary, rows };
-  return { status: error === undefined ? "loading" : "failed" };
+  return { status: failed ? "failed" : "loading" };
 }
 
 function CustomersSummary({
@@ -353,7 +353,7 @@ function CustomersPortfolio({
           walletHeading.current?.focus();
         }}
         onToggle={onToggle}
-        read={customersSummaryRead(summary, rows, error)}
+        read={customersSummaryRead(summary, rows, error !== undefined)}
         selectedId={selectedId}
         strategies={strategies}
         view={view}
