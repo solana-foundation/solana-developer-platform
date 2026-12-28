@@ -229,6 +229,8 @@ async function openBreakdown() {
 const searchBox = () =>
   screen.getByRole("searchbox", { name: "Search customer wallet address or reference" });
 const searchFor = (value: string) => fireEvent.change(searchBox(), { target: { value } });
+const readAgain = () =>
+  fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
 const nextPage = async () =>
   fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
 
@@ -522,8 +524,13 @@ describe("Customers by wallet", () => {
     expect(await reading("Wallet holdings")).toBe("$5.91");
   });
 
-  it("pages forward with the cursor each answer gives and back through the ones it used", async () => {
-    renderCustomers({ summary: testCustomersSummary([core]), customers: threePages });
+  it("pages forward with the cursor each answer gives and back through the ones it used, by itself from a page that emptied", async () => {
+    let emptied = false;
+    renderCustomers({
+      summary: testCustomersSummary([core]),
+      customers: (query) =>
+        emptied && query.cursor === "cursor_3" ? listed([], { total: 50 }) : threePages(query),
+    });
     const showsPage = async (page: number, wallet: string) => {
       expect(await findWallet(wallet)).toBeTruthy();
       expect(await screen.findByText(`Page ${page} of 3`)).toBeTruthy();
@@ -540,6 +547,13 @@ describe("Customers by wallet", () => {
     expect(screen.getByRole("button", { name: "Next page" }).hasAttribute("disabled")).toBe(true);
     previousPage();
     await showsPage(2, OTHER_CUSTOMER_ADDRESS);
+    await nextPage();
+    await showsPage(3, `customer_3 (${CUSTOMER_ADDRESS})`);
+
+    emptied = true;
+    readAgain();
+    await showsPage(2, OTHER_CUSTOMER_ADDRESS);
+    expect(screen.queryByText("No wallets in this view")).toBeNull();
     previousPage();
     await showsPage(1, CUSTOMER_ADDRESS);
   });
@@ -693,6 +707,38 @@ describe("Customers by wallet", () => {
     expect(walletTable().getByRole("button", { name: OTHER_CUSTOMER_ADDRESS })).toBeTruthy();
   });
 
+  it("keeps filtering by a strategy that left the summary until the filter is cleared", async () => {
+    const user = userEvent.setup();
+    let gone = false;
+    renderCustomers({
+      summary: () => customersSummaryResponse(testCustomersSummary(gone ? [core] : [core, plus])),
+      customers: ({ providerReference }) => {
+        if (providerReference !== "plus") return listed([holdsCore]);
+        return listed(gone ? [] : [holdsPlus]);
+      },
+    });
+    await findWalletTable();
+    await filterByStrategy("Plus USDC");
+    await findWallet(OTHER_CUSTOMER_ADDRESS);
+
+    gone = true;
+    readAgain();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Plus USDC/ })).toBeNull());
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    await expectLastListRead({
+      view: "active",
+      provider: "kamino",
+      providerReference: "plus",
+      limit: "25",
+    });
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(await screen.findByRole("menuitem", { name: /^Strategy.*Plus USDC$/ })).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Clear/ }));
+    expect(await findWallet(CUSTOMER_ADDRESS)).toBeTruthy();
+  });
+
   it("searches once typing stops, and shows every wallet between a cleared search and the next", async () => {
     renderCustomers({
       summary: testCustomersSummary([core]),
@@ -843,7 +889,7 @@ describe("Customers without wallets or a fresh read", () => {
 
     failing = true;
     vi.setSystemTime(new Date("2026-12-08T12:05:00Z"));
-    fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
+    readAgain();
 
     expect(await screen.findByText(REFRESH_FAILED)).toBeTruthy();
     await waitFor(() => expect(listReads()).toHaveLength(2));
@@ -982,7 +1028,7 @@ describe("Customer detail", () => {
       })
     );
     await waitFor(() => expect(tabRow.querySelector("time")).not.toBeNull());
-    fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
+    readAgain();
     await waitFor(() => expect(operations).toHaveBeenCalledTimes(3));
     expect(summaryReads()).toEqual([]);
   });
