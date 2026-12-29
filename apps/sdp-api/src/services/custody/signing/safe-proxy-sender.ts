@@ -16,7 +16,6 @@ import {
   type SafeProxyErrorCode,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
-import { LEGACY_MAINNET_CLUSTER, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { isCronDisabled } from "@/cron/cron-process";
 import { currentDatabaseIdentity } from "@/db/identity";
@@ -197,19 +196,13 @@ async function refusalCode(response: Response): Promise<SafeProxyErrorCode | nul
  * Sends one provider's requests through Safe Proxy, under the credential the target names, on the
  * cluster of the scope it is created in.
  */
-function safeProxyClusterSegment(cluster: SolanaCluster): string {
-  return cluster === "mainnet" ? LEGACY_MAINNET_CLUSTER : cluster;
-}
-
 export function createSafeProxySender(env: SafeProxyEnv, target: SafeProxyTarget): Sender {
   const { cluster } = currentClusterScope();
   const route = safeProxyRoute(env, target.organizationId);
   const wire = PROVIDER_WIRE[target.provider];
   const credential = credentialHeaders(target.credential);
   const send = createHttpSender({
-    // A Safe Proxy revision from before the rename knows mainnet only as `mainnet-beta`.
-    origin: () =>
-      `${route.origin}/${target.provider}/${safeProxyClusterSegment(cluster)}${wire.basePath}`,
+    origin: () => `${route.origin}/${target.provider}/${cluster}${wire.basePath}`,
     headers: async () => ({ ...(await route.callerHeaders()), ...credential }),
     idempotencyKeyHeader: wire.idempotencyKeyHeader,
     refusal: proxyAnswer,

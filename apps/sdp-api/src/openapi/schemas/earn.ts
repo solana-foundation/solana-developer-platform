@@ -131,7 +131,7 @@ const earnStrategySchema = z
       description:
         "Slippage policy for instant withdrawals. A null policy means the strategy cannot enforce a minimum payout. Check the selected option’s minimum before signing.",
     }),
-    hostCluster: z.enum(["devnet", "mainnet-beta"]).openapi({
+    hostCluster: z.enum(["devnet", "mainnet"]).openapi({
       description: "The cluster the strategy runs on.",
     }),
     fundable: z.boolean().openapi({
