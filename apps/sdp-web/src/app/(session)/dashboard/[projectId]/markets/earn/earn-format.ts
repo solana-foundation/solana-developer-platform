@@ -1,4 +1,4 @@
-import { decimalScale, isDecimalString } from "@sdp/solana/amount";
+import { isDecimalString } from "@sdp/solana/amount";
 import type { EarnStrategy } from "@sdp/types/earn";
 import {
   EARN_COMPOSITION_STALE_MINUTES,
@@ -6,15 +6,19 @@ import {
 } from "@sdp/types/earn-composition";
 import type { OperationIntent, OperationStatus } from "@sdp/types/operations";
 import type { EarnProviderId } from "@sdp/types/provider-access";
-import { SOLANA_CLUSTER_LABELS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import {
+  isWellKnownUsdStableMint,
+  SOLANA_CLUSTER_LABELS,
+  WELL_KNOWN_TOKEN_BY_MINT,
+} from "@sdp/types/well-known-tokens";
 import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import {
+  formatExactAmount,
   formatListTokenAmount,
   formatReviewTokenAmount,
-  formatUnsignedDecimal,
   isIntlDecimalLiteral,
 } from "@/lib/token-amount-format";
 import { compareUnsignedDecimals } from "./earn-decimal";
@@ -22,6 +26,7 @@ import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
+import type { EarnUnit, EarnUnitTotal } from "./earn-unit";
 import { strategyDetailsCopy } from "./strategy-details-copy";
 
 /**
@@ -38,90 +43,107 @@ import { strategyDetailsCopy } from "./strategy-details-copy";
  * provider will then refuse.
  *
  * Every formatter takes the caller's `locale`, matching `formatProviderApy` —
- * digit grouping and the decimal separator are locale facts, not en-US
- * constants. Token amounts follow the dashboard-wide rules in
- * `@/lib/token-amount-format`, which every other surface shares: two places
- * where an amount is displayed, and the review rule (`AmountPrecision`
- * "review") on a screen that approves moving money. Only an exchange rate and
- * a network fee pass their own precision.
+ * digit grouping, the decimal separator and the dollar sign's place are locale
+ * facts, not en-US constants. A USD stablecoin reads in dollars, by its mint and
+ * at face value (`formatEarnAmount`); any other token keeps its own units, since
+ * SDP records no price for it. Digits follow the dashboard-wide rules in
+ * `@/lib/token-amount-format` (`AmountPrecision`).
  */
 
-/** Which dashboard-wide amount rule applies: display (two places) or review (more detail). */
-export type AmountPrecision = "display" | "review";
+/**
+ * Which dashboard-wide amount rule applies: two places where an amount is displayed, more detail
+ * on a screen that approves moving money, or every digit, as a fee, a rate and a hint need.
+ */
+export type AmountPrecision = "display" | "review" | "exact";
 
-function formatAmountAt(
-  value: string,
-  locale: string,
-  unit: string | undefined,
-  precision: AmountPrecision
-): string {
-  return precision === "review"
-    ? formatReviewTokenAmount(value, locale, unit)
-    : formatListTokenAmount(value, locale, unit);
+const AMOUNT_FORMATS = {
+  display: formatListTokenAmount,
+  review: formatReviewTokenAmount,
+  exact: formatExactAmount,
+} as const satisfies Record<AmountPrecision, typeof formatListTokenAmount>;
+
+/** A wire amount's sign and digits, undefined unless it is a decimal. Zero carries no sign. */
+function signedDigits(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const digits = value.startsWith("-") ? value.slice(1) : value;
+  if (!isIntlDecimalLiteral(digits)) return undefined;
+  if (!/[1-9]/.test(digits)) return { sign: "", digits };
+  return { sign: digits === value ? "+" : "−", digits };
 }
 
 /**
- * A provider amount as the dashboard writes one (`formatListTokenAmount`), unless the caller
- * names its own precision, as an exchange rate does.
- */
-export function formatProviderAmount(
-  value: string | undefined,
-  locale: string,
-  symbol?: string,
-  maximumFractionDigits?: number,
-  minimumFractionDigits = 0,
-  roundingMode?: Intl.NumberFormatOptions["roundingMode"]
-): string {
-  if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  if (maximumFractionDigits === undefined) return formatListTokenAmount(value, locale, symbol);
-  return formatExactAmount(
-    value,
-    locale,
-    symbol,
-    maximumFractionDigits,
-    minimumFractionDigits,
-    roundingMode
-  );
-}
-
-/** Every digit the wire gave, for a hint that states the exact figure. */
-function formatExactAmount(
-  value: string,
-  locale: string,
-  symbol: string | undefined,
-  maximumFractionDigits?: number,
-  minimumFractionDigits = 0,
-  roundingMode?: Intl.NumberFormatOptions["roundingMode"]
-): string {
-  const scale = maximumFractionDigits ?? Math.max(minimumFractionDigits, decimalScale(value));
-  // Intl accepts up to 100 fraction digits. Preserve a longer wire value verbatim.
-  if (scale > 100) return symbol ? `${value} ${symbol}` : value;
-  const amount = formatUnsignedDecimal(value, locale, scale, minimumFractionDigits, roundingMode);
-  if (amount === undefined) return "—";
-  return symbol ? `${amount} ${symbol}` : amount;
-}
-
-/**
- * A token amount in a record, with its ticker, by the dashboard's two-place rule.
+ * An amount as Earn writes one: a USD stablecoin in dollars, any other token in its own units.
+ * `formatTickerAmount` names the stablecoin too, where nothing beside the amount does.
  *
- * @param value - The unsigned decimal amount.
- * @param mint - The token's mint, which names its ticker.
+ * @param value - The decimal amount, negative where the figure can be, undefined while unknown.
+ * @param unit - What it counts in.
  * @param locale - The viewer's locale.
- * @param bare - Leave the ticker off, where the line already names it.
+ * @param precision - The digits it shows.
+ * @returns The amount as it reads, with a dash for its digits while unknown.
+ *
+ * @example
+ * ```ts
+ * formatEarnAmount("24180", { mint: USDC_MINT }, "en-US"); // "$24,180.00"
+ * formatEarnAmount("12", { mint: USDY_MINT }, "en-US"); // "12.00 USDY"
+ * ```
+ */
+export function formatEarnAmount(
+  value: string | undefined,
+  unit: EarnUnit,
+  locale: string,
+  precision: AmountPrecision = "display"
+): string {
+  const amount = signedDigits(value);
+  const minus = amount?.sign === "−" ? amount.sign : "";
+  if (unit === "USD" || isWellKnownUsdStableMint(unit.mint)) {
+    return `${minus}${formatUsd(amount?.digits, locale, precision)}`;
+  }
+  return `${minus}${AMOUNT_FORMATS[precision](amount?.digits, locale, tokenSymbol(unit.mint))}`;
+}
+
+/**
+ * An amount that names its token, for a line with no token mark: a USD stablecoin in dollars with
+ * its ticker, any other token in its own units.
+ *
+ * @param amount - The token's mint and its decimal amount.
+ * @param locale - The viewer's locale.
+ * @param precision - The digits it shows.
  * @returns The amount as it reads.
  *
  * @example
  * ```ts
- * formatTickerAmount("24180", USDC_MINT, "en-US"); // "24,180.00 USDC"
+ * formatTickerAmount({ mint: USDC_MINT, value: "24180" }, "en-US"); // "$24,180.00 USDC"
+ * formatTickerAmount({ mint: USDY_MINT, value: "12" }, "en-US"); // "12.00 USDY"
  * ```
  */
 export function formatTickerAmount(
-  value: string,
-  mint: string,
+  amount: { readonly mint: string; readonly value: string },
   locale: string,
-  bare = false
+  precision: AmountPrecision = "display"
 ): string {
-  return formatListTokenAmount(value, locale, bare ? undefined : tokenSymbol(mint));
+  const figure = formatEarnAmount(amount.value, amount, locale, precision);
+  return isWellKnownUsdStableMint(amount.mint) ? `${figure} ${tokenSymbol(amount.mint)}` : figure;
+}
+
+/** Parts as one line that never breaks inside a part, only at the separator's own space. */
+function joinWhole(parts: readonly string[], separator: string): string {
+  return parts.map((part) => part.replaceAll(" ", "\u00a0")).join(separator);
+}
+
+/** Amounts as one phrase, which a narrow line breaks only between them. */
+export function joinAmounts(amounts: readonly string[]): string {
+  return joinWhole(amounts, ", ");
+}
+
+/**
+ * Totals in several units as one phrase (`joinAmounts`).
+ *
+ * @param totals - The totals (`sumByUnit`).
+ * @param locale - The viewer's locale.
+ * @returns The phrase, "$3.00, 2.00 SOL", empty without totals.
+ */
+export function formatEarnAmounts(totals: readonly EarnUnitTotal[], locale: string): string {
+  return joinAmounts(totals.map(({ unit, value }) => formatEarnAmount(value, unit, locale)));
 }
 
 /** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
@@ -165,57 +187,66 @@ export function compositionFreshness(
   return { state: "fresh" };
 }
 
+/** Dollars, for the formatters that write a currency as the viewer's locale does. */
+const US_DOLLARS = { currency: "USD" } as const;
+
 /**
- * A dollar figure, to the cent, everywhere in Earn: provider USD fields (TVL,
- * fees, ceilings) and totals summed across USD-stable tokens. Truncates like the
- * rest of this module so a balance never rounds UP; a value above zero but
- * under a cent renders "<$0.01" instead of the "$0.00" truncation would print,
- * so a real fee or balance never reads as nothing.
+ * The dollar sign as the viewer's locale writes it, for a field that takes the digits alone.
+ *
+ * @param locale - The viewer's locale.
+ * @returns The sign: "$" in English, "US$" in Spanish.
  */
-export function formatUsd(value: string | undefined, locale: string): string {
-  if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  if (isBelowOneCent(value)) return `<$${formatUnsignedDecimal("0.01", locale, 2, 2) ?? "0.01"}`;
-  const amount = formatUnsignedDecimal(value, locale, 2, 2);
-  return amount === undefined ? "—" : `$${amount}`;
+export function dollarSign(locale: string): string {
+  const sign = new Intl.NumberFormat(locale, { style: "currency", ...US_DOLLARS })
+    .formatToParts(0)
+    .find(({ type }) => type === "currency");
+  if (!sign) throw new Error(`No dollar sign for locale ${locale}`);
+  return sign.value;
 }
 
-/** The sign, the amount as shown, and every reported digit for a hint. */
-function signedAmount(value: string | undefined, locale: string) {
-  if (value === undefined) return undefined;
-  const magnitude = value.startsWith("-") ? value.slice(1) : value;
-  if (!isIntlDecimalLiteral(magnitude)) return undefined;
-  let sign = "";
-  if (/[1-9]/.test(magnitude)) sign = value === magnitude ? "+" : "−";
-  const shown = formatListTokenAmount(magnitude, locale);
-  const exact = formatExactAmount(magnitude, locale, undefined, undefined, 2);
-  return { magnitude, sign, shown, exact };
-}
-
-/** Both dollar summaries keep the exact signed amount in the info hint. */
-export function formatNetEarningsUsd(value: string | undefined, locale: string) {
-  const amount = signedAmount(value, locale);
-  if (!amount) return undefined;
-  const { magnitude, sign, exact } = amount;
-  return {
-    display: isBelowOneCent(magnitude)
-      ? `≈${formatUsd("0", locale)}`
-      : `${sign}${formatUsd(magnitude, locale)}`,
-    exact: `${sign}$${exact}`,
-  };
-}
-
-/** Both figures can be negative. Only earnings show a plus for gains. */
-export function formatSignedPositionAmount(
+/**
+ * A dollar figure, to the cent unless its precision says otherwise: provider USD fields (TVL,
+ * fees, ceilings) and totals summed across USD-stable tokens. The locale places the sign, as in
+ * Payments ("$1,250.00", "1250,00 US$"). Truncates like the rest of this module so a balance never
+ * rounds UP; a value above zero but under a cent renders "<$0.01" instead of the "$0.00" truncation
+ * would print, so a real fee or balance never reads as nothing.
+ */
+export function formatUsd(
   value: string | undefined,
-  mint: string | undefined,
   locale: string,
-  kind: "earnings" | "principal" = "earnings"
-): string | undefined {
-  if (mint === undefined) return undefined;
-  const amount = signedAmount(value, locale);
-  if (!amount) return undefined;
-  const sign = kind === "principal" && amount.sign === "+" ? "" : amount.sign;
-  return `${sign}${amount.shown} ${tokenSymbol(mint)}`;
+  precision: AmountPrecision = "display"
+): string {
+  if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
+  return AMOUNT_FORMATS[precision](value, locale, US_DOLLARS);
+}
+
+/**
+ * Earnings to date, signed for a gain as well as a fall. A change too small to show reads as about
+ * zero, and `exact` keeps its sign and every digit for the hint.
+ *
+ * @param value - The signed decimal amount, undefined while unknown.
+ * @param unit - What it counts in, undefined while its holdings share no unit.
+ * @param locale - The viewer's locale.
+ * @returns Both figures, or undefined when the earnings can't be stated.
+ *
+ * @example
+ * ```ts
+ * formatEarnings("-0.002", "USD", "en-US"); // { display: "≈$0.00", exact: "−$0.002" }
+ * ```
+ */
+export function formatEarnings(
+  value: string | undefined,
+  unit: EarnUnit | undefined,
+  locale: string
+): { display: string; exact: string } | undefined {
+  const amount = signedDigits(value);
+  if (!amount || unit === undefined) return undefined;
+  const { sign, digits } = amount;
+  const shown = formatEarnAmount(digits, unit, locale);
+  return {
+    display: shown.startsWith("<") ? `≈${formatEarnAmount("0", unit, locale)}` : `${sign}${shown}`,
+    exact: `${sign}${formatEarnAmount(digits, unit, locale, "exact")}`,
+  };
 }
 
 /**
@@ -230,18 +261,11 @@ export function formatCompactUsd(value: string | undefined, locale: string): str
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
   return new Intl.NumberFormat(locale, {
     style: "currency",
-    currency: "USD",
+    ...US_DOLLARS,
     notation: "compact",
     maximumSignificantDigits: 3,
     roundingMode: "trunc",
   }).format(value);
-}
-
-/** Above zero but under one cent: exactly what a two-decimal truncation prints as zero. */
-function isBelowOneCent(value: string): boolean {
-  const [whole = "", fraction = ""] = value.split(".");
-  if (/[1-9]/.test(whole) || /[1-9]/.test(fraction.slice(0, 2))) return false;
-  return /[1-9]/.test(fraction.slice(2));
 }
 
 /**
@@ -266,7 +290,7 @@ export function earnDetailLine(parts: readonly string[]): string {
 
 /** `earnDetailLine` with each part kept whole: a narrow line breaks only after a dot. */
 export function earnUnbrokenDetailLine(parts: readonly string[]): string {
-  return parts.map((part) => part.replaceAll(" ", "\u00a0")).join("\u00a0· ");
+  return joinWhole(parts, "\u00a0· ");
 }
 
 export function tokenSymbol(mint: string): string {
@@ -289,6 +313,7 @@ export function positionDisplayName(position: {
   return position.label || shortenMarketAddress(position.providerReference);
 }
 
+/** An amount in a unit the copy names, such as shares. A token's amount is `formatEarnAmount`. */
 export function formatTokenQuantity(
   value: string | undefined,
   locale: string,
@@ -296,16 +321,7 @@ export function formatTokenQuantity(
   precision: AmountPrecision = "display"
 ): string {
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  return formatAmountAt(value, locale, symbol, precision);
-}
-
-/** An operation's amount in its own mint, with the token's symbol, as a review states it. */
-export function formatReviewTokenQuantity(
-  amount: { mint: string; value: string },
-  locale: string,
-  precision: AmountPrecision = "display"
-): string {
-  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint), precision);
+  return AMOUNT_FORMATS[precision](value, locale, symbol);
 }
 
 /**
@@ -316,21 +332,7 @@ export function formatFeeTokenQuantity(
   amount: { mint: string; value: string },
   locale: string
 ): string {
-  if (!isIntlDecimalLiteral(amount.value)) return "—";
-  return formatExactAmount(amount.value, locale, tokenSymbol(amount.mint));
-}
-
-/** Single-mint holdings use token quantities. Aggregate USD valuations use formatUsd. */
-export function formatTokenValue(
-  value: string | undefined,
-  tokenMint: string | undefined,
-  locale: string
-): string {
-  return formatProviderAmount(
-    value,
-    locale,
-    tokenMint === undefined ? undefined : tokenSymbol(tokenMint)
-  );
+  return formatTickerAmount(amount, locale, "exact");
 }
 
 /**
@@ -358,11 +360,13 @@ export function formatShareAmount(
 
 /**
  * A withdrawal's amount asked in a token, as its section counts it: the par intermediate as wYLDS,
- * which the token list doesn't name, any other mint by its symbol.
+ * which the token list doesn't name, a USD stablecoin in dollars with its ticker, any other token
+ * in its own units.
  *
  * @param amount - The intent's token or intermediate amount.
  * @param locale - The viewer's locale.
  * @param t - The translator.
+ * @param precision - The digits it shows.
  * @returns The amount with its unit.
  */
 export function formatAskedWithdrawal(
@@ -375,16 +379,14 @@ export function formatAskedWithdrawal(
   t: (key: MessageKey, values?: TranslationValues) => string,
   precision: AmountPrecision = "display"
 ): string {
-  const unit =
-    amount.kind === "intermediate"
-      ? t("DashboardEarn.parRedemption.intermediateUnit")
-      : tokenSymbol(amount.mint);
+  if (amount.kind === "token") return formatTickerAmount(amount, locale, precision);
+  const unit = t("DashboardEarn.parRedemption.intermediateUnit");
   return formatTokenQuantity(amount.value, locale, unit, precision);
 }
 
 /**
- * An amount on a review screen, by the review rule: shares and token amounts in their own units,
- * never dollars, since a review names the unit the button sends.
+ * An amount on a review screen, by the review rule. It names the unit the button sends: shares as
+ * shares, a token by its ticker.
  *
  * @param amount - The quoted mint and decimal value.
  * @param shareMint - The strategy's share mint, when the caller knows it.
@@ -400,7 +402,7 @@ export function formatReviewAmount(
 ): string {
   return amount.mint === shareMint
     ? formatShareAmount(amount.value, locale, t, "review")
-    : formatReviewTokenQuantity(amount, locale, "review");
+    : formatTickerAmount(amount, locale, "review");
 }
 
 /**
@@ -417,9 +419,7 @@ export function formatIntentAmount(
   t: (key: MessageKey, values?: TranslationValues) => string,
   precision: AmountPrecision = "display"
 ): string {
-  if (intent.kind === "earn.deposit") {
-    return formatReviewTokenQuantity(intent.amount, locale, precision);
-  }
+  if (intent.kind === "earn.deposit") return formatTickerAmount(intent.amount, locale, precision);
   const { amount } = intent;
   switch (amount.kind) {
     case "all":
@@ -474,22 +474,6 @@ export function formatDurationSeconds(seconds: number, locale: string): string |
     unit: units.unit,
     unitDisplay: "long",
   }).format(seconds / units.divisor);
-}
-
-/** Format Unix epoch seconds only when JavaScript can represent the resulting date. */
-export function formatEpochSeconds(
-  value: string | null | undefined,
-  locale: string
-): string | undefined {
-  if (value === undefined || value === null || !/^\d+$/.test(value)) return undefined;
-  const seconds = Number(value);
-  if (!Number.isSafeInteger(seconds)) return undefined;
-  const date = new Date(seconds * 1_000);
-  if (!Number.isFinite(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
 }
 
 /**

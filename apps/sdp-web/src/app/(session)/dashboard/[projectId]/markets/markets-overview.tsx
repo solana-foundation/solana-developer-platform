@@ -54,24 +54,25 @@ import {
   earnDetailLine,
   earnProviderLabel,
   formatProviderApy,
-  formatTokenValue,
   formatUsd,
   tokenSymbol,
 } from "./earn/earn-format";
+import { earnMovementAmount } from "./earn/earn-movement-amount";
 import {
   type EarnMovement,
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStatus,
-  formatMovementTickerAmount,
   movementTokenAmount,
 } from "./earn/earn-movement-status";
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
 import {
   BalanceRefreshing,
+  EarnRowAmount,
   EarnSummaryStatLine,
   useNetEarningsStat,
 } from "./earn/earn-page-blocks";
+import { earnAmountLabel, earnRowAmount } from "./earn/earn-row-amount";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
 import {
   type HoldingsAllocation,
@@ -191,9 +192,15 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
         </span>
         <span className="block truncate text-body text-secondary">{detail}</span>
       </span>
-      <span className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums wrap-anywhere">
-        {formatTokenValue(row.value, row.tokenMint, locale)}
-      </span>
+      <EarnRowAmount
+        amount={earnRowAmount(
+          row.value,
+          { mint: row.tokenMint },
+          { locale, markMint: row.tokenMint, t }
+        )}
+        className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums"
+        noteClassName="text-body"
+      />
     </>
   );
   if (row.strategyId === undefined) return <li className={MARKETS_HELD_ROW}>{content}</li>;
@@ -247,7 +254,11 @@ function MarketsHero({
   );
   const netEarnings = useNetEarningsStat(earned, refreshing || earnedPending);
   return (
-    <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
+    <section
+      aria-labelledby="markets-in-strategies"
+      className="min-w-0"
+      data-markets-section="hero"
+    >
       <MarketsHeroFrame
         facts={
           <EarnSummaryStatLine
@@ -350,7 +361,7 @@ function RecentMovementRow({
   const holding = earnMovementHolding(operation, strategies, positions);
   const name = holding.name ?? t(earnMovementKindKey(operation));
   const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
-  const amount = formatMovementTickerAmount(operation, locale, t);
+  const amount = earnMovementAmount(operation, { locale, markMint: mint, t });
   const time = formatDateTime(locale, timeZone, operation.createdAt);
   return (
     <TableRow className={DASHBOARD_TABLE_ROW_LINK.row}>
@@ -361,8 +372,10 @@ function RecentMovementRow({
           href={href(earnMovementRowHref(operation))}
           prefetch={false}
         >
-          <time dateTime={operation.createdAt}>{time}</time>
-          <span className="sr-only">{`, ${word}, ${name}, ${amount}`}</span>
+          <time className="block text-balance whitespace-normal" dateTime={operation.createdAt}>
+            {time}
+          </time>
+          <span className="sr-only">{`, ${word}, ${name}, ${earnAmountLabel(amount)}`}</span>
         </Link>
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.status)}>
@@ -388,10 +401,14 @@ function RecentMovementRow({
         className={cn(
           PAYMENTS_TABLE_CELL,
           MARKETS_MOVEMENT_COLUMNS.amount,
-          "whitespace-normal text-primary tabular-nums wrap-anywhere"
+          "text-primary tabular-nums"
         )}
       >
-        {amount}
+        {/* From 672px a row is one line, so the note sits beside its amount. */}
+        <EarnRowAmount
+          amount={amount}
+          className="@2xl:flex-row-reverse @2xl:items-baseline @2xl:gap-2"
+        />
       </TableCell>
     </TableRow>
   );

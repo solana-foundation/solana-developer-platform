@@ -114,9 +114,9 @@ describe("Earn Embed", () => {
     ).toBe("true");
 
     await user.click(screen.getByRole("radio", { name: "After deposit" }));
-    expect(screen.getByText("1,004.96 USDC")).toBeTruthy();
+    expect(screen.getByText("$1,004.95")).toBeTruthy();
     expect(
-      screen.getByText("4.96 USDC estimated over 30 days at 6.2% APY. Rates can change.")
+      screen.getByText("$4.95 estimated over 30 days at 6.2% APY. Rates can change.")
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add more" }).getAttribute("aria-disabled")).toBe(
       "true"
@@ -124,6 +124,23 @@ describe("Earn Embed", () => {
     expect(screen.getByRole("button", { name: "Withdraw" }).getAttribute("aria-disabled")).toBe(
       "true"
     );
+  });
+
+  it("names no unit in the preview for a strategy with no deposit token", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
+      strategies: [{ ...strategy, depositMints: [] }],
+      error: undefined,
+      isLoading: false,
+      refresh: vi.fn(),
+    });
+    renderEmbed("strategy-growth");
+
+    await user.click(screen.getByRole("radio", { name: "After deposit" }));
+    expect(screen.getByText("1,004.95")).toBeTruthy();
+    expect(
+      screen.getByText("4.95 estimated over 30 days at 6.2% APY. Rates can change.")
+    ).toBeTruthy();
   });
 
   it("sorts the shelf, explains unavailable deposits, and follows a new deep link", async () => {

@@ -5,7 +5,6 @@ import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
-import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
@@ -22,9 +21,8 @@ import {
 import {
   earnDetailLine,
   earnProviderLabel,
-  formatProviderAmount,
+  formatEarnAmount,
   formatProviderApy,
-  formatTokenValue,
   formatUsd,
   positionDisplayName,
   shortenMarketAddress,
@@ -43,14 +41,17 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
+  EarnRowAmount,
   EarnSummary,
   EarnVerb,
+  RowBalanceRefreshing,
   useNetEarningsStat,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import {
   canCancelWithdrawal,
   cancellableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
+import { earnRowAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-row-amount";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
   preloadEarnCancelSection,
@@ -248,13 +249,14 @@ function positionStatusText(
     amount:
       pendingExit.tokenValue === undefined
         ? t("DashboardMarkets.treasury.positionPendingUnpriced")
-        : formatTokenValue(pendingExit.tokenValue, tokenMint, locale),
+        : formatEarnAmount(pendingExit.tokenValue, { mint: tokenMint }, locale),
   };
 }
 
 function HoldingsPositionBalanceCell({
   positionId,
-  formattedBalance,
+  balance,
+  tokenMint,
   parIntermediate,
   status,
   underWay,
@@ -262,7 +264,8 @@ function HoldingsPositionBalanceCell({
   lastVerifiedAt,
 }: {
   positionId: string;
-  formattedBalance: string;
+  balance: string | undefined;
+  tokenMint: string;
   parIntermediate: EarnCustodyPosition["parIntermediate"];
   status: PositionStatusText;
   /** A movement is under way, so on a phone its word goes ahead of the par note. */
@@ -303,8 +306,8 @@ function HoldingsPositionBalanceCell({
           )}
           data-earn-vault-par-intermediate
         >
-          {t("DashboardEarn.parRedemption.positionIntermediate", {
-            amount: formatProviderAmount(parIntermediate.amount, locale),
+          {t("DashboardEarn.parRedemption.positionIntermediateValue", {
+            value: formatEarnAmount(parIntermediate.tokenValue, { mint: tokenMint }, locale),
           })}
         </span>
       </>
@@ -325,14 +328,17 @@ function HoldingsPositionBalanceCell({
         tabIndex={-1}
         title={syncing ? syncingLabel : undefined}
       >
-        <div className="min-w-0 whitespace-normal wrap-anywhere" data-earn-vault-balance-value>
+        <div className="min-w-0" data-earn-vault-balance-value>
           {syncing ? (
-            <>
-              <span className="sr-only">{syncingLabel}</span>
-              <SkeletonBlock className="h-3.5 w-12" />
-            </>
+            <RowBalanceRefreshing className="h-3.5 w-12" />
           ) : (
-            formattedBalance
+            <EarnRowAmount
+              amount={earnRowAmount(
+                balance,
+                { mint: tokenMint },
+                { locale, markMint: tokenMint, t }
+              )}
+            />
           )}
         </div>
       </div>
@@ -671,11 +677,8 @@ function HoldingsPositionsTable({
               >
                 <HoldingsPositionBalanceCell
                   positionId={position.id}
-                  formattedBalance={formatTokenValue(
-                    awaitsPayoutAmount(position) ? undefined : balance.value,
-                    position.tokenMint,
-                    locale
-                  )}
+                  balance={awaitsPayoutAmount(position) ? undefined : balance.value}
+                  tokenMint={position.tokenMint}
                   lastVerifiedAt={balance.lastVerifiedAt}
                   parIntermediate={position.parIntermediate}
                   status={status}
@@ -701,7 +704,9 @@ function HoldingsPositionsTable({
                     {status.word}
                   </StatusText>
                   {status.amount ? (
-                    <span className="block text-pretty text-tertiary">{status.amount}</span>
+                    <span className="block text-pretty text-tertiary tabular-nums">
+                      {status.amount}
+                    </span>
                   ) : null}
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
@@ -1073,6 +1078,7 @@ export function EarnHoldingsWorkspaceContent({
         devnetLoading={devnetCatalogueLoading}
         environment={environment}
         failed={catalogueFailed}
+        holdingsLoading={summaryLoading}
         isLoading={catalogueLoading}
         mainnetFailed={mainnetCatalogueFailed}
         mainnetLoading={mainnetCatalogueLoading}

@@ -13,7 +13,6 @@ import { RecordBlock, RecordRow } from "@/components/refresh-record";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
-import { formatExactAmount } from "@/lib/token-amount-format";
 import { useClientNow } from "@/lib/use-client-now";
 import {
   CUSTOMER_PERIOD_PRESETS,
@@ -26,7 +25,8 @@ import {
 } from "./customer-totals-period";
 import { type CustomerTotalsRead, useEarnCustomerTotals } from "./earn-data";
 import { isPositiveDecimal } from "./earn-decimal";
-import { formatFeeTokenQuantity, tokenSymbol } from "./earn-format";
+import { formatEarnAmount, formatFeeTokenQuantity } from "./earn-format";
+import { type EarnUnitTotal, sumByUnit } from "./earn-unit";
 import {
   CUSTOMER_TOTALS_COLUMNS,
   CUSTOMER_TOTALS_CONTROLS,
@@ -159,6 +159,19 @@ function NetworkFee({ fee }: { fee: CustomerTotals["networkFees"]["wallet"] }) {
   );
 }
 
+/** One side's settled totals, or a lone dollar line until a deposit settles and names a token. */
+function settledTotals(
+  side: "deposits" | "withdrawals",
+  totals: CustomerTotals | undefined,
+  tokenMints: readonly string[]
+): readonly EarnUnitTotal[] {
+  const settled = sumByUnit(
+    totals?.totalsByToken.map((row) => ({ mint: row.tokenMint, value: row[side] })) ??
+      tokenMints.map((mint) => ({ mint, value: undefined }))
+  );
+  return settled.length > 0 ? settled : [{ unit: "USD", value: totals && "0" }];
+}
+
 function nothingSettled({ totalsByToken, coverage }: CustomerTotals): boolean {
   return (
     coverage.unknownAmountCount === 0 &&
@@ -237,8 +250,6 @@ function PeriodTotals({
   // Part of each row's key, so new figures replace the row. A figure that changed width in place
   // would slide along it, which counts as a layout shift.
   const shown = totals ? JSON.stringify(totals) : status;
-  const tokens: readonly { tokenMint: string; deposits?: string; withdrawals?: string }[] =
-    totals?.totalsByToken ?? tokenMints.map((tokenMint) => ({ tokenMint }));
   return (
     <>
       <div aria-busy={status === "loading"} className={CUSTOMER_TOTALS_COLUMNS}>
@@ -246,19 +257,11 @@ function PeriodTotals({
           {SETTLED_ROWS.map(({ side, label }) => (
             <RecordRow key={`${side} ${shown}`} label={t(label)}>
               <div className="flex flex-col gap-1 tabular-nums md:items-end">
-                {tokens.map((token) => (
-                  <div className="flex h-5 items-center" key={token.tokenMint}>
-                    {token[side] === undefined
-                      ? absent
-                      : formatExactAmount(token[side], locale, tokenSymbol(token.tokenMint))}
+                {settledTotals(side, totals, tokenMints).map(({ unit, value }) => (
+                  <div className="flex h-5 items-center" key={unit === "USD" ? unit : unit.mint}>
+                    {value === undefined ? absent : formatEarnAmount(value, unit, locale)}
                   </div>
                 ))}
-                {/* Until a deposit settles there is no token to name. */}
-                {tokens.length === 0 ? (
-                  <div className="flex h-5 items-center">
-                    {totals ? formatExactAmount("0", locale) : absent}
-                  </div>
-                ) : null}
               </div>
             </RecordRow>
           ))}
