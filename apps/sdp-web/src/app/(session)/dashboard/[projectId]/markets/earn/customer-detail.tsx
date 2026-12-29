@@ -17,20 +17,24 @@ import useSWR from "swr";
 import { useCursorPagination } from "@/app/(session)/dashboard/[projectId]/activity/use-cursor-pagination";
 import { DashboardIdentity } from "@/components/dashboard-identity";
 import { RecordBlock } from "@/components/refresh-record";
+import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { transactionHref } from "@/lib/payments-routes";
-import { formatExactAmount } from "@/lib/token-amount-format";
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
 import { CustomerReference, type ReferenceState } from "./customer-reference";
-import { customerFigures, useCustomerStats, walletHoldings } from "./customer-summary";
-import { buildCustomersPortfolio, type CustomerHolding } from "./earn-customers-data";
-import { tokenSymbol } from "./earn-format";
+import { customerFigures, useCustomerStats } from "./customer-summary";
 import {
-  deliveredAmount,
+  buildCustomersPortfolio,
+  type CustomerStrategyRow,
+  formatCustomerHolding,
+} from "./earn-customers-data";
+import { CustomerHoldingValue } from "./earn-customers-wallets";
+import { formatTickerAmount, tokenSymbol } from "./earn-format";
+import {
   earnMovementStatus,
   formatMovementTickerAmount,
   isEarnMovement,
@@ -56,6 +60,13 @@ function legacyMovementStatus(
     default:
       return status satisfies never;
   }
+}
+
+/** A settled movement from before operations, signed as a debit or a credit like the newer ones. */
+function legacyMovementAmount({ direction, mint, settled }: LegacyEarnMovement, locale: string) {
+  if (mint === null || settled === null) return "—";
+  const sign = direction === "deposit" ? "−" : "+";
+  return `${sign}${formatTickerAmount({ mint, value: settled }, locale)}`;
 }
 
 function CustomerOperations({
@@ -138,16 +149,11 @@ function CustomerOperations({
                     {formatDateTime(locale, zone, op.createdAt)}
                   </p>
                 </div>
-                <div className="tabular-nums sm:text-right">
-                  {op.settled && op.mint
-                    ? formatExactAmount(op.settled, locale, tokenSymbol(op.mint))
-                    : "—"}
-                </div>
+                <div className="tabular-nums sm:text-right">{legacyMovementAmount(op, locale)}</div>
               </div>
             );
           }
           const movement = recordedMovementId(op);
-          const amount = deliveredAmount(op);
           const status = earnMovementStatus(op);
           const positionId =
             op.result?.positionId ??
@@ -183,9 +189,7 @@ function CustomerOperations({
                 </p>
               </div>
               <div className="tabular-nums sm:text-right">
-                {amount
-                  ? formatExactAmount(amount.value, locale, tokenSymbol(amount.mint))
-                  : formatMovementTickerAmount(op, locale, t)}
+                {formatMovementTickerAmount(op, locale, t)}
               </div>
             </div>
           );
@@ -233,18 +237,22 @@ export function CustomerDetail({
   );
   const strategies = new Map<
     string,
-    { name: string; holding: CustomerHolding; state: "active" | "closed" | "pending" }
+    Pick<CustomerStrategyRow, "name" | "tokenMint" | "holding"> & {
+      state: "active" | "closed" | "pending";
+    }
   >();
   for (const row of portfolio.strategies) {
     const wallet = row.wallets.find((item) => item.address === address);
     if (!wallet) continue;
-    strategies.set(row.id, { name: row.name, holding: wallet.holding, state: "active" });
+    const { name, tokenMint } = row;
+    strategies.set(row.id, { name, tokenMint, holding: wallet.holding, state: "active" });
   }
   for (const record of records) {
     const key = earnStrategyReferenceKey(record.provider, record.providerReference);
     if (!strategies.has(key))
       strategies.set(key, {
         name: record.label,
+        tokenMint: record.tokenMint,
         holding: [],
         state: record.pending ? "pending" : "closed",
       });
@@ -296,7 +304,7 @@ export function CustomerDetail({
           <EarnSummary
             label={t("DashboardMarkets.overview.inStrategies")}
             hint={t("DashboardMarkets.customers.dollarHint")}
-            figure={incomplete ? "—" : walletHoldings(active?.holding ?? [], locale)}
+            figure={incomplete ? "—" : formatCustomerHolding(active?.holding ?? [], locale)}
             stats={[
               ...stats,
               {
@@ -325,9 +333,13 @@ export function CustomerDetail({
             <ul className="divide-y divide-border-subtle">
               {Array.from(strategies, ([id, row]) => {
                 const strategyId = strategyIds.get(id);
+                const { holding, tokenMint } = row;
                 return (
-                  <li key={id} className="flex flex-wrap justify-between gap-3 py-3 text-body">
-                    <span>
+                  <li key={id} className="flex items-center gap-2 py-3 text-body">
+                    {tokenMint ? (
+                      <TokenMark mint={tokenMint} size="xs" symbol={tokenSymbol(tokenMint)} />
+                    ) : null}
+                    <span className="min-w-0 flex-1">
                       {strategyId ? (
                         <DashboardIdentity target={{ kind: "strategy", id: strategyId }}>
                           {row.name}
@@ -337,7 +349,11 @@ export function CustomerDetail({
                       )}{" "}
                       · {t(`DashboardMarkets.customers.${row.state}`)}
                     </span>
-                    <span className="tabular-nums">{walletHoldings(row.holding, locale)}</span>
+                    <CustomerHoldingValue
+                      className="shrink-0"
+                      holding={holding}
+                      tokenMint={tokenMint}
+                    />
                   </li>
                 );
               })}

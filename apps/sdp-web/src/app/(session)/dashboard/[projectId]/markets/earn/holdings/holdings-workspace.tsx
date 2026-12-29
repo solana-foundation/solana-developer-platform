@@ -175,7 +175,7 @@ export function EarnHoldingsWorkspace({
           onOperationUpdated={onOperationUpdated}
           operations={operations}
           portfolioApy={portfolioApy}
-          positions={positions}
+          positions={listingUnread ? undefined : positions}
           positionsFailed={Boolean(positionsError)}
           positionsLoading={positionsLoading || listingUnread}
           balanceOf={balanceOf}

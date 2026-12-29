@@ -555,9 +555,9 @@ describe("Earn operation review", () => {
         },
       });
       render(<EarnOperationReview operation={finished} canAct />);
-      expect(screen.getByText(paid === null ? "amountUnknown" : "6.999 USDC")).toBeDefined();
-      expect(screen.queryByText("7.05 USDC")).toBeNull();
-      expect(screen.queryByText("7.00 USDC")).toBeNull();
+      expect(screen.getByText(paid === null ? "amountUnknown" : "$6.999 USDC")).toBeDefined();
+      expect(screen.queryByText("$7.05 USDC")).toBeNull();
+      expect(screen.queryByText("$7.00 USDC")).toBeNull();
     }
   );
 
@@ -570,7 +570,7 @@ describe("Earn operation review", () => {
     step.terms.description = "Review the atomic swap and deposit.";
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("amount")).toBeDefined();
-    expect(screen.getByText("24.80 USDC")).toBeDefined();
+    expect(screen.getByText("$24.80 USDC")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
     // No swap in the terms, no Swap row.
     expect(screen.queryByText("swapPair")).toBeNull();
@@ -587,7 +587,7 @@ describe("Earn operation review", () => {
       depositAmount: { mint: pyusd, value: "99.854556" },
     };
     render(<EarnOperationReview operation={step} canAct />);
-    expect(screen.getByText("100.00 USDC")).toBeDefined();
+    expect(screen.getByText("$100.00 USDC")).toBeDefined();
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
     expect(labels.slice(0, 3)).toEqual(["amount", "swap", "quotedRate"]);
     expect(screen.getByText("swapPair")).toBeDefined();
@@ -622,8 +622,8 @@ describe("Earn operation review", () => {
     expect(labels.indexOf("payoutSwap")).toBeGreaterThan(labels.indexOf("minimum"));
     expect(labels).toContain("payoutYouReceive");
     expect(screen.getByText("payoutSwapRoute")).toBeDefined();
-    expect(screen.getByText("9.938 USDT")).toBeDefined();
-    expect(screen.getByText("9.918 USDT")).toBeDefined();
+    expect(screen.getByText("$9.938 USDT")).toBeDefined();
+    expect(screen.getByText("$9.918 USDT")).toBeDefined();
     expect(screen.getByRole("button", { name: "confirmWithdrawal" })).toBeDefined();
   });
 

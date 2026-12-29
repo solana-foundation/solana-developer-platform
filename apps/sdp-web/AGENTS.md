@@ -64,8 +64,8 @@ at their deposit-token value through `useProjectValuedBalances` or `useWalletVal
 counts up whole, so Overview, Payments and Wallets show one figure and never a short one first. On
 devnet the API prices only well-known tokens, at their mainnet price (SOL is
 priced; a mint anyone created stays unpriced). Value a
-token by its market price or, for a well-known USD stablecoin, by its mint;
-never by its symbol, since anyone can mint a "USDC".
+token by its market price or, for a well-known USD stablecoin, by its mint
+(`isWellKnownUsdStableMint`); never by its symbol, since anyone can mint a "USDC".
 
 Use the shared `src/lib/date-format.ts` helpers for instant display and keep
 browser cache timestamps in explicitly named Unix-millisecond fields. See the

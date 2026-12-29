@@ -24,5 +24,10 @@ export const EARN_WIDE_ONLY_COLUMN = "hidden @2xl:table-cell";
  */
 export const EARN_TABLE_FRAME = "min-w-0 -mx-3";
 
-/** The borderless design-system table, laid out by its columns' fixed widths. */
-export const EARN_TABLE = "rounded-none border-0 [&_table]:table-fixed";
+/**
+ * The borderless design-system table, laid out by its columns' fixed widths. A phone sets them
+ * 16px apart, half the usual gap, so an amount in dollars, which has no space to wrap at, stays
+ * whole beside its row's action.
+ */
+export const EARN_TABLE =
+  "rounded-none border-0 @max-2xl:[--table-cell-padding-x:0.5rem] [&_table]:table-fixed";

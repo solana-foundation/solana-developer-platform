@@ -8,7 +8,7 @@ import { assertNever } from "@sdp/types/payments";
 import type { MessageKey } from "@/i18n/messages";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
-import { formatIntentAmount, formatReviewTokenQuantity, tokenSymbol } from "./earn-format";
+import { formatIntentAmount, formatTickerAmount, tokenSymbol } from "./earn-format";
 import {
   deliveredAmount,
   depositInputAmount,
@@ -152,7 +152,7 @@ export function earnStatusNote(
 function movedNote(operation: EarnMovement, { strategy, locale, t }: EarnOutcomeContext): string {
   const moved = deliveredAmount(operation) ?? depositInputAmount(operation);
   const amount = moved
-    ? formatReviewTokenQuantity(moved, locale)
+    ? formatTickerAmount(moved, locale)
     : formatIntentAmount(operation.intent, locale, t);
   return t(
     operation.kind === "earn.deposit"

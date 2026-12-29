@@ -56,7 +56,7 @@ import {
   pastedActivityWallet,
 } from "./earn-activity-wallets";
 import { type EarnFundingWallet, earnMovementWallet, movementSource } from "./earn-funding-wallets";
-import { type EarnMovementAmount, earnMovementAmount } from "./earn-movement-amount";
+import { earnMovementAmount } from "./earn-movement-amount";
 import {
   activityPageParam,
   EARN_MOVEMENTS_PAGE_SIZE,
@@ -78,7 +78,8 @@ import {
   movementTokenAmount,
   recordedMovementId,
 } from "./earn-movement-status";
-import { EarnRowIdentity } from "./earn-page-blocks";
+import { EarnRowAmount, EarnRowIdentity } from "./earn-page-blocks";
+import type { EarnAmountDisplay } from "./earn-row-amount";
 import { preloadEarnReviewWhenIdle } from "./earn-section-preload";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
@@ -107,7 +108,7 @@ interface EarnActivityRow {
   name: string | undefined;
   /** The strategy whose record the row opens once it has ended, when a shelf lists it. */
   record: { id: string; name: string } | undefined;
-  amount: EarnMovementAmount;
+  amount: EarnAmountDisplay;
   status: { label: string; tone: StatusTone };
   wallet: string;
   /** The wallet's page or its customer, where a read names either. */
@@ -373,25 +374,6 @@ function EarnActivityRowOpener({
 }
 
 /**
- * What a row moved, its note beneath. A number stays whole: one wider than a narrow column runs
- * into the gap on its left. A figure with no space in it, as dollars are, never wraps, or its sign
- * would sit alone.
- */
-function EarnActivityAmount({ amount }: { amount: EarnMovementAmount }) {
-  return (
-    <>
-      <span className={cn("flex justify-end", amount.figure.includes(" ") && "whitespace-normal")}>
-        {amount.figure}
-      </span>
-      {amount.note ? (
-        <span className="flex justify-end whitespace-pre-line text-tertiary">{amount.note}</span>
-      ) : null}
-      {amount.spokenNote ? <span className="sr-only">{amount.spokenNote}</span> : null}
-    </>
-  );
-}
-
-/**
  * One movement with its amount, status, wallet and start time in UTC.
  * The row opens the review or record selected by `earnRowTarget`.
  */
@@ -467,7 +449,7 @@ function EarnActivityRowView({
           "text-primary tabular-nums"
         )}
       >
-        <EarnActivityAmount amount={row.amount} />
+        <EarnRowAmount amount={row.amount} />
         {/* The status column drops out of a narrow list, so the word joins the amount there. */}
         <StatusText className="block whitespace-normal @2xl:hidden" tone={row.status.tone}>
           {row.status.label}
