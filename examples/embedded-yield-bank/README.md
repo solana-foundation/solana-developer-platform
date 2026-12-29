@@ -169,8 +169,9 @@ Then use **Move to checking** to test a withdrawal.
    detects Next.js automatically.
 3. Set the required variables from `.env.example` in the intended environment.
    Use a long random `DEMO_ACCESS_PASSWORD`.
-4. Set `SDP_API_BASE_URL` to an SDP endpoint reachable from Vercel. A loopback
-   URL such as `127.0.0.1` only works locally.
+4. Set `SDP_API_BASE_URL` to an https SDP endpoint reachable from Vercel. A
+   loopback URL such as `127.0.0.1` only works locally, and the demo refuses
+   plain-http remote origins: the API key travels to that origin.
 5. Deploy and authenticate with the configured Basic auth credentials.
 
 Keep the API key, wallet key, and optional fee-payer key limited to the Vercel
@@ -206,7 +207,7 @@ uncommitted changes ship too. Run the [validation](#validation) commands before 
 
 | Variable                     | Required | Purpose                                                                                                                                                                          |
 | ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                                                  |
+| `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; remote origins must be https (plain http is allowed only for `localhost`, `127.0.0.1` or `::1`).                                  |
 | `SDP_API_KEY`                | Yes      | Sandbox key with Earn Execute.                                                                                                                                                   |
 | `DEMO_ACCESS_USERNAME`       | No       | HTTP Basic username. Defaults to `northstar`.                                                                                                                                    |
 | `DEMO_ACCESS_PASSWORD`       | Yes      | HTTP Basic password protecting the page and all API routes.                                                                                                                      |

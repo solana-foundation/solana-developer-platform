@@ -4,8 +4,33 @@ import { getBase58Codec } from "@solana/codecs";
 import { createKeyPairSignerFromBytes, type KeyPairSigner } from "@solana/kit";
 import { z } from "zod";
 
-const configSchema = z.object({
-  SDP_API_BASE_URL: z.url().default("http://127.0.0.1:8787"),
+/** Hosts where plain http stays allowed, so the local stack keeps working. */
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * Whether an SDP origin is safe to send the project's API key to. The demo
+ * keeps its key out of the browser and holds it in this origin alone, so a
+ * remote origin must be https: over plain http anyone on the path reads the
+ * key and can swap the transaction bytes the server signs. Loopback http
+ * stays allowed for local development against the local stack.
+ */
+export function isSecureSdpApiOrigin(candidate: string): boolean {
+  try {
+    const url = new URL(candidate);
+    return url.protocol === "https:" || LOOPBACK_HOSTNAMES.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export const configSchema = z.object({
+  SDP_API_BASE_URL: z
+    .url()
+    .refine(
+      isSecureSdpApiOrigin,
+      "must be https (plain http is only allowed for localhost, 127.0.0.1 or ::1)"
+    )
+    .default("http://127.0.0.1:8787"),
   SDP_API_KEY: z.string().min(1, "SDP_API_KEY is required"),
   DEMO_WALLET_PRIVATE_KEY: z
     .string()
