@@ -322,11 +322,23 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Steakhouse USDCKamino · 6.2% APY500.00 USDC",
-      "Gauntlet USDCKamino · 5.0% APY250.00 USDC",
+      "Steakhouse USDCKamino · 6.2% APY$500.00 USDC",
+      "Gauntlet USDCKamino · 5.0% APY$250.00 USDC",
     ]);
+    expect(within(rows[0]).getByText("USDC").classList.contains("sr-only")).toBe(true);
     expect(hero.textContent).toContain("$500.00available");
     expect(hero.textContent).toContain("+$12.34est. earnings");
+  });
+
+  it("keeps a held token with no dollar price in its own units, as Strategies does", () => {
+    const tokenMint = requiredWellKnownMint("USDY", "mainnet-beta");
+    mocks.summary = summary({
+      balances: { positions: [position("yield", "vault_yield", { tokenMint, tokenValue: "12" })] },
+    });
+    renderOverview();
+    const row = within(within(heroSection()).getByRole("listitem"));
+    expect(row.getByText("12.00 USDY")).toBeDefined();
+    expect(row.getByText("No USD price")).toBeDefined();
   });
 
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {
@@ -441,14 +453,29 @@ describe("MarketsOverview", () => {
         .getAllByRole("cell")
         .slice(1)
         .map((cell) => cell.textContent);
-    // Status, the strategy (the status again under it on a phone), and the amount: signed only
-    // for a proven wallet transfer. The completed deposit has no settlement data.
+    // Status, the strategy (the status again under it on a phone), and the amount as Activity
+    // states it: signed only for a proven wallet transfer, its token spoken after the dollars.
+    // The completed deposit has no settlement data, so its dash says why aloud.
     expect(rows.map(cells)).toEqual([
-      ["Deposited", "Steakhouse USDCDeposited", "—"],
-      ["Deposit failed", "Gauntlet USDCDeposit failed", "150.00 USDC"],
-      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.99 USDC"],
-      ["Withdrawal pending", "Kamino gauntletWithdrawal pending", "All holdings"],
-      ["Depositing", "Steakhouse USDCDepositing", "50.00 USDC"],
+      ["Deposited", "Steakhouse USDCDeposited", "— Amount unavailable."],
+      ["Deposit failed", "Gauntlet USDCDeposit failed", "$150.00 USDC"],
+      ["Withdrawn", "Kamino steakhouseWithdrawn", "+$249.99 USDC"],
+      [
+        "Withdrawal pending",
+        "Kamino gauntletWithdrawal pending",
+        "Set when paidAll holdings requested",
+      ],
+      ["Depositing", "Steakhouse USDCDepositing", "$50.00 USDC"],
+    ]);
+    // Each link speaks for its whole row, the token and the line under the amount included.
+    expect(
+      rows.map((row) => within(row).getByRole("link").querySelector(".sr-only")?.textContent)
+    ).toEqual([
+      ", Deposited, Steakhouse USDC, — Amount unavailable.",
+      ", Deposit failed, Gauntlet USDC, $150.00 USDC",
+      ", Withdrawn, Kamino steakhouse, +$249.99 USDC",
+      ", Withdrawal pending, Kamino gauntlet, Set when paid, All holdings requested",
+      ", Depositing, Steakhouse USDC, $50.00 USDC",
     ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`

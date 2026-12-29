@@ -331,6 +331,17 @@ export const WELL_KNOWN_TOKEN_BY_MINT: ReadonlyMap<string, WellKnownTokenAtMint>
   })
 );
 
+/**
+ * Whether the catalogue names this mint a USD stablecoin, whose amounts count in dollars at face
+ * value. It goes by the mint alone, since anyone can mint a token called USDC.
+ *
+ * @param mint - The token's mint address.
+ * @returns Whether its amounts count in dollars.
+ */
+export function isWellKnownUsdStableMint(mint: string): boolean {
+  return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.isUsdStable === true;
+}
+
 export const CLUSTER_BY_SDP_ENVIRONMENT = {
   sandbox: "devnet",
   production: "mainnet-beta",

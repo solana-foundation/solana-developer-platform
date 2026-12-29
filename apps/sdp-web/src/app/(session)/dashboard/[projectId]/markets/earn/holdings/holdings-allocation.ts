@@ -7,7 +7,7 @@ import {
 } from "@sdp/solana/amount";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
-import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { isWellKnownUsdStableMint, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
   sumDecimalStrings,
@@ -18,6 +18,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import type { EarnPendingExit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import type { EarnUnit } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-unit";
 import {
   type EarnVaultTotal,
   totalEarnVaultHoldings,
@@ -204,15 +205,6 @@ export interface HoldingsAllocation {
  */
 function isUsdStableBalance(balance: HoldingsAllocationBalance): boolean {
   return isWellKnownUsdStableMint(balance.mint) || balance.usdPrice === 1;
-}
-
-/**
- * Whether the static catalogue names this mint a USD stablecoin. A position's value counts as
- * dollars only on that word: a position read carries no price, so the deployed total, the Markets
- * overview's held rows and its earned figure all value a deposit token by this one check.
- */
-export function isWellKnownUsdStableMint(mint: string): boolean {
-  return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.isUsdStable === true;
 }
 
 /**
@@ -511,24 +503,45 @@ function deployedVaultTotal(
     : { kind: "unread" };
 }
 
+/** The unit shared by a strategy's open holdings, across all wallets or within one. */
+export function strategyHoldingUnit(
+  open: readonly HoldingsAllocationPosition[]
+): EarnUnit | undefined {
+  const [first] = open;
+  if (!first) return undefined;
+  if (open.every(({ tokenMint }) => tokenMint === first.tokenMint)) {
+    return { mint: first.tokenMint };
+  }
+  return open.every(({ tokenMint }) => isWellKnownUsdStableMint(tokenMint)) ? "USD" : undefined;
+}
+
+/** How many open positions a strategy has, and what they are worth or why that isn't stated. */
+export type StrategyPositionValue = { readonly count: number } & (
+  | { readonly kind: "none" }
+  | { readonly kind: "known"; readonly value: string; readonly unit: EarnUnit }
+  /** Every balance was read, and a withdrawal's amount is known only once its provider pays. */
+  | { readonly kind: "awaitsPayout" }
+  /** A balance was not read, or the tokens held share no unit. */
+  | { readonly kind: "unread" }
+  /** A wallet holds its shares with no position behind them, or no read can say if one does. */
+  | { readonly kind: "unrecorded" }
+);
+
 /**
- * What one strategy holds across the open positions given, in its deposit token: the rule
- * Strategies' rows and the Markets overview's held rows share, so neither prints a figure the
- * other withholds. It is unknown while any position's value is (`totalEarnVaultHoldings`), which
- * `awaitsPayout` says when all it waits for is a withdrawal's payout, and withheld (`unrecorded`)
- * while a wallet holds the strategy's shares with no position behind them or the witness is
- * unavailable: the recorded sum is then a floor, and printing it would contradict the summary.
+ * What a strategy's open positions are worth, the one rule Strategies, the record and the Markets
+ * overview share. Only USD stablecoins can share a total across mints. Unrecorded shares withhold
+ * it: the recorded sum is then a floor, and printing it would contradict the summary.
  *
  * @param strategy - The strategy, with the share mint its positions issue when known.
  * @param positions - The positions read; only the strategy's open ones count.
  * @param unrecordedShareMints - The allocation's witness, undefined when unavailable.
- * @returns How many open positions it has, and their value when it can be stated.
+ * @returns How many open positions it has, and their value or why it can't be stated.
  */
 export function strategyPositionValue(
   strategy: { provider: string; providerReference: string; shareMint?: string },
   positions: readonly HoldingsStrategyPosition[] | undefined,
   unrecordedShareMints: ReadonlySet<string> | undefined
-): { count: number; unrecorded?: boolean; awaitsPayout?: boolean; value?: string } {
+): StrategyPositionValue {
   const active = (positions ?? []).filter(
     (position) =>
       isOpenVaultPosition(position) &&
@@ -543,21 +556,13 @@ export function strategyPositionValue(
   const unrecorded =
     unrecordedShareMints === undefined ||
     (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
-  if (unrecorded) return { count: active.length, unrecorded };
-  if (active.length === 0) return { count: 0 };
+  const count = active.length;
+  if (unrecorded) return { kind: "unrecorded", count };
+  if (count === 0) return { kind: "none", count };
   const total = totalEarnVaultHoldings(active);
-  switch (total.kind) {
-    case "known":
-      return { count: active.length, value: total.value };
-    case "awaitsPayout":
-      return { count: active.length, awaitsPayout: true };
-    case "unread":
-      return { count: active.length };
-    default: {
-      const exhaustive: never = total;
-      throw new Error(`Unhandled strategy total: ${JSON.stringify(exhaustive)}`);
-    }
-  }
+  if (total.kind !== "known") return { ...total, count };
+  const unit = strategyHoldingUnit(active);
+  return unit === undefined ? { kind: "unread", count } : { ...total, count, unit };
 }
 
 type OpenPositionsByPublicKey = Map<string, HoldingsAllocationPosition[]>;

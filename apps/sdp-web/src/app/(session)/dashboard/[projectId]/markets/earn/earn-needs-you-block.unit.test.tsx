@@ -204,7 +204,7 @@ describe("EarnNeedsYouBlock", () => {
     // is drawn at a time.
     expect(unpaidRow?.getAllByText("Withdrawal expired")).toHaveLength(2);
     expect(unpaidRow?.getByText("Steakhouse USDC")).toBeTruthy();
-    expect(unpaidRow?.getByText("200.00 USDC")).toBeTruthy();
+    expect(unpaidRow?.getByText("$200.00 USDC")).toBeTruthy();
     expect(unpaidRow?.getByText("Cancel to return your shares to On ramp demo.")).toBeTruthy();
     expect(unpaidRow?.getByText("83d").getAttribute("dateTime")).toBe("2026-09-12T10:12:00Z");
 
@@ -212,7 +212,7 @@ describe("EarnNeedsYouBlock", () => {
     expect(
       failedRow?.getByText("Treasury · The wallet was short of SOL for the fee.")
     ).toBeTruthy();
-    expect(failedRow?.getByText("400.00 USDC")).toBeTruthy();
+    expect(failedRow?.getByText("$400.00 USDC")).toBeTruthy();
     expect(failedRow?.getByText("22d")).toBeTruthy();
 
     expect(expiredRow?.getAllByText("Deposit expired")).toHaveLength(2);
@@ -222,7 +222,7 @@ describe("EarnNeedsYouBlock", () => {
 
     // A strategy off the shelf still names the movement.
     expect(unlistedRow?.getByText("Deposit")).toBeTruthy();
-    expect(unlistedRow?.getByText("150.00 USDC")).toBeTruthy();
+    expect(unlistedRow?.getByText("$150.00 USDC")).toBeTruthy();
     expect(unlistedRow?.getByText("12m")).toBeTruthy();
   });
 
@@ -251,10 +251,10 @@ describe("EarnNeedsYouBlock", () => {
     // A screen reader hears the count with the heading.
     const rows = within(block("Needs action 2 waiting")).getAllByRole("link");
     expect(rows[0]?.textContent).toBe(
-      "Steakhouse USDC200.00 USDCCancel to return your shares to On ramp demo.83d"
+      "Steakhouse USDC$200.00 USDCCancel to return your shares to On ramp demo.83d"
     );
     expect(rows[1]?.textContent).toBe(
-      "Steakhouse USDC400.00 USDCTreasury · The wallet was short of SOL for the fee.22d"
+      "Steakhouse USDC$400.00 USDCTreasury · The wallet was short of SOL for the fee.22d"
     );
   });
 

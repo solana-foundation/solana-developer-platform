@@ -163,13 +163,13 @@ describe("holdingsStrategyRows", () => {
     expect(held).toMatchObject({
       preview: false,
       held: true,
-      position: { count: 1, value: "125.25" },
+      position: { kind: "known", count: 1, value: "125.25" },
       providerLabel: "Kamino",
       searchText: "steakhouse usdc kamino",
       apy: "0.062",
       tvl: "12000000",
     });
-    expect(notHeld).toMatchObject({ held: false, position: { count: 0 } });
+    expect(notHeld).toMatchObject({ held: false, position: { kind: "none", count: 0 } });
     expect(fund).toMatchObject({ apy: undefined, tvl: undefined, providerLabel: "Veda" });
     expect(preview?.preview).toBe(true);
   });
@@ -177,13 +177,13 @@ describe("holdingsStrategyRows", () => {
   it("counts shares a wallet holds with no position behind them as held", () => {
     const [, allez] = rows({ positions: [], unrecordedShareMints: new Set(["share-allez"]) });
 
-    expect(allez).toMatchObject({ held: true, position: { count: 0, unrecorded: true } });
+    expect(allez).toMatchObject({ held: true, position: { kind: "unrecorded", count: 0 } });
   });
 
   it("cannot tell an empty row from a held one without the witness or the positions", () => {
     const [held, notHeld] = rows({ unrecordedShareMints: undefined });
-    // A recorded position is held whatever the witness says.
-    expect(held?.held).toBe(true);
+    // A recorded position is held whatever the witness says, with its value withheld.
+    expect(held).toMatchObject({ held: true, position: { kind: "unrecorded", count: 1 } });
     expect(notHeld?.held).toBeUndefined();
 
     for (const row of rows({ positions: undefined })) {
