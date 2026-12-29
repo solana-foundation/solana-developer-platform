@@ -327,7 +327,10 @@ nothing else, since Activity lists the same movements.
 In Details, Deployed's allocation and Liquidity's redemption schedule
 open in place, Last transaction links to the explorer on the strategy's
 cluster, and Terms links the provider's terms only where discovery verified
-them (`termsUrl`). Open to deposits and Active position need no explanation. Keep the reason
+them (`termsUrl`). Last transaction counts the withdrawal that closed a
+position: the positions read leaves a closed one out, so match a withdrawal with
+`isStrategyCustodyWithdrawal`, never by held positions alone.
+Open to deposits and Active position need no explanation. Keep the reason
 for a closed strategy and pending withdrawal amounts. Questions uses the deposit
 picker’s funding mints only where deposits are open. Describe a Jupiter swap
 conditionally because only the form knows the wallet and verified routes.
