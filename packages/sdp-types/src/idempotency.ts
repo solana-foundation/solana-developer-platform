@@ -58,8 +58,17 @@ export function isIdempotencyKeyOutcomeUnknown(status: number, code: string | nu
   return status === 409 && code === "IDEMPOTENCY_KEY_OUTCOME_UNKNOWN";
 }
 
-function isAsciiDigit(character: string | undefined): boolean {
-  return character !== undefined && character >= "0" && character <= "9";
+/**
+ * Whether `s[index]` is an ASCII digit (`"0"` to `"9"`); false past the end.
+ * Index-based so the bounds are explicit, which keeps the function inside the
+ * formally verified fragment (see VERIFICATION.md).
+ */
+//@ pure
+function isAsciiDigitAt(s: string, index: number): boolean {
+  //@ verify
+  //@ requires 0 <= index
+  //@ ensures \result === (index < s.length && s.charCodeAt(index) >= 48 && s.charCodeAt(index) <= 57)
+  return index < s.length && s.charCodeAt(index) >= 48 && s.charCodeAt(index) <= 57;
 }
 
 /**
@@ -68,20 +77,80 @@ function isAsciiDigit(character: string | undefined): boolean {
  * `"1.0"`, `"01"` and `"1"` are one amount. The API's Idempotency-Key
  * fingerprints and the dashboard's browser keys both spell amounts with it, so
  * one intent gets one key on either side.
+ *
+ * Formally verified (see VERIFICATION.md): the function is a projection onto a
+ * canonical form. Its output is always canonical
+ * (`isCanonicalDecimalSpelling`), a canonical spelling is returned unchanged,
+ * and so re-normalizing is the identity:
+ * `normalizeDecimalString(normalizeDecimalString(s)) === normalizeDecimalString(s)`
+ * for every string, whatever it holds.
  */
+//@ pure
 export function normalizeDecimalString(value: string): string {
-  const [integer = "0", fraction = ""] = value.split(".");
+  //@ verify
+  //@ contract Projects a decimal spelling onto its canonical form: the result is a fixed point of this function, and for well-formed decimal strings it spells the same amount.
+  //@ ensures isCanonicalDecimalSpelling(\result)
+  const point = value.indexOf(".");
+  // The parts `value.split(".")` yields: the run before the first dot, and the
+  // run between the first and second dot (a third segment or an empty run cut
+  // short by a second dot both drop out below, as split's second element does).
+  const integer = point === -1 ? value : value.slice(0, point);
+  const second = point === -1 ? -1 : value.indexOf(".", point + 1);
+  const fraction =
+    point === -1 ? "" : second === -1 ? value.slice(point + 1) : value.slice(point + 1, second);
   // Index scans, not regular expressions: linear in the input whatever it holds.
   let start = 0;
   // A leading zero goes only while a digit follows it, so "0" and "0x" keep theirs.
-  while (integer[start] === "0" && isAsciiDigit(integer[start + 1])) start += 1;
+  while (start < integer.length && integer[start] === "0" && isAsciiDigitAt(integer, start + 1)) {
+    //@ invariant 0 <= start && start <= integer.length
+    //@ decreases integer.length - start
+    start += 1;
+  }
   let end = fraction.length;
-  while (end > 0 && fraction[end - 1] === "0") end -= 1;
+  while (end > 0 && fraction[end - 1] === "0") {
+    //@ invariant 0 <= end && end <= fraction.length
+    //@ decreases end
+    end -= 1;
+  }
   const normalizedInteger = integer.slice(start) || "0";
   const normalizedFraction = fraction.slice(0, end);
   return normalizedFraction === ""
     ? normalizedInteger
     : `${normalizedInteger}.${normalizedFraction}`;
+}
+
+/**
+ * Whether {@link normalizeDecimalString} already holds `value` fixed: its
+ * output is always canonical, and this is the test that decides it. The
+ * verifier's two lemmas (in `idempotency.dfy`) connect the two directions:
+ * canonical spellings are returned unchanged, so the predicate characterizes
+ * the function's fixed points exactly. Exported for the property tests and for
+ * callers that want to check a stored spelling without normalizing it.
+ */
+//@ pure
+export function isCanonicalDecimalSpelling(value: string): boolean {
+  //@ verify
+  //@ contract Decides whether value is already a canonical decimal spelling, the form normalizeDecimalString leaves.
+  const point = value.indexOf(".");
+  if (point === -1) {
+    // No dot: fixed exactly when the integer part stands on its own - nonempty
+    // (the empty part would come back as "0") and its head is not a leading
+    // zero followed by another digit.
+    return value.length >= 1 && !(value.charCodeAt(0) === 48 && isAsciiDigitAt(value, 1));
+  }
+  const second = value.indexOf(".", point + 1);
+  const integer = value.slice(0, point);
+  const fraction = second === -1 ? value.slice(point + 1) : value.slice(point + 1, second);
+  // The head may not be a strippable leading zero; the tail may not be a
+  // strippable trailing zero; and the value must be exactly its own parts,
+  // which rules out a third dot segment ("1.2.3" normalizes to "1.2") and a
+  // bare point ("1." and ".5" normalize to "1" and "0.5").
+  return (
+    integer.length >= 1 &&
+    !(integer.charCodeAt(0) === 48 && isAsciiDigitAt(integer, 1)) &&
+    (fraction === "" || fraction.charCodeAt(fraction.length - 1) !== 48) &&
+    value === (fraction === "" ? integer : `${integer}.${fraction}`)
+  );
 }
 
 /** A JSON value as `JSON.parse` returns it. */
