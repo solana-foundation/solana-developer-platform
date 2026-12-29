@@ -277,6 +277,39 @@ describe("fetchEarnVaultPositions", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includeSummary=true");
   });
 
+  it("refuses a page whose positions fail the client boundary schema", async () => {
+    // A malformed row (here, a position with no source) must fail the whole
+    // read: a partial portfolio can hide money, and an unvalidated row could
+    // name an unverified mint, wallet identity or amount on a money surface.
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        data: {
+          positions: [
+            {
+              id: "vault_1",
+              provider: "kamino",
+              providerReference: "vault_1-ref",
+              label: "vault_1",
+              tokenMint: USDC,
+              shareMint: "share-mint",
+              createdAt: TIMESTAMP,
+              closedAt: null,
+              costBasis: null,
+              costBasisKnown: true,
+              earned: null,
+              feeSponsored: false,
+            },
+          ],
+          hasMore: false,
+          nextCursor: null,
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchEarnVaultPositions()).rejects.toThrow("Invalid vault positions response");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("requires the API to acknowledge every confirmed movement on the balance read", async () => {
     const data = { positions: [vaultPosition("vault_1")], hasMore: false, nextCursor: null };
     const fetchMock = vi

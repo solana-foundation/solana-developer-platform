@@ -70,9 +70,14 @@ function stubPositionReads() {
           answer: (status = 200, holdings = [position]) => {
             const page = {
               positions: holdings.map((holding) => ({
+                // The ledger figures the wire always carries on this read
+                // (`EarnCustodyPosition`), which the boundary schema requires.
+                // Defaults: a fixture's own figures win.
+                costBasisKnown: true,
+                costBasis: null,
+                earned: null,
                 ...holding,
                 source: { walletId: holding.custodyWalletId },
-                costBasisKnown: true,
               })),
               hasMore: false,
               nextCursor: null,
