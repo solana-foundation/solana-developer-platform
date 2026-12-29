@@ -169,6 +169,11 @@ function row(label: string): string | null | undefined {
   return screen.getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
 }
 
+/** The summary's figure, a current one that no period changes. */
+function walletHoldings() {
+  return screen.getByRole("heading", { name: "Wallet holdings" }).nextElementSibling?.textContent;
+}
+
 /** The Deposits row's amounts, one per line. */
 function lines() {
   const amounts = screen.getByText("Deposits", { selector: "dt" }).nextElementSibling;
@@ -205,16 +210,16 @@ describe("Customers period totals", () => {
     );
     await renderCustomers();
 
-    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    await waitFor(() => expect(row("Deposits")).toBe("$1,250.50"));
     expect(read).toHaveBeenCalledExactlyOnceWith({ from: "2026-11-23", to: undefined });
     expect(screen.getByRole("radio", { name: "Last 30 days" })).toHaveProperty("checked", true);
     expect(field("From").value).toBe("Nov 23, 2026");
     expect(field("To").value).toBe("Dec 22, 2026");
-    expect(row("Withdrawals")).toBe("0.000001 USDC");
+    expect(row("Withdrawals")).toBe("<$0.01");
     expect(row("Paid by customers")).toBe("0.000125 SOL + 0.00001 SOL quoted");
     // A payer with only quotes shows no actual amount, not a zero one.
     expect(row("Paid by your fee payer")).toBe("0.000005 SOL quoted");
-    expect(row("Paid by SDP")).toBe("0 SOL");
+    expect(row("Paid by SDP")).toBe("0.00 SOL");
   });
 
   it("keeps the picked period in the URL and leaves the positions alone", async () => {
@@ -263,18 +268,18 @@ describe("Customers period totals", () => {
 
   it("shows no figure of the last period while the next one loads", async () => {
     await renderCustomers();
-    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    await waitFor(() => expect(row("Deposits")).toBe("$1,250.50"));
     const next = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(next.promise);
     pick("All time");
     expect(row("Deposits")).toBe("");
     expect(row("Paid by SDP")).toBe("");
     // The holdings above keep their figures.
-    expect(screen.getByText("$40.00")).toBeTruthy();
+    expect(walletHoldings()).toBe("$40.00");
     next.resolve(
       totals({ totalsByToken: [{ tokenMint: USDC, deposits: "9000", withdrawals: "0" }] })
     );
-    await waitFor(() => expect(row("Deposits")).toBe("9,000.00 USDC"));
+    await waitFor(() => expect(row("Deposits")).toBe("$9,000.00"));
   });
 
   it("keeps each deposit token on its own line, before and after the read", async () => {
@@ -291,7 +296,7 @@ describe("Customers period totals", () => {
         ],
       })
     );
-    await waitFor(() => expect(lines()).toEqual(["2.00 SOL", "5.00 USDC"]));
+    await waitFor(() => expect(lines()).toEqual(["$5.00", "2.00 SOL"]));
   });
 
   it("keeps the failure visible until the retry succeeds", async () => {
@@ -300,7 +305,7 @@ describe("Customers period totals", () => {
     expect(await screen.findByText("Couldn’t load these totals.")).toBeTruthy();
     expect(row("Deposits")).toBe("—");
     expect(row("Paid by customers")).toBe("—");
-    expect(screen.getByText("$40.00")).toBeTruthy();
+    expect(walletHoldings()).toBe("$40.00");
     const retry = Promise.withResolvers<CustomerTotals>();
     read.mockReturnValue(retry.promise);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -311,20 +316,20 @@ describe("Customers period totals", () => {
     expect(screen.getByText("Couldn’t load these totals.")).toBeTruthy();
     expect(row("Deposits")).toBe("—");
     retry.resolve(totals());
-    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    await waitFor(() => expect(row("Deposits")).toBe("$1,250.50"));
     expect(screen.queryByText("Couldn’t load these totals.")).toBeNull();
   });
 
   it("re-reads the period from the tab's refresh and says when that failed", async () => {
     await renderCustomers();
-    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    await waitFor(() => expect(row("Deposits")).toBe("$1,250.50"));
     read.mockRejectedValue(new Error("unavailable"));
     fireEvent.click(within(tabRow).getByRole("button", { name: "Read customer positions again" }));
     expect(
       await screen.findByText(/Couldn’t refresh these totals\. They may be out of date\./)
     ).toBeTruthy();
     expect(read).toHaveBeenCalledTimes(2);
-    expect(row("Deposits")).toBe("1,250.50 USDC");
+    expect(row("Deposits")).toBe("$1,250.50");
   });
 
   it("explains how a fee can still count with no tracked settlements", async () => {
@@ -343,8 +348,8 @@ describe("Customers period totals", () => {
     expect(
       screen.getByRole("button", { name: /withdrawals from untracked positions/ })
     ).toBeTruthy();
-    expect(row("Deposits")).toBe("0.00 USDC");
-    expect(row("Withdrawals")).toBe("0.00 USDC");
+    expect(row("Deposits")).toBe("$0.00");
+    expect(row("Withdrawals")).toBe("$0.00");
     expect(row("Paid by customers")).toBe("0.000006 SOL");
   });
 
@@ -367,10 +372,10 @@ describe("Customers period totals", () => {
 
   it("counts every customer wallet whatever the wallet filter shows", async () => {
     await renderCustomers();
-    await waitFor(() => expect(row("Deposits")).toBe("1,250.50 USDC"));
+    await waitFor(() => expect(row("Deposits")).toBe("$1,250.50"));
     pick("Closed");
     expect(screen.getByText("No wallets in this view")).toBeTruthy();
-    expect(row("Deposits")).toBe("1,250.50 USDC");
+    expect(row("Deposits")).toBe("$1,250.50");
     for (const [query] of read.mock.calls) {
       expect(query).toEqual({ from: "2026-11-23", to: undefined });
     }
@@ -390,7 +395,7 @@ describe("Customers period totals", () => {
     await renderCustomers();
     expect(lines()).toEqual([""]);
     first.resolve(totals({ totalsByToken: [] }));
-    await waitFor(() => expect(lines()).toEqual(["0.00"]));
+    await waitFor(() => expect(lines()).toEqual(["$0.00"]));
     expect(note()).toBe(
       "No deposits or withdrawals settled for tracked positions in this period. Activity outside SDP isn’t included."
     );
@@ -429,8 +434,8 @@ describe("Customers period totals", () => {
       );
       await renderCustomers(search);
       expect(screen.getByText(message)).toBeTruthy();
-      await waitFor(() => expect(row("Paid by your fee payer")).toBe("0 SOL"));
-      expect(row("Deposits")).toBe("0.00");
+      await waitFor(() => expect(row("Paid by your fee payer")).toBe("0.00 SOL"));
+      expect(row("Deposits")).toBe("$0.00");
       pick("All time");
       await waitFor(() => expect(row("Paid by your fee payer")).toBe("0.000005 SOL"));
     });

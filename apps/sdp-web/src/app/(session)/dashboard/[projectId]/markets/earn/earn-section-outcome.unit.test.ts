@@ -97,7 +97,7 @@ describe("a deposit's outcome", () => {
   const depositing: EarnSectionOutcome = {
     tone: "pending",
     title: word("depositing"),
-    note: into("250.00 USDC"),
+    note: into("$250.00 USDC"),
   };
   const deposited = (note: string): EarnSectionOutcome => ({
     tone: "landed",
@@ -126,7 +126,7 @@ describe("a deposit's outcome", () => {
     {
       name: "a swap in flight names what was paid",
       operation: deposit({ terms: SWAP_TERMS }),
-      expected: { ...depositing, note: into("251.00 PYUSD") },
+      expected: { ...depositing, note: into("$251.00 PYUSD") },
     },
     {
       name: "being cancelled before it was sent",
@@ -140,7 +140,7 @@ describe("a deposit's outcome", () => {
         terms: SWAP_TERMS,
         result: result({ settledAmount: SETTLED, settlementOutcome: "delivered" }),
       }),
-      expected: deposited(into("249.90 USDC")),
+      expected: deposited(into("$249.90 USDC")),
     },
     {
       name: "landed with a settled amount but no delivery claims no amount",
@@ -309,7 +309,7 @@ describe("a withdrawal's outcome", () => {
   const withdrawing: EarnSectionOutcome = {
     tone: "pending",
     title: word("withdrawing"),
-    note: from("25.00 USDC"),
+    note: from("$25.00 USDC"),
   };
   /** Its provider has it, so its toast is done. */
   const pending = (note: string): EarnSectionOutcome => ({
@@ -372,7 +372,7 @@ describe("a withdrawal's outcome", () => {
     {
       name: "landed names the amount SDP proved delivered",
       operation: withdrawal(routed(QUEUE), { status: "completed", result: DELIVERED }),
-      expected: withdrawn(from("24.90 USDC")),
+      expected: withdrawn(from("$24.90 USDC")),
     },
     {
       name: "a payout withdrawal names what the swap delivered, not the deposit token",
@@ -380,7 +380,7 @@ describe("a withdrawal's outcome", () => {
         status: "completed",
         result: { ...DELIVERED, settledPayout: { mint: USDT, value: "24.88" } },
       }),
-      expected: withdrawn(from("24.88 USDT")),
+      expected: withdrawn(from("$24.88 USDT")),
     },
     {
       name: "a payout withdrawal whose swap delivery is unknown claims no amount",
@@ -399,7 +399,7 @@ describe("a withdrawal's outcome", () => {
         },
         result: DELIVERED,
       }),
-      expected: withdrawn(from("24.90 USDC")),
+      expected: withdrawn(from("$24.90 USDC")),
     },
     {
       name: "landed with a settled amount but no delivery claims no amount",
@@ -421,13 +421,13 @@ describe("a withdrawal's outcome", () => {
     {
       name: "a route with no stated wait names what was asked",
       operation: withdrawal(routed(ORDER), { status: "settling" }),
-      expected: pending(from("25.00 USDC")),
+      expected: pending(from("$25.00 USDC")),
     },
     {
       // Never "Withdrawing" for money the provider may hold for days.
       name: "no route on record reads as one the provider pays later",
       operation: withdrawal(NO_TERMS, { status: "settling" }),
-      expected: pending(from("25.00 USDC")),
+      expected: pending(from("$25.00 USDC")),
     },
     {
       name: "a request not yet dated dates payment by the route's wait",
@@ -455,7 +455,7 @@ describe("a withdrawal's outcome", () => {
         status: "settling",
         error: { code: "PROVIDER_SETTLEMENT_MISMATCH", message: "Settlement needs investigation." },
       }),
-      expected: { ...pending(from("25.00 USDC")), tone: "pending" },
+      expected: { ...pending(from("$25.00 USDC")), tone: "pending" },
     },
     // Cancelled before it was sent.
     {
@@ -529,7 +529,7 @@ describe("a withdrawal's outcome", () => {
     ...(["closed_or_unknown", "fulfilled", "cancelled", "failed"] as const).map(
       (status): [OperationWithdrawalRequest["status"], EarnSectionOutcome] => [
         status,
-        { tone: "recorded", title: word("checkingOutcome"), note: from("25.00 USDC") },
+        { tone: "recorded", title: word("checkingOutcome"), note: from("$25.00 USDC") },
       ]
     ),
   ])("reads a request recorded as %s", (status, expected) => {

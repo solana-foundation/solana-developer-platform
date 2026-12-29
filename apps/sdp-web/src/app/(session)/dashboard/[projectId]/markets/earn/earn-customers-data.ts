@@ -1,19 +1,21 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
+import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { knownWireDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
-import { formatProviderAmount, formatTickerAmount } from "./earn-format";
+import { formatEarnAmounts } from "./earn-format";
+import { type EarnAmountContext, type EarnAmountDisplay, earnRowAmount } from "./earn-row-amount";
 import { earnStrategyReferenceKey } from "./earn-strategy";
+import { type EarnUnitTotal, sumByUnit } from "./earn-unit";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
-import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 
-/** One mint's part of what a row holds. */
+/** Part of what a row holds, in its deposit token. */
 export interface CustomerAmount {
-  tokenMint: string;
+  mint: string;
   value: string;
 }
 
 /**
- * What a row holds, one amount per mint, or undefined while a position in it could not be read:
- * a total never counts a missing value as zero.
+ * The amounts a row holds, or undefined while a position in it could not be read: a total never
+ * counts a missing value as zero.
  */
 export type CustomerHolding = readonly CustomerAmount[] | undefined;
 
@@ -58,39 +60,24 @@ export interface CustomerStrategyRow {
 
 type StrategyTotal = EarnCorePositionSummary["totalsByStrategy"][number];
 
-/** Adds holdings mint by mint; one unread part withholds the whole sum. */
-function addHoldings(holdings: readonly CustomerHolding[]): CustomerHolding {
-  const valuesByMint = new Map<string, string[]>();
-  for (const holding of holdings) {
-    if (holding === undefined) return undefined;
-    for (const { tokenMint, value } of holding) {
-      const values = valuesByMint.get(tokenMint);
-      if (values) values.push(value);
-      else valuesByMint.set(tokenMint, [value]);
-    }
-  }
-  const amounts: CustomerAmount[] = [];
-  for (const [tokenMint, values] of valuesByMint) {
-    const value = sumDecimalStrings(values);
-    if (value === undefined) return undefined;
-    amounts.push({ tokenMint, value });
-  }
-  return amounts;
+/** Several holdings as one; one unread part withholds the whole. */
+function joinHoldings(holdings: readonly CustomerHolding[]): CustomerHolding {
+  return holdings.every((holding) => holding !== undefined) ? holdings.flat() : undefined;
 }
 
 /** A row's amounts in the mints `inPart` picks, added at face value; none while it is unread. */
 function partValue(
   holding: CustomerHolding,
-  inPart: (tokenMint: string) => boolean
+  inPart: (mint: string) => boolean
 ): string | undefined {
   if (holding === undefined) return undefined;
-  const values = holding.filter(({ tokenMint }) => inPart(tokenMint)).map(({ value }) => value);
+  const values = holding.filter(({ mint }) => inPart(mint)).map(({ value }) => value);
   // An empty sum would read as unread, where holding none of them is zero.
   return values.length === 0 ? "0" : sumDecimalStrings(values);
 }
 
-function isOtherCurrency(tokenMint: string): boolean {
-  return !isWellKnownUsdStableMint(tokenMint);
+function isOtherCurrency(mint: string): boolean {
+  return !isWellKnownUsdStableMint(mint);
 }
 
 /**
@@ -126,7 +113,7 @@ function totalsHolding(totals: EarnCorePositionSummary["totalsByToken"]): Custom
     const value =
       total.unavailablePositionCount > 0 ? undefined : knownWireDecimal(total.tokenValue);
     if (value === undefined) return undefined;
-    amounts.push({ tokenMint: total.tokenMint, value });
+    amounts.push({ mint: total.tokenMint, value });
   }
   return amounts;
 }
@@ -160,7 +147,7 @@ function strategyWallets(strategy: StrategyTotal, id: string): CustomerWalletRow
   for (const address of strategy.ownerAddresses ?? []) holdingsByAddress.set(address, []);
   for (const position of strategy.positions ?? []) {
     const value = knownWireDecimal(earnVaultHoldingValue(position));
-    const holding = value === undefined ? undefined : [{ tokenMint: position.tokenMint, value }];
+    const holding = value === undefined ? undefined : [{ mint: position.tokenMint, value }];
     const holdings = holdingsByAddress.get(position.ownerAddress);
     if (holdings) holdings.push(holding);
     else holdingsByAddress.set(position.ownerAddress, [holding]);
@@ -173,7 +160,7 @@ function strategyWallets(strategy: StrategyTotal, id: string): CustomerWalletRow
         address,
         strategies: [{ id, name: strategy.label }],
         positionCount: complete ? holdings.length : undefined,
-        holding: complete && holdings.length > 0 ? addHoldings(holdings) : undefined,
+        holding: complete && holdings.length > 0 ? joinHoldings(holdings) : undefined,
       })
     ),
     byAddress
@@ -198,7 +185,7 @@ function combineWallets([address, scopes]: [string, CustomerWalletRow[]]): Custo
     reference: first?.reference,
     strategies: largestFirst(scopes, () => 0).flatMap((scope) => scope.strategies),
     positionCount: countWalletPositions(scopes),
-    holding: addHoldings(scopes.map((scope) => scope.holding)),
+    holding: joinHoldings(scopes.map((scope) => scope.holding)),
   };
 }
 
@@ -248,69 +235,39 @@ export function buildCustomersPortfolio(summary: EarnCorePositionSummary) {
 }
 
 /**
- * Customer records preserve the full token balance, including sub-cent amounts.
- *
- * @param amount - The mint and its decimal amount.
- * @param locale - The viewer's locale.
- * @param bare - Leave the ticker off, where the row above already names it.
- * @returns The amount as it reads.
- */
-export function formatCustomerAmount(
-  { tokenMint, value }: CustomerAmount,
-  locale: string,
-  bare = false
-): string {
-  return formatTickerAmount(value, tokenMint, locale, bare);
-}
-
-/** What sits between a holding's amounts as it reads. */
-export const CUSTOMER_HOLDING_SEPARATOR = ", ";
-
-/** One amount of a holding as it reads, keyed by its mint. */
-export interface CustomerHoldingPart {
-  key: string;
-  text: string;
-}
-
-/**
- * A holding as it reads, amount by amount: each mint's, or "0.00" alone when it holds nothing.
- * Amounts in `bareMint` leave the ticker off.
+ * A holding as it reads: its dollars, then what it holds in each other token.
  *
  * @param holding - What the row holds.
  * @param locale - The viewer's locale.
- * @param bareMint - The mint the row above already names.
- * @returns Each amount as it reads, in the holding's order.
+ * @returns The holding as it reads. Holding nothing is $0.00.
  */
-export function customerHoldingParts(
+export function formatCustomerHolding(holding: readonly CustomerAmount[], locale: string): string {
+  const nothing: EarnUnitTotal = { unit: "USD", value: "0" };
+  return formatEarnAmounts(holding.length > 0 ? sumByUnit(holding) : [nothing], locale);
+}
+
+/**
+ * A row's holding as Earn's rows state an amount: by `earnRowAmount` for a row in one strategy that
+ * holds one token, else as `formatCustomerHolding` writes it.
+ *
+ * @param holding - What the row holds.
+ * @param context - The strategy's token, which the row's mark shows, for a row in one strategy; the
+ *   viewer's locale and the translator.
+ * @returns The holding as it reads. Holding nothing is zero of the strategy's token.
+ */
+export function customerHoldingAmount(
   holding: readonly CustomerAmount[],
-  locale: string,
-  bareMint?: string
-): readonly CustomerHoldingPart[] {
-  if (holding.length === 0) {
-    return [{ key: "none", text: formatProviderAmount("0", locale, undefined, 2, 2) }];
+  context: EarnAmountContext
+): EarnAmountDisplay {
+  const { locale, markMint } = context;
+  if (markMint !== undefined) {
+    const [mint = markMint, ...others] = new Set(holding.map((amount) => amount.mint));
+    if (others.length === 0) {
+      const value = partValue(holding, () => true);
+      return earnRowAmount(value, { mint }, context);
+    }
   }
-  return holding.map((amount) => ({
-    key: amount.tokenMint,
-    text: formatCustomerAmount(amount, locale, amount.tokenMint === bareMint),
-  }));
-}
-
-/**
- * A holding as it reads: each mint's amount, joined. Amounts in `bareMint` leave the ticker off.
- *
- * @param holding - What the row holds.
- * @param locale - The viewer's locale.
- * @param bareMint - The mint the row above already names.
- * @returns The holding as it reads, "0.00" when it holds nothing.
- */
-export function formatCustomerHolding(
-  holding: readonly CustomerAmount[],
-  locale: string,
-  bareMint?: string
-): string {
-  return customerHoldingParts(holding, locale, bareMint)
-    .map(({ text }) => text)
-    .join(CUSTOMER_HOLDING_SEPARATOR);
+  return { figure: formatCustomerHolding(holding, locale) };
 }
 
 export type CustomerView = "active" | "closed" | "all";
