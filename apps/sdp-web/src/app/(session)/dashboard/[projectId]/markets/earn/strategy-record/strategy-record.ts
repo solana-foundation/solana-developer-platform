@@ -689,8 +689,9 @@ export interface StrategyRecordTransaction {
 
 /**
  * The newest movement with a signature in the strategy from a custody wallet: a deposit into it,
- * or a withdrawal out of a position it holds. The feed lists newest first, but a history page a
- * reader loaded can sit anywhere in it, so the newest is picked by date.
+ * or a withdrawal out of it, the one that closed the position included. The feed lists newest
+ * first, but a history page a reader loaded can sit anywhere in it, so the newest is picked by
+ * date.
  *
  * @param operations - The shared feed, with any history read beside it.
  * @param strategy - The record's strategy.
@@ -710,7 +711,7 @@ export function strategyRecordLastTransaction(
     const ours =
       intent.kind === "earn.deposit"
         ? intent.strategyId === strategy.id && "walletId" in intent.source
-        : earnWithdrawalPositionIds(operation).some((id) => positionIds.has(id));
+        : isStrategyCustodyWithdrawal(operation, strategy, positionIds);
     if (!ours) continue;
     if (latest === undefined || Date.parse(operation.createdAt) > Date.parse(latest.at)) {
       latest = { signature, at: operation.createdAt };

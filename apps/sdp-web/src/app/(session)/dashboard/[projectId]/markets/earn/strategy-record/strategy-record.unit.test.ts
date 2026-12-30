@@ -955,6 +955,55 @@ describe("strategyRecordLastTransaction", () => {
     expect(last).toEqual({ signature: "sig-withdraw", at: "2026-09-19T22:41:00Z" });
     expect(strategyRecordLastTransaction(undefined, strategy(), new Set())).toBeUndefined();
   });
+
+  it("counts the withdrawal that closed the position, which the read no longer holds", () => {
+    const closing = (id: string, createdAt: string, strategyId: string, source: OperationSource) =>
+      withdrawal({
+        id,
+        createdAt,
+        status: "completed",
+        result: {
+          positionId: "position-1",
+          strategyId,
+          signature: `sig-${id}`,
+          source,
+          settledAmount: { mint: USDC, value: "1" },
+          settlementOutcome: "delivered",
+        },
+      });
+    const custody = { walletId: "wallet-1" };
+    const last = strategyRecordLastTransaction(
+      [
+        closing("customer", "2026-12-18T00:00:00Z", "strategy-steakhouse", {
+          ownerAddress: "owner",
+        }),
+        closing("other-strategy", "2026-12-17T00:00:00Z", "strategy-other", custody),
+        closing("closed", "2026-12-16T02:12:47Z", "strategy-steakhouse", custody),
+        testEarnOperation({
+          id: "failed-deposit",
+          createdAt: "2026-12-14T18:14:12Z",
+          status: "failed",
+          intent: {
+            kind: "earn.deposit",
+            strategyId: "strategy-steakhouse",
+            source: custody,
+            amount: { mint: USDC, value: "1" },
+          },
+          result: {
+            positionId: "position-1",
+            strategyId: "strategy-steakhouse",
+            signature: "sig-failed-deposit",
+            source: custody,
+            settledAmount: null,
+            settlementOutcome: null,
+          },
+        }),
+      ],
+      strategy(),
+      new Set()
+    );
+    expect(last).toEqual({ signature: "sig-closed", at: "2026-12-16T02:12:47Z" });
+  });
 });
 
 describe("strategyRecordFacts", () => {
