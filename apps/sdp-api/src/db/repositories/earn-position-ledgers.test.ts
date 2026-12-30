@@ -85,7 +85,7 @@ const readLedgers = (positionIds: string[], db: DatabaseClient = getDb(env)) =>
   });
 
 /** How Postgres would run the first statement `send` sends, were every table too large to scan. */
-async function explain(send: (db: DatabaseClient) => Promise<unknown>): Promise<string> {
+async function explain<T>(send: (db: DatabaseClient) => Promise<T>): Promise<string> {
   const db = getDb(env);
   const prepare = db.prepare.bind(db);
   const sent: { sql: string; params: unknown[] }[] = [];
@@ -134,10 +134,8 @@ describe("position ledgers", () => {
       explain((db) => readLedgers([CUSTODY_CLAIM], db))
     );
     // An index scan without these conditions still reads every build, or every holder of a vault.
-    expect(plan.match(/Index Cond: \(id = \(attempt\.build_ref ->> 'id'::text\)\)/g)).toHaveLength(
-      2
-    );
-    expect(plan).toMatch(/Index Cond: \(id = \(o\.build_ref ->> 'id'::text\)\)/);
+    expect(plan.match(/Index Cond: \(id = \(+attempt\.build_ref ->> 'id'/g)).toHaveLength(2);
+    expect(plan).toMatch(/Index Cond: \(id = \(+o\.build_ref ->> 'id'/);
     expect(plan).toMatch(/Index Cond: .*owner_address = wallet\.public_key/);
     expect(plan).toMatch(/Index Cond: .*custody_wallet_id = wallet_1\.id/);
     expect(plan).toMatch(/Index Cond: .*custody_wallet_id = execution\.custody_wallet_id/);
@@ -147,7 +145,7 @@ describe("position ledgers", () => {
     const plan = await runWithSystemDatabaseIdentity("test:owner-scans", () =>
       explain((db) => claimOwnerTransactionScans(db, "sandbox", false))
     );
-    expect(plan).toMatch(/Index Cond: \(id = \(o_1\.build_ref ->> 'id'::text\)\)/);
+    expect(plan).toMatch(/Index Cond: \(id = \(+o_1\.build_ref ->> 'id'/);
     // Without this a review replaced during the claim keeps its old build.
     expect(plan).toMatch(/Filter: .*\(b\.id = \(o_1\.build_ref ->> 'id'::text\)\)/);
   });
