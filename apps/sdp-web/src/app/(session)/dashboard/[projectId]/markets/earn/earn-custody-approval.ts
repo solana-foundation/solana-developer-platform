@@ -4,6 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTimeWithZone } from "@/lib/date-format";
+import { isHttpsUrl } from "@/lib/https-url";
 
 type Approval = Extract<Operation["nextAction"], { type: "sign_in_provider" }>;
 export type ApprovalWindow = "checking" | "open" | "closed";
@@ -40,14 +41,6 @@ export function useCustodyApprovalWindow(expiresAt: string | undefined): Approva
     () => (deadline === undefined || deadline > Date.now() ? "open" : "closed"),
     () => (deadline === undefined ? "open" : "checking")
   );
-}
-
-function isHttpsUrl(value: string): boolean {
-  try {
-    return new URL(value).protocol === "https:";
-  } catch {
-    return false;
-  }
 }
 
 /** The approval instructions, deadline and safe handoff shown in both the review and toast. */
