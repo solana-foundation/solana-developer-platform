@@ -14,6 +14,12 @@ import {
   ORGANIZATION_ROLE_ACTIONS,
   organizationRoleMayPerform,
 } from "@sdp/types/actions";
+import {
+  actionParseRoundTrips,
+  apiKeyMayPerformNeverForbidden,
+  coverageStaysInModule,
+  grantableGrantsStayGrantable,
+} from "@sdp/types/actions-kernel";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
 import { describe, expect, it } from "vitest";
 
@@ -225,5 +231,63 @@ describe("organization roles", () => {
         "issuance.authority",
       ].sort()
     );
+  });
+});
+
+/**
+ * Bridge to the formally verified kernel (`packages/sdp-types/src/actions-kernel.ts`).
+ *
+ * LemmaScript proves the kernel's theorems for every dotted grant list and
+ * every dotted action string (see `docs/verification/actions-grant-kernel.md`);
+ * it cannot see the TypeScript registry. These tests pin the two sides
+ * together: the model's premise (every action is dotted) holds for the
+ * registry, and the theorem functions answer true on the concrete registry
+ * data.
+ */
+describe("verified kernel bridge", () => {
+  it("gives every registry action exactly one dot, the kernel's stated premise", () => {
+    for (const action of ACTIONS) {
+      expect(action.indexOf("."), action).toBeGreaterThanOrEqual(0);
+      expect(action.lastIndexOf("."), action).toBe(action.indexOf("."));
+    }
+  });
+
+  it("round-trips the module.verb parse for every registry action", () => {
+    for (const action of ACTIONS) {
+      expect(actionParseRoundTrips(action), action).toBe(true);
+      expect(`${actionModuleOf(action)}.${actionVerbOf(action)}`, action).toBe(action);
+    }
+  });
+
+  it("answers the theorems true across the registry's grant/action pairs", () => {
+    for (const action of ACTIONS) {
+      for (const grant of ACTIONS) {
+        const grants: Action[] = [grant];
+        expect(coverageStaysInModule(grants, action), `${grant} -> ${action}`).toBe(
+          grantsCoverAction(grants, action)
+        );
+        expect(apiKeyMayPerformNeverForbidden(grants, action), `${grant} -> ${action}`).toBe(
+          apiKeyMayPerform(grants, action)
+        );
+      }
+    }
+  });
+
+  it("answers the closure theorem true for grantable grant lists", () => {
+    for (const action of ACTIONS) {
+      for (const grant of API_KEY_GRANTABLE_ACTIONS) {
+        const grants: Action[] = [grant];
+        expect(grantableGrantsStayGrantable(grants, action), `${grant} -> ${action}`).toBe(
+          grantsCoverAction(grants, action)
+        );
+      }
+    }
+  });
+
+  it("answers the theorems true for a tampered row naming forbidden actions", () => {
+    const tampered: Action[] = ["api_keys.manage", "wallets.configure", "transfers.execute"];
+    for (const action of API_KEY_FORBIDDEN_ACTIONS) {
+      expect(apiKeyMayPerformNeverForbidden(tampered, action), action).toBe(false);
+    }
   });
 });

@@ -19,6 +19,11 @@
  * `manage` and `execute` each imply the module's `read`. Nothing implies across
  * verbs or modules.
  *
+ * The string-level decision core (`actionModuleOf`, `actionVerbOf`, the
+ * API-key guard, coverage) lives in {@link ./actions-kernel.ts}, where it is
+ * formally verified with LemmaScript; the functions below delegate to it and
+ * re-type the results to the `Action` registry names.
+ *
  * Evolution: an action is never renamed or removed silently. When one splits,
  * its old name goes into {@link ACTION_ALIASES} with every piece, so a stored
  * grant keeps what it meant. A brand-new action is granted to no existing key:
@@ -26,6 +31,14 @@
  * as that list when the key is created.
  */
 
+import {
+  actionModuleOf as actionModuleOfString,
+  actionVerbOf as actionVerbOfString,
+  apiKeyMayPerform as apiKeyMayPerformStrings,
+  grantsCoverAction as grantsCoverActionStrings,
+  isApiKeyForbiddenAction as isApiKeyForbiddenStringAction,
+  isApiKeyGrantableAction as isApiKeyGrantableStringAction,
+} from "./actions-kernel";
 import type { SdpModule } from "./release-channels";
 import type { OrganizationRole } from "./roles";
 
@@ -129,12 +142,12 @@ export function isAction(value: string): value is Action {
 
 export function actionModuleOf(action: Action): ActionModule {
   // SAFETY: every action is `${module}.${verb}` for a registry module.
-  return action.slice(0, action.indexOf(".")) as ActionModule;
+  return actionModuleOfString(action) as ActionModule;
 }
 
 export function actionVerbOf(action: Action): ActionVerb {
   // SAFETY: every action is `${module}.${verb}` for a verb in ACTION_VERBS.
-  return action.slice(action.indexOf(".") + 1) as ActionVerb;
+  return actionVerbOfString(action) as ActionVerb;
 }
 
 /**
@@ -166,15 +179,7 @@ export function actionsInModule(module: ActionModule): Action[] {
 }
 
 function isApiKeyForbiddenAction(action: Action): boolean {
-  const module = actionModuleOf(action);
-  return (
-    module === "api_keys" ||
-    module === "members" ||
-    module === "feedback" ||
-    module === "organizations" ||
-    module === "projects" ||
-    actionVerbOf(action) === "configure"
-  );
+  return isApiKeyForbiddenStringAction(action);
 }
 
 /**
@@ -208,7 +213,7 @@ export function isHiddenAction(action: Action): boolean {
 }
 
 export function isApiKeyGrantableAction(action: Action): boolean {
-  return !isApiKeyForbiddenAction(action);
+  return isApiKeyGrantableStringAction(action);
 }
 
 /**
@@ -251,18 +256,7 @@ export function normalizeGrants(grants: readonly Action[]): Action[] {
  * `read`, the same module's `manage` or `execute`.
  */
 export function grantsCoverAction(grants: readonly Action[], action: Action): boolean {
-  if (grants.includes(action)) {
-    return true;
-  }
-  if (actionVerbOf(action) !== "read") {
-    return false;
-  }
-  const module = actionModuleOf(action);
-  return grants.some(
-    (grant) =>
-      actionModuleOf(grant) === module &&
-      (actionVerbOf(grant) === "manage" || actionVerbOf(grant) === "execute")
-  );
+  return grantsCoverActionStrings(grants, action);
 }
 
 /**
@@ -270,7 +264,7 @@ export function grantsCoverAction(grants: readonly Action[], action: Action): bo
  * action is refused even when a stored row names it.
  */
 export function apiKeyMayPerform(grants: readonly Action[], action: Action): boolean {
-  return isApiKeyGrantableAction(action) && grantsCoverAction(grants, action);
+  return apiKeyMayPerformStrings(grants, action);
 }
 
 /**
