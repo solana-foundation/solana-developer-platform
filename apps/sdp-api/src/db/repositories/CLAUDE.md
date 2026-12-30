@@ -17,8 +17,10 @@ when each function in it is leakproof. Plain column comparisons are; jsonb
 operators (`->>`, `@>`, jsonb `=`) are not, so an index on a jsonb expression
 never narrows an API read, and filtering on one visits every row the plain
 columns leave. Reach rows through plain columns instead: `list`'s `movementId`
-goes movement, attempt, operation, each by key. `EXPLAIN` a new plan as the
-runtime role (the test database's), never as a superuser, which skips RLS.
+goes movement, attempt, operation, each by key. Join a row whose id sits in JSON
+(`build_ref ->> 'id'`) through `rowByIdSql`, or the join reads the whole tenant
+once per row. `EXPLAIN` a new plan as the runtime role (the test database's),
+never as a superuser, which skips RLS.
 
 Use `timestamptz` for new columns that represent instants. For existing mixed
 timestamp text, use `sdp_parse_timestamp` to compare instants and check the

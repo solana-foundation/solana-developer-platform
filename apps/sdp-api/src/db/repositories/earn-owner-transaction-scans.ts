@@ -12,7 +12,7 @@ import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
 import { EARN_ATOMIC_DEPOSIT_PROVIDERS } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
-import { sqlLiteralList } from "@/db/postgres-utils";
+import { rowByIdSql, sqlLiteralList } from "@/db/postgres-utils";
 import { pendingDepositIntervalSql } from "./earn-customer-routes.repository";
 import { earnOrganizationIdsSql } from "./earn-organizations";
 
@@ -20,7 +20,11 @@ const due = "COALESCE(o.owner_scan_at, sdp_try_parse_timestamp(o.created_at))";
 const preparedAt = `sdp_try_parse_timestamp(
   CASE WHEN o.kind = 'earn.deposit' THEN o.created_at ELSE b.created_at END)`;
 
-const ownerTransactionJoin = `JOIN earn_wallet_transactions b
+/**
+ * The build an owner reviewed. The join repeats the build id because a claim checks it again when it
+ * locks the operation: a review replaced meanwhile is skipped, not paired with its old build.
+ */
+const ownerTransactionJoin = `JOIN ${rowByIdSql("earn_wallet_transactions", "o.build_ref ->> 'id'")} b
            ON o.build_ref ->> 'kind' = 'earn.strategy_transaction'
           AND b.id = o.build_ref ->> 'id' AND b.organization_id = o.organization_id
           AND b.project_id = o.project_id AND b.environment = o.environment
@@ -56,17 +60,29 @@ const preparedOwnerTransaction = `${preparedOwnerBuild}
  * inference of an outside transfer. A matched or held receipt also withholds
  * earnings when the live shares are unchanged. */
 export const PENDING_OWNER_TRANSACTION_POSITIONS = `
-  SELECT p.id, o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)}) AS matched
-    FROM earn_positions p
-    JOIN operations o ON o.organization_id = p.organization_id AND o.project_id = p.project_id
-          AND o.environment = p.environment AND o.source ->> 'ownerAddress' = p.owner_address
-    ${ownerTransactionJoin}
-   WHERE p.organization_id = ? AND p.environment = ? AND p.id IN (SELECT id FROM holdings)
-     AND b.provider = p.provider AND b.vault_address = p.vault_address
-     AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
-     AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)
-     AND ${preparedOwnerBuild}
-     AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_UNRECORDED_STATUSES)})`;
+  -- Read each project once, then match holdings on plain columns. Joining holdings straight
+  -- to operations compares every holding with every review of the project.
+  WITH builds AS MATERIALIZED (
+    SELECT b.organization_id, b.project_id, b.environment, b.owner_address, b.provider,
+           b.vault_address, b.token_mint, b.share_mint, b.direction, b.position_id,
+           o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_WITHHOLDING_STATUSES)}) AS matched
+      FROM operations o
+      ${ownerTransactionJoin}
+     WHERE o.organization_id = ? AND o.environment = ?
+       AND o.project_id = ANY(ARRAY(
+         SELECT project_id FROM earn_positions
+          WHERE id IN (SELECT id FROM holdings) AND owner_address IS NOT NULL))
+       AND ${preparedOwnerBuild}
+       AND o.owner_scan_status IN (${sqlLiteralList(EARN_OWNER_UNRECORDED_STATUSES)})
+  )
+  SELECT p.id, b.matched
+    FROM builds b
+    JOIN earn_positions p ON p.organization_id = b.organization_id AND p.project_id = b.project_id
+     AND p.environment = b.environment AND p.owner_address = b.owner_address
+     AND p.provider = b.provider AND p.vault_address = b.vault_address
+     AND p.token_mint = b.token_mint AND p.share_mint = b.share_mint
+   WHERE p.id IN (SELECT id FROM holdings)
+     AND (b.direction = 'deposit' OR b.position_id IS NULL OR b.position_id = p.id)`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface OwnerTransactionScan {

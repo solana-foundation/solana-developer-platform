@@ -19,6 +19,16 @@ export function sqlLiteralList(values: readonly string[]): string {
   return values.map((value) => `'${value.replaceAll("'", "''")}'`).join(", ");
 }
 
+/**
+ * A FROM item: the row of `table` whose id is the SQL expression `id`, for an id read out of JSON.
+ * Row security lets a condition choose an index only when it is leakproof, and `->>` is not, so a
+ * plain join on that id reads the tenant's whole table. LATERAL passes the id in as a value, and
+ * LIMIT keeps the planner from merging the lookup back into a join.
+ */
+export function rowByIdSql(table: string, id: string): string {
+  return `LATERAL (SELECT * FROM ${table} WHERE id = ${id} LIMIT 1)`;
+}
+
 export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
