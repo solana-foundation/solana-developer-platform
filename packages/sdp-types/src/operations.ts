@@ -215,17 +215,12 @@ export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intermediate"), mint: identifier, value: positiveDecimal }),
 ]);
 
-const operationFeePayer = identifier
-  .optional()
-  .describe(
-    "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes."
-  );
-const operationSponsorFees = z
-  .boolean()
-  .optional()
-  .describe(
-    "For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails."
-  );
+const feePayerDescription =
+  "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.";
+const sponsorFeesDescription =
+  "For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.";
+const operationFeePayer = identifier.optional().describe(feePayerDescription);
+const operationSponsorFees = z.boolean().optional().describe(sponsorFeesDescription);
 const operationSlippage = z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional();
 
 const operationDepositSlippage = operationSlippage.describe(
@@ -328,7 +323,7 @@ export const OPERATION_NETWORK_FEE_KIND = {
 
 /** Public metadata only. Never include instruction data, signatures or message bytes. */
 export const operationTransactionSummarySchema = z.strictObject({
-  walletId: identifier.describe("SDP custody wallet authorizing this action."),
+  walletId: identifier.describe("Custody wallet authorizing this action, by its SDP `id`."),
   network: z.enum(SOLANA_CLUSTERS),
   feePayer: identifier.describe(
     "Solana address that pays the network fee on the reviewed message."
@@ -539,7 +534,7 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
       handoffUrl: z.url().nullable(),
     })
     .describe(
-      "SDP custody wallets only. Follow the custody provider's signing instructions, then poll this operation. Don't call /submit again."
+      "Custody wallets only. Follow the custody provider's signing instructions, then poll this operation. Don't call /submit again."
     ),
   z
     .strictObject({ type: z.literal("wait"), reason: z.string().min(1).max(512) })
@@ -599,7 +594,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it."
+      "Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it."
     ),
   cancelRequestedAt: z
     .string()
@@ -612,7 +607,7 @@ export const operationSchema = z.strictObject({
     .strictObject({ code: identifier, message: z.string().min(1).max(2000) })
     .nullable()
     .describe(
-      "The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes)."
+      "The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes)."
     ),
   result: z
     .strictObject({
@@ -684,13 +679,15 @@ export const refreshOperationSchema = submitOperationSchema
       ),
   });
 
+const heldWithdrawalOnly = "Ignored unless a provider already holds the withdrawal.";
+
 /**
  * Who pays for the transaction that takes back a withdrawal the provider holds. Every other
  * cancellation sends none, so both fields are ignored there.
  */
 export const cancelOperationSchema = z.strictObject({
-  feePayer: operationFeePayer,
-  sponsorFees: operationSponsorFees,
+  feePayer: operationFeePayer.describe(`${heldWithdrawalOnly} ${feePayerDescription}`),
+  sponsorFees: operationSponsorFees.describe(`${heldWithdrawalOnly} ${sponsorFeesDescription}`),
 });
 
 /** Shared response for preparation, submission, refresh and cancellation. */

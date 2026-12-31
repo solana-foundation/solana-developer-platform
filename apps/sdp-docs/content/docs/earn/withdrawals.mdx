@@ -26,7 +26,8 @@ owner-signed transaction to SDP with the sponsor signature empty.
 the least the withdrawal pays, which the program checks on chain. If you omit
 it, the strategy's `withdrawalSlippage.defaultToleranceBps` applies. Swap
 exits have a default. Vault exits have none, so they can pay less than quoted.
-Kamino vaults ignore `slippageBps` and return `terms.minimum: null`. See
+Kamino vaults and delayed routes ignore `slippageBps` and return
+`terms.minimum: null`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
 
 | `amount.kind` | Withdraws |
@@ -224,7 +225,7 @@ redemption can pay at par or net asset value.
 | Kamino vaults | `direct` | None. |
 | Jupiter Lend USDC and USDT | `direct` | None. |
 | Veda vaults | `direct` through the vault's teller, while the vault allows instant withdrawals. | `solver_queue`, a discounted request a solver fills. |
-| Hastra PRIME | None by default. `direct` through Jupiter where the deployment enables it. | `operator_redemption`: PRIME converts to wYLDS at once, and Hastra's operator pays USDC at par later. |
+| Hastra PRIME | None by default. `direct` through Jupiter where the deployment enables it. | `operator_redemption`: PRIME converts to wYLDS at once, and Hastra's operator pays USDC at par later. Hastra gives no payout time, so `estimatedSeconds` is `null`. Each wallet can have one open redemption. After it closes, wait a few minutes before the next. |
 
 ## Sign, submit and track
 

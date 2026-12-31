@@ -1,14 +1,14 @@
 # Earn quickstart
 
-Prepare, sign, submit and poll one Earn deposit with native `fetch`, in one
-function: [`earn.ts`](./earn.ts). The
-[quickstart guide](https://platform-devnet.solana.com/docs/earn/quickstart)
+Deposit into an Earn strategy and withdraw again with native `fetch`.
+[`earn.ts`](./earn.ts) makes the API calls and [`wallet.ts`](./wallet.ts) signs.
+The [quickstart guide](https://platform-devnet.solana.com/docs/earn/quickstart)
 walks through the same calls.
 
-## Run it locally
+## Try it offline
 
-`dry-run.ts` answers with local fake responses and a fake signature, so it
-needs no API key, wallet, dependencies or funds:
+`dry-run.ts` answers a deposit with local fake responses and a fake signature,
+so it needs no API key, wallet, dependencies or funds:
 
 ```bash
 git clone https://github.com/solana-foundation/solana-developer-platform.git
@@ -22,32 +22,29 @@ It runs on Node.js 24.22.1 or newer, and ends with:
 Result: completed
 ```
 
-## Use it with your wallet
+## Run it on devnet
 
-[Create a devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
-with Earn Execute, which includes Read, and keep it on your server.
-Choose a [strategy that accepts deposits](https://platform-devnet.solana.com/docs/earn/strategies#pick-one-that-accepts-deposits).
-Fund the owner wallet with its deposit token and devnet SOL for fees and
-account rent.
+`devnet.ts` deposits 10 devnet USDC, then withdraws all of it.
 
-```ts
-import { deposit } from "./earn.ts";
+1. [Create a devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
+   with Earn Execute, which includes Read.
+2. Create a wallet with `solana-keygen new --outfile wallet.json`.
+3. Send it devnet SOL ([faucet](https://faucet.solana.com/)) for fees and account
+   rent, and devnet USDC ([faucet](https://faucet.circle.com/)).
+4. Run it:
 
-const apiKey = process.env.SDP_API_KEY;
-if (!apiKey) throw new Error("Set SDP_API_KEY");
+   ```bash
+   pnpm install
+   export SDP_API_KEY="<your-key>"
+   node devnet.ts wallet.json
+   ```
 
-const operation = await deposit({
-  apiUrl: "https://sdp-api-devnet.solana.com",
-  apiKey,
-  deposit: {
-    strategyId: "<strategy-id>",
-    source: { ownerAddress: "<wallet-address>" },
-    amount: { mint: "<deposit-mint>", value: "10" },
-  },
-  idempotencyKey: savedKey,
-  sign: signWithOwnerWallet,
-});
-```
+It ends with `Withdrew:` and the amount.
+
+## Use it in your app
+
+Call `deposit` and `withdraw` from your server, as [`devnet.ts`](./devnet.ts)
+does, with your own `sign`.
 
 `sign` gets the unsigned transaction (base64) and the operation. Show
 `operation.terms` to the customer, then return the transaction
@@ -60,9 +57,11 @@ the current operation before asking the wallet to sign. Save the exact
 signed bytes before submission and return them if `sign` is called again
 for the same action ID and version.
 
-`deposit` polls only while SDP returns `nextAction.type: "wait"`, up to 60
-times. If it returns a pending operation, keep tracking that operation by
-ID. If the wallet never signed and the transaction's last valid block
-height has passed, you can prepare again with a new key. After an uncertain
-submission, keep tracking until SDP reports the outcome.
-Run the tests with `node --test earn.test.ts`.
+Both functions poll up to 60 times while SDP returns `nextAction.type: "wait"`.
+If one returns a pending operation, keep tracking it by ID. If the wallet never
+signed and the transaction's last valid block height has passed, you can prepare
+again with a new key. After an uncertain submission, keep tracking until SDP
+reports the outcome.
+
+Run the tests with `node --test earn.test.ts`. The signing test,
+`wallet.test.ts`, needs `pnpm install` first.

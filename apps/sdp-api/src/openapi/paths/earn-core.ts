@@ -59,7 +59,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     },
     responses: {
       200: {
-        description: "One page of strategies. A missing rate means the APY is unknown.",
+        description: "One page of strategies. A null `rate.value` means the APY is unknown.",
         content: jsonContent(earnDiscoveryResponseSchema),
       },
       ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
@@ -72,6 +72,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   );
   positionErrors[404].description =
     "The custody wallet is missing or inaccessible, or an `afterMovementIds` entry doesn't match the selected scope.";
+  positionErrors[503].description =
+    "SDP couldn't confirm an `afterMovementIds` entry. Retry later.";
   registry.registerPath({
     ...common,
     method: "get",
@@ -137,7 +139,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
-        description: `${earnDepositConflictResponse.description} If the wallet already has a different \`externalId\`, omit it or repeat the original one. For \`PARTNER_DEPOSIT_LIMIT\` in \`error.code\` (API keys, \`source.ownerAddress\`), wait for [project capacity](/docs/earn/deposits#project-limits), then retry with the same key and body. For \`VAULT_EXPOSURE_CAP\` in \`error.code\`, deposit less or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
+        description: `${earnDepositConflictResponse.description} If the wallet already has a different \`externalId\`, omit it or repeat the original one. Where SDP has set a deposit limit, \`error.code\` can also be \`VAULT_EXPOSURE_CAP\` or \`PARTNER_DEPOSIT_LIMIT\`.`,
       };
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";

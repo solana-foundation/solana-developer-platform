@@ -41,6 +41,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   const transactionFailure =
     "When `status` is `failed`, act on [`error.code`](/docs/earn/integration-details#failure-codes). A failed cancellation leaves the original withdrawal request open.";
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
+  const listErrors = earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "ownerAddress");
+  listErrors[404].description = "The custody wallet is missing or inaccessible.";
   registry.registerPath({
     ...common,
     method: "get",
@@ -58,7 +60,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         description: `Filters apply before pagination. An operation may have advanced since it matched the filter. ${transactionFailure}`,
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.list, publicOnly)),
       },
-      ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503], "ownerAddress"),
+      ...listErrors,
     },
   });
   registry.registerPath({
@@ -97,10 +99,12 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     }),
     cancel: withOpenApi(cancelOperationSchema, { example: {} }),
   };
+  const actionErrorCodes = [400, 401, 403, 404, 409, 413, 422, 429, 500, 503];
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses(
-      [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 503],
+      // Submitting only queues the work, so no provider can refuse it as unsupported.
+      action === "submit" ? actionErrorCodes : [...actionErrorCodes, 501],
       action === "submit" ? "signedTransaction" : "operationId",
       action === "refresh" ? EARN_QUOTAS.deposit : undefined
     );
@@ -119,7 +123,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           preparationRefusals;
         errors[409] = {
           ...earnDepositConflictResponse,
-          description: `${conflict} ${earnDepositConflictResponse.description} For \`VAULT_EXPOSURE_CAP\` (in \`error.code\`), wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap) or prepare a smaller deposit. Without a reason, read the operation before trying again.`,
+          description: `Use the same key or member that prepared the operation. ${conflict} For \`stale_operation_action\`, review the latest action. For \`operation_in_progress\`, keep polling. ${earnDepositConflictResponse.description} Where SDP has set a vault limit, \`error.code\` can also be \`VAULT_EXPOSURE_CAP\`. Without a reason, read the operation before trying again.`,
         };
         errors[503].description = "SDP couldn't verify eligibility or prepare the new terms.";
       } else {

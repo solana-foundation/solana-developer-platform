@@ -389,9 +389,12 @@ the quickstart focused on external signing and link to integration details
 for custody deadlines, fees and cancellation. The next actions table covers
 every `nextAction.type` the operation schema allows. Assume readers know
 Solana signing and wallets. Link to Solana's docs for setup and signing
-instead. Code examples are TypeScript first, with curl as the second tab.
-`earn-guide-examples.test.ts` parses each titled request block (`deposit.json`,
-`submission.json`, `withdrawal.json`) with the API's own schemas.
+instead, and to `examples/earn-quickstart/wallet.ts`, which the quickstart's
+TypeScript imports. Code examples are TypeScript first, with curl as the second
+tab. `earn-guide-examples.test.ts` parses each titled request block
+(`deposit.json`, `submission.json`, `withdrawal.json`) with the API's own
+schemas and runs the quickstart's TypeScript steps as one script, so a step may
+use only names an earlier step defines.
 
 ## Do's and Don'ts
 

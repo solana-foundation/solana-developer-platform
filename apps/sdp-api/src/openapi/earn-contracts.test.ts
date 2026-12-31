@@ -94,6 +94,31 @@ describe("Earn API contract coverage", () => {
     }
   });
 
+  it("documents an unsupported provider on refresh and cancel, never on submit", () => {
+    const { paths } = createPublicOpenApiDocument({ releaseChannel: "beta" });
+    const responses = (action: "submit" | "refresh" | "cancel") =>
+      paths[`/v1/operations/{operationId}/${action}`].post?.responses;
+    expect(responses("submit")).toHaveProperty("202");
+    expect(responses("submit")).not.toHaveProperty("501");
+    for (const action of ["refresh", "cancel"] as const) {
+      expect(responses(action), action).toHaveProperty("501");
+    }
+  });
+
+  it("names the cause of a missing wallet and an unconfirmed movement on list reads", () => {
+    const { paths } = createPublicOpenApiDocument({ releaseChannel: "beta" });
+    for (const [path, status] of [
+      ["/v1/operations", 404],
+      ["/v1/earn/positions", 404],
+      ["/v1/earn/positions", 503],
+    ] as const) {
+      expect(paths[path].get?.responses[status], `${status} ${path}`).toHaveProperty(
+        "description",
+        expect.not.stringMatching(/^Error$/)
+      );
+    }
+  });
+
   it("groups every Earn operation and follows the module release channel", () => {
     const groups = new Set<string>();
     let operationCount = 0;

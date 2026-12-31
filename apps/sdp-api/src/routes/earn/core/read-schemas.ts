@@ -108,7 +108,9 @@ export const earnPositionsQuerySchema = z
       .string()
       .min(1)
       .max(128)
-      .describe("One SDP custody wallet's positions. Can't be combined with ownerAddress.")
+      .describe(
+        "One custody wallet's positions, by its SDP `id`. Can't be combined with ownerAddress."
+      )
       .optional(),
     ownerAddress: withOpenApi(
       earnWalletPositionsQuerySchema.shape.ownerAddress

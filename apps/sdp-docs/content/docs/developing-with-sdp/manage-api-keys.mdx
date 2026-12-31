@@ -23,7 +23,7 @@ The format doesn't name an environment: a key reaches the network of the project
 
 ## Grants by module
 
-Every API route performs exactly one **action**, named `module.verb`, and a key may call a route only when it holds that action. A key holds an explicit list of grants: there is no role and no wildcard.
+Every API route needs an **action**, named `module.verb`, and some requests need a second. A key holds an explicit list of grants: there is no role and no wildcard.
 
 | Verb | What it allows |
 | --- | --- |
@@ -37,7 +37,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 
 Some actions are never granted to a key, because keys are credentials, not administrators: key, member, organization, and project administration, and every provider, credential, or connection setup (`configure`). A create or update naming one is refused with `400`. So is a grant on a module this deployment doesn't run; a key that already holds one keeps it when an update sends it back.
 
-A request without the route's action is refused with `403 INSUFFICIENT_PERMISSIONS`, and `error.details.action` names the missing action. Nothing runs or is recorded on refusal. Grants are read on every request, so a change applies to the key's next request.
+A request missing an action is refused with `403 INSUFFICIENT_PERMISSIONS`, and `error.details.action` names it. Nothing runs or is recorded on refusal. Grants are read on every request, so a change applies to the key's next request.
 
 You can grant a key only actions you hold yourself. **Everything** in the dashboard writes out every action available when the key is created; an action added to SDP later isn't granted to existing keys.
 

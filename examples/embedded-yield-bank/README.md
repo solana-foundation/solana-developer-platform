@@ -50,7 +50,7 @@ an acquisition date or cost basis for pre-existing holdings, so their earnings
 remain unknown. APY is a decimal fraction with provider provenance and an
 observation timestamp, which can also be unknown.
 
-The four Earn endpoints serve this bank and the Treasury dashboard. The demo
+The same Earn endpoints serve this bank and the Treasury dashboard. The demo
 uses `source: { ownerAddress }`, without creating or registering an SDP wallet.
 Any compatible Solana wallet can sign the returned transaction. An SDP custody
 wallet can pass `source: { walletId }` instead, and its custody provider signs;
@@ -114,46 +114,31 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
 
 ## Run locally
 
-Prerequisites are Node.js 24+, pnpm 10.16+, Docker, and the team Doppler
-development configuration described in
-[`docs/ops/doppler-secrets.md`](../../docs/ops/doppler-secrets.md).
+You need Node.js 24+ and pnpm 10.16+.
 
-1. Install the repository and standalone example dependencies from the
-   repository root:
+1. Install the example from the repository root. It has its own lockfile, so it
+   stays copyable:
 
    ```bash
+   cd examples/embedded-yield-bank
    pnpm install --frozen-lockfile
-   pnpm -C examples/embedded-yield-bank install --frozen-lockfile
    ```
 
-   The example has its own lockfile so it stays copyable and does not add
-   demo-only packages to the production workspace.
+2. [Create a devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
+   with **Earn Execute**, which includes Read. The demo uses its own wallet.
 
-2. Start the local SDP stack:
-
-   ```bash
-   pnpm dev
-   ```
-
-   The stack defaults to local Postgres, Redis and the `experimental` release
-   channel. Use the dashboard and API URLs printed at startup. The usual API
-   URL is `http://127.0.0.1:8787`. Wait for the worker to populate discovery on
-   a fresh database.
-
-3. Select a sandbox project in the SDP dashboard and create an API key with
-   **Earn Execute**, which includes Read. The demo uses its own wallet.
-
-4. Fund a dedicated devnet wallet with SOL and USDC using the
+3. Fund a dedicated devnet wallet with SOL and USDC using the
    [Solana faucet](https://faucet.solana.com/) and
    [Circle faucet](https://faucet.circle.com/).
 
-5. Set the server environment using [the example configuration](./.env.example).
-   Inject `SDP_API_KEY`, `DEMO_WALLET_PRIVATE_KEY` and `DEMO_ACCESS_PASSWORD`
-   from your secret store. Set `SDP_API_BASE_URL` to the URL from step 2.
-   Start Northstar from the repository root in that environment:
+4. Copy [`.env.example`](./.env.example) to `.env`, which Git ignores. Set
+   `SDP_API_KEY`, `DEMO_WALLET_PRIVATE_KEY` and `DEMO_ACCESS_PASSWORD`.
+   `SDP_API_BASE_URL` already points at SDP's devnet API.
+
+5. Start Northstar:
 
    ```bash
-   pnpm dev:example:embedded-yield
+   pnpm dev
    ```
 
 Open `http://127.0.0.1:4173` and enter the configured Basic auth credentials.
@@ -178,35 +163,14 @@ server environment. Do not expose them as `NEXT_PUBLIC_*` values or paste them
 into client-side settings. Shared links unfurl with the production hostname
 that Vercel exposes as `VERCEL_PROJECT_PRODUCTION_URL`.
 
-### Updating the hosted demo
-
-The team's hosted demo is the `earn-embedded-demo` project in the
-`solana-foundation` Vercel team. **It is not on CI/CD.** Git is disconnected,
-so pushes and merges never build or deploy it and post no PR check. Deploy
-updates by hand with the Vercel CLI. You need access to that Vercel project;
-its environment variables already live there.
-
-From a clean checkout of the commit you want live, at the repository root (the
-project's root directory setting already points at this example):
-
-```bash
-pnpm dlx vercel@60.1.3 login
-pnpm dlx vercel@60.1.3 link --scope solana-foundation --project earn-embedded-demo --yes
-pnpm dlx vercel@60.1.3 deploy
-pnpm dlx vercel@60.1.3 deploy --prod
-```
-
-`link` runs once per checkout and writes the gitignored `.vercel/`. Plain
-`deploy` gives a preview URL to check first. `deploy --prod` is a separate
-production build from the same tree, not a promotion of that preview, and uses
-the Production environment variables. The CLI uploads your working tree, so
-uncommitted changes ship too. Run the [validation](#validation) commands before deploying.
+SDP maintainers: the local stack and hosted demo steps are in
+[`docs/ops/embedded-yield-demo.md`](../../docs/ops/embedded-yield-demo.md).
 
 ## Configuration
 
 | Variable                     | Required | Purpose                                                                                                                                                                          |
 | ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                                                  |
+| `SDP_API_BASE_URL`           | No       | SDP API origin. `.env.example` sets SDP's devnet API. Without it, the app uses local port `8787`.                                                                                |
 | `SDP_API_KEY`                | Yes      | Sandbox key with Earn Execute.                                                                                                                                                   |
 | `DEMO_ACCESS_USERNAME`       | No       | HTTP Basic username. Defaults to `northstar`.                                                                                                                                    |
 | `DEMO_ACCESS_PASSWORD`       | Yes      | HTTP Basic password protecting the page and all API routes.                                                                                                                      |

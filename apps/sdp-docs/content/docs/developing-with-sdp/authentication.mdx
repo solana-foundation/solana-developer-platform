@@ -21,7 +21,7 @@ A request must clear every layer that is configured on its key:
 
 | Layer | What it controls |
 | --- | --- |
-| **Grants** | The actions (`module.verb`) the key may perform. Each route needs exactly one; see [Grants by module](/docs/developing-with-sdp/manage-api-keys#grants-by-module) |
+| **Grants** | The actions (`module.verb`) the key may perform. Each route needs one, and some requests need a second. See [Grants by module](/docs/developing-with-sdp/manage-api-keys#grants-by-module) |
 | **Wallet scope** | Which custody wallets SDP may sign with for the key: `all` in its project, or only the `selected` wallets in `walletIds`; see [Wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) |
 | **IP allowlist** | Optional IPv4 or IPv6 addresses and CIDR ranges the key may be used from. An organization-wide list under **Settings** > **API key access** applies to every key on top. Neither restricts signed-in dashboard members |
 
