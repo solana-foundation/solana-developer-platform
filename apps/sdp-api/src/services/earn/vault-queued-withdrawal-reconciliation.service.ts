@@ -329,6 +329,7 @@ export async function reconcileEarnVaultQueuedWithdrawals(env: Env): Promise<voi
         await ledger.recordIndexError({
           withdrawalRequestId: request.id,
           error: describeError(error),
+          claimedUntil: request.next_check_at,
           retryAt: new Date(Date.now() + OPEN_REQUEST_POLL_MS).toISOString(),
         });
         getLogger().error(

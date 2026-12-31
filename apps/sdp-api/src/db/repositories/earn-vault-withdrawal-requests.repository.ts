@@ -548,6 +548,8 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
   recordIndexError(input: {
     withdrawalRequestId: string;
     error: string;
+    /** The check its claim set, which `retryAt` replaces. One set since then stands. */
+    claimedUntil: string | null;
     /** Earliest time this failed request may be claimed again. */
     retryAt: string;
   }): Promise<void>;
@@ -1967,14 +1969,16 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         .prepare(
           `UPDATE earn_vault_withdrawal_requests
               SET last_index_error = ?,
-                  next_check_at = CASE
-                    WHEN next_check_at IS NULL OR next_check_at < ? THEN ?
-                    ELSE next_check_at
-                  END,
+                  next_check_at = CASE WHEN next_check_at = ? THEN ? ELSE next_check_at END,
                   updated_at = sdp_iso_now()
             WHERE id = ?`
         )
-        .bind(input.error.slice(0, 500), input.retryAt, input.retryAt, input.withdrawalRequestId)
+        .bind(
+          input.error.slice(0, 500),
+          input.claimedUntil,
+          input.retryAt,
+          input.withdrawalRequestId
+        )
         .run();
     },
 
@@ -2038,6 +2042,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
         throw new Error("Queued withdrawal request claim limit must be from 1 to 256");
       }
+      const dueAt = "sdp_try_parse_timestamp(COALESCE(request.next_check_at, request.updated_at))";
       const result = await db
         .prepare(
           `WITH candidates AS MATERIALIZED (
@@ -2046,15 +2051,14 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
               WHERE request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
                 AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
                 AND request.environment = ?
-                AND COALESCE(request.next_check_at, request.updated_at)
-                  <= sdp_format_timestamp(${EARN_MINUTE_CHECK_DUE_BY_SQL})
+                AND ${dueAt} <= ${EARN_MINUTE_CHECK_DUE_BY_SQL}
                 AND EXISTS (
                   SELECT 1 FROM earn_vault_withdrawal_request_actions action
                    WHERE action.withdrawal_request_id = request.id
                      AND action.action = 'request'
                      AND action.status IN (${sqlLiteralList(EARN_LANDED_VAULT_WITHDRAWAL_ACTION_STATUSES)})
                 )
-              ORDER BY COALESCE(request.next_check_at, request.updated_at), request.id
+              ORDER BY ${dueAt}, request.id
               LIMIT ?
               FOR UPDATE SKIP LOCKED
            )

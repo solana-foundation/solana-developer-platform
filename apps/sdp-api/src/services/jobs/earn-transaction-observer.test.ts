@@ -177,6 +177,47 @@ describe("Earn observation wakeups", () => {
     );
   });
 
+  it("checks rows in flight on time after a retained wake finds nothing due yet", async () => {
+    vi.useFakeTimers();
+    const slow = deferred<{ scanned: number; saturated: boolean }>();
+    gates.push(() => slow.resolve({ scanned: 0, saturated: false }));
+    const active = deferred<{ scanned: number; saturated: boolean }>();
+    const read = vi
+      .spyOn(observation, "observeEarnTransactions")
+      .mockImplementationOnce(() => slow.promise)
+      .mockImplementationOnce(() => active.promise)
+      .mockResolvedValue({ scanned: 0, saturated: false });
+    const worker = start();
+    for (let wake = 0; wake < 3; wake++) worker.wake("sandbox");
+    active.resolve({ scanned: 1, saturated: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(read).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it("checks rows in flight on time when another pass fails", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(cronEvents, "logCronRun").mockImplementation(() => {});
+    const failing = deferred<{ scanned: number; saturated: boolean }>();
+    const read = vi
+      .spyOn(observation, "observeEarnTransactions")
+      .mockImplementationOnce(() => failing.promise)
+      .mockResolvedValueOnce({ scanned: 1, saturated: false })
+      .mockResolvedValue({ scanned: 0, saturated: false });
+    const worker = start();
+    worker.wake("sandbox");
+    worker.wake("sandbox");
+    await vi.advanceTimersByTimeAsync(100);
+    failing.reject(new Error("RPC unavailable"));
+    await vi.advanceTimersByTimeAsync(149);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it("answers a wake at once while waiting out a failed pass", async () => {
     vi.useFakeTimers();
     vi.spyOn(cronEvents, "logCronRun").mockImplementation(() => {});
