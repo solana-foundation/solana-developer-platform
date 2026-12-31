@@ -21,6 +21,7 @@ import {
   depositRegionRefusal,
   earnDepositConflictResponse,
   earnErrorResponses,
+  outageRetry,
   preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
@@ -99,8 +100,11 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
+    const codes = [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 503];
+    // Refresh and cancel can build a transaction, which reads Solana.
+    if (action !== "submit") codes.push(502);
     const errors = earnErrorResponses(
-      [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 503],
+      codes,
       action === "submit" ? "signedTransaction" : "operationId",
       action === "refresh" ? EARN_QUOTAS.deposit : undefined
     );
@@ -121,11 +125,14 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           ...earnDepositConflictResponse,
           description: `${conflict} ${earnDepositConflictResponse.description} For \`VAULT_EXPOSURE_CAP\` (in \`error.code\`), wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap) or prepare a smaller deposit. Without a reason, read the operation before trying again.`,
         };
-        errors[503].description = "SDP couldn't verify eligibility or prepare the new terms.";
+        errors[503].description =
+          "The provider or Solana RPC is unavailable, or SDP couldn't verify eligibility." +
+          outageRetry;
       } else {
         errors[403].description =
           "Once a provider holds the withdrawal, cancelling takes `earn.execute` too.";
         errors[409].description = `${conflict} \`operation_not_cancellable\` means there's nothing to cancel right now, or the provider refused. Read the operation again and check \`canCancel\`.`;
+        errors[503].description = `The provider or Solana RPC is unavailable.${outageRetry}`;
       }
     }
     const descriptions = {

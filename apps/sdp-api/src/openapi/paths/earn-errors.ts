@@ -131,6 +131,10 @@ export function earnPreparationExamples(direction: "deposit" | "withdraw") {
 export const preparationRefusals =
   " For other refusals, look up `error.details.reason` in [preparation errors](/docs/earn/api-overview#preparation-errors), or show `error.message`.";
 
+/** The way past a 503 from a call that prepares a transaction. Nothing was signed or sent. */
+export const outageRetry =
+  " Retry with the same key and body, unless `error.code` is `PROVIDER_NOT_CONFIGURED`.";
+
 /** Unsupported Earn capabilities use the shared NOT_IMPLEMENTED error code. */
 export function earnErrorResponses(
   codes: number[],
@@ -140,6 +144,7 @@ export function earnErrorResponses(
   const responses = errorResponses(errorResponseSchema, codes, {
     413: "The request body exceeds 1 MiB.",
     422: "For `IDEMPOTENCY_KEY_REUSED`, [retry the original request](/docs/earn/integration-details#retries-and-idempotency) or use a new key for a different request.",
+    502: "SDP couldn't read from Solana. Retry the same request.",
   });
   if (codes.includes(400)) {
     const { reason, message } = fieldExamples[path];

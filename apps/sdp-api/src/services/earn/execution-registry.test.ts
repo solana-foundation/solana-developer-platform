@@ -142,10 +142,7 @@ describe("resolveVaultDirectClient", () => {
       inProduction(() =>
         client.buildVaultDeposit(productionRuntime, { ...depositInput, minSharesOut: "1" })
       )
-    ).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
-      message: expect.stringContaining("SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL"),
-    });
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     await expect(
       inProduction(() =>
         client.readVaultPositions(productionRuntime, {
@@ -153,10 +150,7 @@ describe("resolveVaultDirectClient", () => {
           providerReferences: [depositInput.providerReference],
         })
       )
-    ).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
-      message: expect.stringContaining("SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL"),
-    });
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -166,9 +160,9 @@ describe("resolveVaultDirectClient", () => {
     expect(client).not.toBeNull();
     if (!client) throw new Error("expected Kamino vault-direct client");
 
-    await expect(inSandbox(() => client.buildVaultDeposit(runtime, depositInput))).rejects.toThrow(
-      /reports genesis/
-    );
+    await expect(
+      inSandbox(() => client.buildVaultDeposit(runtime, depositInput))
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     await expect(
       inSandbox(() =>
         client.readVaultPositions(runtime, {
@@ -176,7 +170,7 @@ describe("resolveVaultDirectClient", () => {
           providerReferences: [depositInput.providerReference],
         })
       )
-    ).rejects.toThrow(/reports genesis/);
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     // One genesis probe went out, its mismatch cached for the cooldown: no SDK read reached the
     // mismatched endpoint.
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -189,10 +183,7 @@ describe("resolveVaultDirectClient", () => {
 
     await expect(
       inSandbox(() => client.buildVaultDeposit(runtime, depositInput))
-    ).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
-      message: expect.stringContaining("SOLANA_RPC_<PROVIDER>_DEVNET_API_KEY_URL"),
-    });
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

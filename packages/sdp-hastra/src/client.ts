@@ -897,7 +897,7 @@ export class HastraVaultDirectClient
           loadHastraState(runtime, config, addresses),
           getMultipleAccountWires(runtime, [request, userWylds], "REQUEST_UNREADABLE"),
         ]);
-        // The identity request went first, so a full outage stays PROGRAM_MISMATCH.
+        // The identity request went first, so a full outage stays VAULT_UNREADABLE.
         if (stateRead.status === "rejected") throw stateRead.reason;
         if (requestRead.status === "rejected") throw requestRead.reason;
         const state = stateRead.value;

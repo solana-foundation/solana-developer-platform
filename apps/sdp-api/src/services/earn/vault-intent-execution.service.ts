@@ -1,10 +1,12 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
+import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { getDb } from "@/db/client";
 import {
   createPostgresEarnMovementsRepository,
   type EarnMovementRow,
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
+import { rethrowRpcReadFailure } from "@/lib/rpc-unavailable";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { mustObserveCustodySignature } from "./async-custody-observation";
@@ -17,6 +19,8 @@ import { vaultPreflightDetails } from "./vault-simulation-error";
  * them into simulation logs. Veda reports `SlippageExceeded`; Jupiter Lend
  * reports `FTokenMinAmountOut`. Matched on NAMED errors, never bare custom
  * error numbers: the same number can mean unrelated things across programs.
+ * Jupiter's swap program logs no name, so {@link JUPITER_SLIPPAGE_FAILURE}
+ * matches its number together with its address.
  */
 const SLIPPAGE_SIMULATION_MARKERS = [
   "SlippageExceeded",
@@ -30,7 +34,23 @@ const SLIPPAGE_SIMULATION_MARKERS = [
   "fTokenMinAmountOut",
 ] as const;
 
+/** Jupiter v6's own `SlippageToleranceExceeded` (6001), in the only form its program logs it. */
+const JUPITER_SLIPPAGE_FAILURE = `Program ${JUPITER_AGGREGATOR_PROGRAM_ID} failed: custom program error: 0x1771`;
+
+/** The runtime's line for a program that failed: `Program <address> failed: <error>`. */
+const PROGRAM_FAILED_LOG = /^Program [1-9A-HJ-NP-Za-km-z]{32,44} failed: /;
+
+/**
+ * Whether a failed simulation is a price that moved past the caller's limit.
+ *
+ * @param error - The simulation's failure as prose.
+ * @param logs - Every log line of the simulation.
+ * @returns `true` for a slippage refusal of the vault program or of Jupiter's own.
+ */
 export function isSlippageSimulationFailure(error: string, logs: readonly string[]): boolean {
+  // The runtime repeats an inner program's code for every program that called it, so only the
+  // first failure is the program that refused: an exchange under Jupiter has its own 6001.
+  if (logs.find((log) => PROGRAM_FAILED_LOG.test(log)) === JUPITER_SLIPPAGE_FAILURE) return true;
   return SLIPPAGE_SIMULATION_MARKERS.some(
     (marker) => error.includes(marker) || logs.some((log) => log.includes(marker))
   );
@@ -48,7 +68,7 @@ export async function readConfirmedBlockHeight(
     timeoutMs: BLOCK_HEIGHT_READ_TIMEOUT_MS,
   })
 ): Promise<bigint> {
-  return rpc.getBlockHeight({ commitment: "confirmed" }).send();
+  return rpc.getBlockHeight({ commitment: "confirmed" }).send().catch(rethrowRpcReadFailure);
 }
 
 /**

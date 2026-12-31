@@ -4,6 +4,7 @@ import type {
   EarnVaultDepositSource,
   EarnVaultTransactionPlan,
 } from "@sdp/earn/types";
+import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
@@ -46,8 +47,9 @@ import {
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { z } from "zod";
 import { invalidField } from "@/lib/field-errors";
+import { rethrowRpcReadFailure } from "@/lib/rpc-unavailable";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
-import type { VaultDeadline } from "./vault-deadline";
+import { type VaultDeadline, VaultDeadlineExceededError } from "./vault-deadline";
 import { depositFundingFailure } from "./vault-deposit-funding";
 import {
   describeVaultSimulationError,
@@ -211,6 +213,30 @@ function immutableVaultTransaction(
 }
 
 /**
+ * One RPC read a preparation needs, inside its deadline. Nothing is signed or sent yet, so a read
+ * that fails or outlives the deadline is an outage to retry, never SDP's own failure.
+ */
+async function preparationRead<T>(
+  deadline: VaultDeadline,
+  label: string,
+  read: () => Promise<T>
+): Promise<T> {
+  try {
+    return await deadline.run(label, read);
+  } catch (cause) {
+    if (cause instanceof VaultDeadlineExceededError) {
+      throw new RpcUnavailableError(
+        "upstream_unavailable",
+        cause.message,
+        { cluster: currentClusterScope().cluster },
+        { cause }
+      );
+    }
+    return rethrowRpcReadFailure(cause);
+  }
+}
+
+/**
  * Resolve a plan's declared lookup tables to their address lists.
  *
  * REQUIRED, not best-effort, and that asymmetry with the builder is deliberate:
@@ -231,7 +257,7 @@ async function resolveLookupTables(
   const fetched =
     missing.length === 0
       ? {}
-      : await deadline.run("Fetching the vault lookup tables", () =>
+      : await preparationRead(deadline, "Fetching the vault lookup tables", () =>
           withTransientRpcRetry(() =>
             fetchAddressesForLookupTables(
               missing.map((table) => address(table)),
@@ -709,7 +735,6 @@ function failedSimulation(
  */
 async function compileVaultSimulation(input: {
   plan: EarnVaultTransactionPlan;
-  deadline: VaultPlanExecutionScope["deadline"];
   feePayer: Address;
   lifetime: BlockhashLifetime;
   tables: AddressesByLookupTableAddress;
@@ -718,19 +743,17 @@ async function compileVaultSimulation(input: {
   additionalTransactionBytes: number;
 }) {
   const compile = (tables: AddressesByLookupTableAddress, version: SdpTransactionVersion) =>
-    input.deadline.run("Compiling the vault simulation", () =>
-      // `sigVerify: false` + `replaceRecentBlockhash` so an unsigned message can be simulated: we
-      // want the PROGRAM's verdict, not a signature check. v1 is simulated at the maximum limits;
-      // the compiled message carries what it measured.
-      partiallySignTransactionMessageWithSigners(
-        vaultTransactionMessage(
-          input.plan,
-          input.feePayer,
-          input.lifetime,
-          tables,
-          version,
-          version === 1 ? MAX_COMPUTE_BUDGET : undefined
-        )
+    // `sigVerify: false` + `replaceRecentBlockhash` so an unsigned message can be simulated: we
+    // want the PROGRAM's verdict, not a signature check. v1 is simulated at the maximum limits;
+    // the compiled message carries what it measured.
+    partiallySignTransactionMessageWithSigners(
+      vaultTransactionMessage(
+        input.plan,
+        input.feePayer,
+        input.lifetime,
+        tables,
+        version,
+        version === 1 ? MAX_COMPUTE_BUDGET : undefined
       )
     );
   const moveToV1 = async () => ({
@@ -813,15 +836,18 @@ export async function simulateVaultPlan(
       feePayer,
       providerTransactionAllowance(input.fee)
     );
-    const result = await input.deadline.run("Simulating the provider vault transaction", () =>
-      createClusterRpc()
-        .simulateTransaction(getBase64EncodedWireTransaction(transaction), {
-          encoding: "base64",
-          commitment: "confirmed",
-          sigVerify: false,
-          replaceRecentBlockhash: false,
-        })
-        .send()
+    const result = await preparationRead(
+      input.deadline,
+      "Simulating the provider vault transaction",
+      () =>
+        createClusterRpc()
+          .simulateTransaction(getBase64EncodedWireTransaction(transaction), {
+            encoding: "base64",
+            commitment: "confirmed",
+            sigVerify: false,
+            replaceRecentBlockhash: false,
+          })
+          .send()
     );
     if (result.value.err) {
       const logs = result.value.logs ?? [];
@@ -901,13 +927,12 @@ export async function simulateVaultPlan(
         ? {}
         : resolveLookupTables(input.deadline, input.plan.lookupTables, input.tableReads)),
     input.swapProbe ??
-      input.deadline.run("Fetching the vault simulation blockhash", () =>
+      preparationRead(input.deadline, "Fetching the vault simulation blockhash", () =>
         getRecentBlockhash(rpc, "confirmed")
       ),
   ]);
   const compiled = await compileVaultSimulation({
     plan: input.plan,
-    deadline: input.deadline,
     feePayer,
     lifetime: { blockhash, lastValidBlockHeight },
     tables: readTables,
@@ -924,7 +949,7 @@ export async function simulateVaultPlan(
   // A plan with lookup tables is sized here, once its tables have compressed it.
   assertVaultTransactionFits(compiled.transaction, extraSigner, additionalTransactionBytes);
   const wire = getBase64EncodedWireTransaction(compiled.transaction);
-  const result = await input.deadline.run("Simulating the vault transaction", () =>
+  const result = await preparationRead(input.deadline, "Simulating the vault transaction", () =>
     rpc
       .simulateTransaction(wire, {
         encoding: "base64",

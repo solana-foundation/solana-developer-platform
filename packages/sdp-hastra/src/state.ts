@@ -304,8 +304,8 @@ export async function loadHastraState(
 /**
  * The validated live state in one request when the configs still name the
  * remembered vaults, else two. `extra`, the operation's own accounts, rides
- * the first request (so they fail as `PROGRAM_MISMATCH`, as their own reads
- * did) and comes back undecoded, for the operation to decode where it reads it.
+ * the first request (so they fail as `VAULT_UNREADABLE` with it) and comes back
+ * undecoded, for the operation to decode where it reads it.
  */
 export async function readHastraState(
   runtime: HastraRuntime,
@@ -332,7 +332,7 @@ export async function readHastraState(
   const values = await getMultipleAccountWires(
     runtime,
     [...firstAddresses, ...remembered, ...extra],
-    "PROGRAM_MISMATCH"
+    "VAULT_UNREADABLE"
   );
   const first = decodeRpcAccounts(values, firstAddresses);
   const [mintProgram, stakeProgram] = first;
@@ -456,7 +456,7 @@ export async function readHastraState(
   );
   const unread = vaultAddresses.filter((address) => !held.has(address));
   if (unread.length > 0) {
-    const reread = await getMultipleAccountWires(runtime, unread, "PROGRAM_MISMATCH");
+    const reread = await getMultipleAccountWires(runtime, unread, "VAULT_UNREADABLE");
     for (const [index, address] of unread.entries()) held.set(address, reread[index] ?? null);
   }
   const vaultAccounts = decodeRpcAccounts(

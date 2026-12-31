@@ -44,7 +44,7 @@ If `walletId` names a wallet you can't access or one that doesn't exist,
 SDP returns `404`. To include recent movements, pass up to 100
 comma-separated `earn.movement` IDs in
 `afterMovementIds`. A missing movement or one outside the selected scope
-returns `404`. If SDP can't verify confirmation, it returns `503`.
+returns `404`. If SDP can't verify confirmation, it returns `502` or `503`.
 
 Holdings sort by `createdAt` (UTC), newest first, then by descending position
 ID. Closed holdings drop off the list. Set `limit` to 1–100 (default 20) and

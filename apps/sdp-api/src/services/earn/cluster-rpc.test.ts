@@ -1,8 +1,11 @@
+import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { GENESIS_HASH_BY_CLUSTER, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "@/runtime/logger";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
+import { fetchFailedError } from "@/test/helpers/rpc-errors";
 import {
   assertClusterEndpoint,
   earnPoolNotConfigured,
@@ -42,6 +45,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const SANDBOX = { projectId: null, environment: "sandbox" } as const;
@@ -95,43 +99,79 @@ describe("earnProviderEndpointUrls", () => {
 
 describe("assertClusterEndpoint", () => {
   const cluster: SolanaCluster = "devnet";
+  /** A caller can't fix SDP's setup, so its answer names no setting; the log does. */
+  const notConfigured = {
+    code: "PROVIDER_NOT_CONFIGURED",
+    message: "Solana RPC is not available for this environment.",
+  };
 
-  it("names the managed pool keys when the cluster has no endpoint", () => {
+  it("names the managed pool keys in the log when the cluster has no endpoint", () => {
+    const logged = vi.spyOn(getLogger(), "error");
     expect(inSandbox(() => earnProviderEndpointUrls(cluster))).toEqual([]);
-    expect(earnPoolNotConfigured(cluster)).toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
-      message: expect.stringContaining("SOLANA_RPC_<PROVIDER>_DEVNET_API_KEY_URL"),
-    });
+    expect(earnPoolNotConfigured(cluster)).toMatchObject(notConfigured);
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining("SOLANA_RPC_<PROVIDER>_DEVNET_API_KEY_URL")
+    );
     expect(requests).toEqual([]);
   });
 
   it("refuses a URL outside the cluster's pool without probing it", async () => {
+    const logged = vi.spyOn(getLogger(), "error");
     vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", endpoint("devnet-pool"));
 
     await expect(
       inSandbox(() => assertClusterEndpoint(cluster, endpoint("stranger")))
-    ).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
-      message: expect.stringContaining("not in the devnet managed pool"),
-    });
+    ).rejects.toMatchObject(notConfigured);
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("not in the devnet managed pool"));
     expect(requests).toEqual([]);
   });
 
   it("refuses an endpoint that serves another cluster, probing it once per cooldown", async () => {
+    const logged = vi.spyOn(getLogger(), "error");
     vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", endpoint("devnet-pool"));
     genesisFor.mockReturnValue(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await expect(
         inSandbox(() => assertClusterEndpoint(cluster, endpoint("devnet-pool")))
-      ).rejects.toMatchObject({
-        code: "PROVIDER_NOT_CONFIGURED",
-        message: expect.stringContaining(
-          `reports genesis ${GENESIS_HASH_BY_CLUSTER["mainnet-beta"]}, not ${GENESIS_HASH_BY_CLUSTER.devnet}`
-        ),
-      });
+      ).rejects.toMatchObject(notConfigured);
     }
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `reports genesis ${GENESIS_HASH_BY_CLUSTER["mainnet-beta"]}, not ${GENESIS_HASH_BY_CLUSTER.devnet}`
+      )
+    );
     expect(requests).toHaveLength(1);
+  });
+
+  it.each([401, 403])("refuses an endpoint that answers HTTP %i, a refused key", async (status) => {
+    vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", endpoint("devnet-pool"));
+    vi.stubGlobal("fetch", async () => new Response("bad key", { status }));
+
+    await expect(
+      inSandbox(() => assertClusterEndpoint(cluster, endpoint("devnet-pool")))
+    ).rejects.toMatchObject(notConfigured);
+  });
+
+  it.each([
+    ["HTTP 429", async () => new Response("slow down", { status: 429 })],
+    ["HTTP 503", async () => new Response("overloaded", { status: 503 })],
+    ["HTTP 522 from a gateway", async () => new Response("no origin", { status: 522 })],
+    ["a maintenance page", async () => new Response("<html>maintenance</html>")],
+    ["a refused connection", () => Promise.reject(fetchFailedError())],
+    ["a timeout", () => Promise.reject(new DOMException("timed out", "TimeoutError"))],
+  ])("reads %s as an outage, not a missing setup", async (_failure, answer) => {
+    vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", endpoint("devnet-pool"));
+    vi.stubGlobal("fetch", answer);
+
+    const refused = inSandbox(() => assertClusterEndpoint(cluster, endpoint("devnet-pool")));
+    await expect(refused).rejects.toBeInstanceOf(RpcUnavailableError);
+    // The failover reads the cause to decide whether the next endpoint could answer.
+    await expect(refused).rejects.toMatchObject({
+      reason: "upstream_unavailable",
+      cluster,
+      cause: expect.any(Error),
+    });
   });
 
   it("evicts a failed probe so the endpoint can recover, then trusts the proof", async () => {

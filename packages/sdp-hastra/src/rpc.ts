@@ -42,7 +42,13 @@ export async function rpcRequest<T>(
       `The Solana RPC answered HTTP ${response.status} while ${description}.`
     );
   }
-  const body = (await response.json()) as { result?: T; error?: unknown };
+  const body: { result?: T; error?: unknown } = await response.json().catch((cause: unknown) => {
+    throw new SdpHastraError(
+      code,
+      `The Solana RPC returned an unreadable answer while ${description}.`,
+      { cause }
+    );
+  });
   if (body.error !== undefined || body.result === undefined) {
     throw new SdpHastraError(code, `The Solana RPC returned an error while ${description}.`);
   }
@@ -58,7 +64,7 @@ export function decodeRpcAccount(value: RpcAccountWire | null, address: string):
     typeof value.executable !== "boolean"
   ) {
     throw new SdpHastraError(
-      "PROGRAM_MISMATCH",
+      "VAULT_UNREADABLE",
       `The Solana RPC returned malformed account data for ${address}.`
     );
   }
@@ -94,7 +100,7 @@ export async function getMultipleAccountWires(
 export async function getMultipleAccounts(
   runtime: HastraRuntime,
   addresses: readonly string[],
-  code: SdpHastraErrorCode = "PROGRAM_MISMATCH"
+  code: SdpHastraErrorCode
 ): Promise<(RpcAccount | null)[]> {
   return decodeRpcAccounts(await getMultipleAccountWires(runtime, addresses, code), addresses);
 }
@@ -102,7 +108,7 @@ export async function getMultipleAccounts(
 export async function getAccount(
   runtime: HastraRuntime,
   address: string,
-  code: SdpHastraErrorCode = "PROGRAM_MISMATCH",
+  code: SdpHastraErrorCode,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<RpcAccount | null> {
   const result = await rpcRequest<{ value?: RpcAccountWire | null }>(
@@ -191,12 +197,12 @@ async function readRentExemptMinimum(
     // biome-ignore lint/security/noSecrets: public Solana JSON-RPC method name, not a credential.
     "getMinimumBalanceForRentExemption",
     [bytes, { commitment: "confirmed" }],
-    "PROGRAM_MISMATCH",
+    "VAULT_UNREADABLE",
     `reading ${label} rent`
   );
   if (!nonNegativeSafeInteger(lamports)) {
     throw new SdpHastraError(
-      "PROGRAM_MISMATCH",
+      "VAULT_UNREADABLE",
       `The Solana RPC returned an invalid ${label} rent.`
     );
   }

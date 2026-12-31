@@ -131,10 +131,7 @@ describe("Earn RPC fallback", () => {
       rpc.run("Read vault", () =>
         rpc.resolve({ ...runtime, environment: "production" }, "mainnet-beta")
       )
-    ).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
-      message: expect.stringContaining("SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL"),
-    });
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
     expect(probedUrls).toEqual([]);
   });
 
@@ -183,7 +180,9 @@ describe("Earn RPC fallback", () => {
       await rpc.resolve(runtime, "devnet");
       throw rpcHttpError(503);
     });
-    await expect(rpc.run("Read vault", read)).rejects.toThrow(/reports genesis/);
+    await expect(rpc.run("Read vault", read)).rejects.toMatchObject({
+      code: "PROVIDER_NOT_CONFIGURED",
+    });
     expect(read).toHaveBeenCalledTimes(2);
     expect(probedUrls).toEqual([primary, fallback]);
   });

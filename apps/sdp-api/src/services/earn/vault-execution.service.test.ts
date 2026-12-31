@@ -1237,7 +1237,7 @@ describe("vault lookup-table reads", () => {
     const failure = new Error("Invalid params: invalid account address");
     lookupTableSend.mockRejectedValue(failure);
 
-    await expect(simulate()).rejects.toBe(failure);
+    await expect(simulate()).rejects.toMatchObject({ code: "SOLANA_RPC_ERROR", cause: failure });
 
     expect(lookupTableSend).toHaveBeenCalledOnce();
     expect(simulateSend).not.toHaveBeenCalled();
@@ -1491,6 +1491,59 @@ describe("strategy execution preparation", () => {
     });
     expect(factory.createClusterRpc).toHaveBeenCalledTimes(1);
     expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("vault preparation reads that fail", () => {
+  const simulate = () =>
+    simulateVaultPlan({
+      deadline: createVaultDeadline(5_000),
+      expectedAssetIdentity: plan.assetIdentity,
+      plan: { ...plan, lookupTables: ["11111111111111111111111111111113"] },
+      owner: ownerAddress,
+      fee: { kind: "wallet-pays" },
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+  });
+
+  describe.each([
+    { read: "lookup tables", send: () => lookupTableSend },
+    { read: "blockhash", send: () => vi.mocked(solanaRpc.getRecentBlockhash) },
+    { read: "simulation", send: () => simulateSend },
+  ])("$read", ({ send }) => {
+    it.each([
+      {
+        failure: "a dropped connection",
+        cause: fetchFailedError(),
+        answer: { code: "RPC_UNAVAILABLE", statusCode: 503, reason: "upstream_unavailable" },
+      },
+      {
+        failure: "a page that isn't JSON",
+        cause: new SyntaxError("Unexpected token '<'"),
+        answer: { code: "SOLANA_RPC_ERROR", statusCode: 502 },
+      },
+    ])("answers $failure as RPC's failure, not SDP's", async ({ cause, answer }) => {
+      send().mockRejectedValue(cause);
+
+      const rejection = expect(simulate()).rejects.toMatchObject({ ...answer, cause });
+      await Promise.all([rejection, vi.runAllTimersAsync()]);
+    });
+  });
+
+  it("answers a read that outlives the workflow's deadline as unavailable RPC", async () => {
+    simulateSend.mockReturnValue(new Promise(() => undefined));
+
+    const rejection = expect(simulate()).rejects.toMatchObject({
+      code: "RPC_UNAVAILABLE",
+      reason: "upstream_unavailable",
+      cluster: "devnet",
+      message: "Simulating the vault transaction timed out after 5000ms",
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await rejection;
   });
 });
 

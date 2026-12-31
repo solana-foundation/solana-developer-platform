@@ -63,6 +63,22 @@ export function toEarnVaultTransactionPlan(plan: KaminoInstructionPlan): EarnVau
   };
 }
 
+/** The slot one operation prices against. A failed read is `VAULT_UNREADABLE`, as every other is. */
+async function readSlot(
+  rpc: ReturnType<typeof createKaminoRpc>,
+  cluster: SolanaCluster
+): Promise<bigint> {
+  try {
+    return await rpc.getSlot().send();
+  } catch (cause) {
+    throw new SdpKaminoError(
+      "VAULT_UNREADABLE",
+      `Kamino could not read the current slot on ${cluster}.`,
+      { cause }
+    );
+  }
+}
+
 /**
  * Kamino as an EXECUTING provider: the catalogue client plus the vault-direct
  * capability, money-in AND money-out (`EarnVaultWithdrawProvider`), and the
@@ -170,7 +186,7 @@ export class KaminoVaultDirectClient
       ctx,
       "Quoting the vault deposit",
       async (runtime, assertActive) => {
-        const slot = await createKaminoRpc(runtime.rpcUrl).getSlot().send();
+        const slot = await readSlot(createKaminoRpc(runtime.rpcUrl), runtime.cluster);
         assertActive();
         return quoteKaminoDeposit(
           runtime,
@@ -237,7 +253,7 @@ export class KaminoVaultDirectClient
       ctx,
       "Building the vault withdrawal",
       async (runtime, assertActive) => {
-        const slot = await createKaminoRpc(runtime.rpcUrl).getSlot().send();
+        const slot = await readSlot(createKaminoRpc(runtime.rpcUrl), runtime.cluster);
         assertActive();
         return buildKaminoWithdrawPlan(
           runtime,
@@ -271,7 +287,7 @@ export class KaminoVaultDirectClient
       ctx,
       "Quoting the vault withdrawal",
       async (runtime, assertActive) => {
-        const slot = await createKaminoRpc(runtime.rpcUrl).getSlot().send();
+        const slot = await readSlot(createKaminoRpc(runtime.rpcUrl), runtime.cluster);
         assertActive();
         return quoteKaminoWithdraw(
           runtime,
@@ -310,7 +326,7 @@ export class KaminoVaultDirectClient
 
       // One shared slot makes the page internally consistent. The client carries
       // the same transport deadline as every nested Kamino SDK read below.
-      const slot = await createKaminoReadRpc(runtime.rpcUrl).getSlot().send();
+      const slot = await readSlot(createKaminoReadRpc(runtime.rpcUrl), runtime.cluster);
       assertActive();
 
       const results = await readKaminoPositions(
