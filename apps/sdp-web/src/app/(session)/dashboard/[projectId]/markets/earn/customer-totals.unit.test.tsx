@@ -445,6 +445,13 @@ describe("Customers period totals", () => {
       async (gap) => {
         read.mockResolvedValue(totals({ totalsByToken: [], coverage: { ...NO_GAPS, [gap]: 1 } }));
         await renderCustomers(search);
+        expect(row("Deposits")).toBe("$0.00");
+        expect(row("Withdrawals")).toBe("$0.00");
+        expect(note()).toContain(
+          gap === "quotedFeeCount"
+            ? "1 transaction has only a quoted fee."
+            : "1 network fee is unknown and left out."
+        );
       }
     );
 
