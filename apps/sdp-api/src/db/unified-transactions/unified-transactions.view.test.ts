@@ -1,4 +1,4 @@
-import { EARN_MOVEMENT_STATUSES } from "@sdp/types/earn";
+import { EARN_EXECUTION_MODELS } from "@sdp/types/earn";
 import {
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
@@ -198,11 +198,7 @@ describe("unified_transactions view (postgres)", () => {
 
   it("maps every live module status to a non-null status class", async () => {
     for (const module of UNIFIED_TRANSACTION_MODULES) {
-      const statuses =
-        module === "earn"
-          ? EARN_MOVEMENT_STATUSES.vault_direct
-          : UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].moduleStatuses;
-      for (const status of statuses) {
+      for (const status of UNIFIED_TRANSACTION_MODULE_CONTRACTS[module].moduleStatuses) {
         const id = await seeders[module](status);
         await assertProjectedStatus(module, id, status);
       }
@@ -312,7 +308,8 @@ describe("unified_transactions view (postgres)", () => {
       );
     }
     const earnRows = await getDb(env).queryMany<{ status: string }>(
-      "SELECT DISTINCT status FROM earn_movement_statuses ORDER BY status"
+      "SELECT DISTINCT status FROM earn_movement_statuses WHERE execution_model = ANY (?::text[]) ORDER BY status",
+      [[...EARN_EXECUTION_MODELS]]
     );
     expect(earnRows.map((row) => row.status)).toEqual(
       [...UNIFIED_TRANSACTION_MODULE_CONTRACTS.earn.moduleStatuses].sort()

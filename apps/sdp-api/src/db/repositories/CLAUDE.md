@@ -29,8 +29,8 @@ strings used for hashing. See the shared
 ## Earn: one movement ledger
 
 `earn_movements` is the single authoritative record of every Earn money
-movement — both directions, both execution models — and `earn_positions` is the
-single holdings table behind it (PRO-1705). `earn-movements.repository.ts` owns
+movement, in both directions, and `earn_positions` is the single holdings table
+behind it (PRO-1705). `earn-movements.repository.ts` owns
 initiated movements and holdings. `earn-vault-withdrawal-requests.repository.ts`
 also writes observed async payouts, atomically with request fulfillment.
 The mechanism-split predecessors
@@ -280,7 +280,7 @@ Things that will bite:
   custody execution another account paid for, and a queued cancel proven by its
   closing event instead of its receipt.
 - **Ids are heterogeneous by design.** History keeps the ids the projection
-  preserved, so nothing may parse an id for its kind — read `execution_model`.
+  preserved, so nothing may parse an id for its kind.
 - **`getUnsettledVaultMovementStats` duplicates `claimUnsettledVaultMovements`'
   predicate by copy, and only a test binds them** (PRO-1863). The stats read
   feeds the backlog and movement-age alerts, so a predicate that drifts from

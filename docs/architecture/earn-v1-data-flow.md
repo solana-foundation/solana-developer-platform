@@ -133,12 +133,7 @@ for a later product need.
 
 ## Execution era (PRO-1634 — arrived for `vault_direct`)
 
-**This is now half true.** For the CUSTODIAL shape it still holds exactly: a
-program is funded by sending stablecoins to its deposit address, with no
-SDP-built transaction and no custody signing. (The Ground integration that used
-this shape was removed; the routes and contracts stay provider-neutral.)
-
-For the NON-CUSTODIAL (`vault_direct`) shape it no longer does. A K-Vault has no
+Every Earn position is non-custodial (`vault_direct`). A K-Vault has no
 address to send to, so the only way money moves is SDP building an instruction,
 signing it with an organization custody wallet and submitting it. That path
 exists: `@sdp/kamino` builds the plan, `POST /v1/earn/vault-deposits` signs and
@@ -224,12 +219,12 @@ reconciliation Cron Definitions.
 
 The Ground integration was the one live implementation of the custodial shape:
 an address-funded omnibus portfolio wallet the provider observes and rebalances,
-with SDP holding no signing role. It has been REMOVED — client, credentials and
-catalogue rows — and no registered provider implements
-`EarnPortfolioWalletProvider` today. The program routes, the portfolio ledger
-and the capability contract stay provider-neutral so a future custodial
-provider can light them up; the full flow as it shipped is in git history and
-ADR 0002's 2026-08-03 addendum.
+with SDP holding no signing role. All of it has been REMOVED: the client, the
+credentials, the catalogue rows, the program routes, the capability contract, the
+ledger rows (migration 0241) and the `custodial` execution model with its
+statuses. The lookup tables `earn_execution_models` and `earn_movement_statuses`
+still list that model; no movement uses it. The full flow as it shipped is in git
+history and ADR 0002's 2026-08-03 addendum.
 
 ## Open infra decisions (mirror of the V1 decision list)
 

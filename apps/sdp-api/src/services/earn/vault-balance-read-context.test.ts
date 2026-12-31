@@ -176,7 +176,6 @@ describe("vault balance confirmation context", () => {
     { ...movement, project_id: "foreign" },
     { ...movement, environment: "production" },
     { ...movement, custody_wallet_id: "unbound" },
-    { ...movement, execution_model: "custodial" },
   ])("refuses a foreign or unreadable movement before any RPC call", async (row) => {
     mocks.movements.mockResolvedValueOnce(row === null ? [] : [{ ...row, id: "one" }]);
     await expect(resolveInScope(input, "sandbox")).rejects.toMatchObject({

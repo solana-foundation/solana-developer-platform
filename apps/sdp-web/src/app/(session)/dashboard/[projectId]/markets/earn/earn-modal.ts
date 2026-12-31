@@ -2,8 +2,7 @@ import type { Modal } from "@sdp/ui/modal";
 import type { ComponentProps } from "react";
 
 /**
- * The frame every Earn transaction dialog shares (deposit, withdrawal, the exit chooser, queued
- * and par requests, custodial withdrawal), and the placeholder shown while one loads: one
+ * The frame every Earn transaction dialog shares, and the placeholder shown while one loads: one
  * width, so moving between them or from the placeholder to the dialog never resizes it, and a
  * top edge that stays put while a step's height changes.
  */

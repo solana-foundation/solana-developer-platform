@@ -6,7 +6,6 @@ import {
   CUSTODY_SETUP_REFUSAL_REASONS,
   type CustodyProvider,
 } from "./custody";
-import { EARN_EXECUTION_MODELS } from "./earn";
 import {
   type EarnStrategyParticipation,
   earnStrategyParticipationSchema,
@@ -63,7 +62,7 @@ export function isRetiredRampProviderId(value: string): value is RetiredRampProv
  * Kamino, Veda, and Jupiter Lend use public APIs or on-chain state. Ondo's
  * execution readiness depends on the platform Jupiter key. WisdomTree uses
  * environment-specific Connect credentials. The availability registry owns
- * those distinctions; do not infer credentials from the deposit style.
+ * those distinctions.
  */
 export const EARN_PROVIDERS = [
   "veda",
@@ -82,48 +81,6 @@ export type EarnProviderId = (typeof EARN_PROVIDERS)[number];
 export function findEarnProviderId(provider: string): EarnProviderId | undefined {
   return EARN_PROVIDERS.find((id) => id === provider);
 }
-
-/**
- * How money reaches a provider's vault — the shape of its deposit, not whether
- * it is offered.
- *
- * - `custodial` — SDP provisions a provider-managed portfolio wallet and the
- *   customer funds THAT address. SDP never signs; it watches the address and the
- *   provider deploys on its own rebalance. (No current provider uses this.)
- * - `vault_direct`: the position is non-custodial and reached through an
- *   on-chain transaction signed by the organization's selected custody wallet
- *   or an end user's wallet. There is no generic provider deposit
- *   address to fund; SDP builds the transaction and either submits the
- *   custody-signed form or verifies and submits the caller-signed form. Every
- *   current provider uses this shape, including the registered but pre-launch
- *   WisdomTree integration.
- *
- * **The difference is load-bearing in the UI and is not cosmetic.** A custodial
- * program has a real deposit ADDRESS a customer can fund without a provider-built
- * transaction. A vault-direct `providerReference` may be a vault, market, or mint,
- * and presenting it as a send target can destroy or strand funds. Any surface
- * that says "send funds to X" must branch on this.
- *
- * Declared here rather than derived from a provider id at each call site, and
- * exhaustive over `EarnProviderId` so a new provider must state its shape. It
- * records how the provider builds its current on-chain deposit transactions.
- *
- * ── One vocabulary, not two that happen to match (PRO-1705) ───────────────
- * A provider's deposit style IS the execution model every movement through it
- * is executed by, so this is `EARN_EXECUTION_MODELS` under the name that reads
- * correctly when the subject is a provider rather than a movement. The ledger's
- * `execution_model` column and this const therefore cannot drift apart.
- *
- * The aliasing is deliberate but not free: `EarnDepositStyle` and
- * `EarnExecutionModel` are now the SAME type, so the compiler no longer
- * distinguishes "how money reaches this provider" from "how this movement was
- * executed". That is sound precisely because they are one fact — but if a
- * provider ever gains a deposit style that is not an execution model (a second
- * way in to the same on-chain vault, say), this must become its own tuple again
- * rather than gaining a member here.
- */
-export const EARN_DEPOSIT_STYLES = EARN_EXECUTION_MODELS;
-export type EarnDepositStyle = (typeof EARN_DEPOSIT_STYLES)[number];
 
 /**
  * What Solana finality proves for one movement through a provider.
@@ -165,8 +122,6 @@ export interface EarnProviderDescriptor {
   readonly singleShareAccount: boolean;
   /** Informational provider requirements; stored strategy metadata cannot override them. */
   readonly participation: EarnStrategyParticipation;
-  /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
-  readonly depositStyle: EarnDepositStyle;
   /**
    * What Solana finality proves for a deposit: `provider_order` means the
    * transaction pays the provider and the provider strikes shares later.
@@ -242,17 +197,11 @@ function deployedClusters(
  * Upshift and Perena are registered so the sync and the registry-consistency
  * test have an entry, but never implemented: their clients throw
  * NOT_IMPLEMENTED and they catalogue nothing, so there is nothing to offer.
- * They implement no portfolio-wallet capability either, so SDP holds no
- * fundable address for them and must not imply one — `vault_direct` is the
- * answer that promises nothing, not a claim about how they will eventually
- * work. Whoever implements one flips its deposit style and the capability
- * together; the drift test fails until they agree. With no client and no
- * deployment anywhere, they take deposits nowhere.
+ * With no client and no deployment anywhere, they take deposits nowhere.
  */
 const UNIMPLEMENTED_PROVIDER = {
   singleShareAccount: false,
   participation: UNKNOWN_EARN_STRATEGY_PARTICIPATION,
-  depositStyle: "vault_direct",
   depositSettlement: "atomic",
   withdrawalSettlement: "atomic",
   depositSlippageFloor: null,
@@ -278,11 +227,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://veda.tech/terms",
     },
-    // Implemented: a non-custodial BoringVault deposit signed from the
-    // organization's custody wallet, same shape as Kamino. Not a stub's
-    // placeholder — `@sdp/veda` builds the instruction and implements no
-    // portfolio-wallet capability, which is what the drift test asserts.
-    depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
     depositSlippageFloor: { defaultToleranceBps: 10 },
@@ -324,7 +268,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://kamino.com/terms",
     },
-    depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
     // Kamino deposits carry a caller-chosen minSharesOut wherever the vault
@@ -355,7 +298,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://developers.jup.ag/docs/legal/terms-of-use",
     },
-    depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
     depositSlippageFloor: { defaultToleranceBps: 10 },
@@ -382,11 +324,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://docs.ondo.finance/legal/terms-of-service",
     },
-    // Non-custodial like Kamino/Veda, though the "vault" is the open market:
-    // the deposit is a custody-signed USDC→USDY swap and the position is the
-    // USDY balance in the organization's own wallet. There is no address to
-    // fund, so `vault_direct` is the truthful shape here too.
-    depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
     // The deposit is a market swap, so its builder REQUIRES an explicit floor
@@ -415,9 +352,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://hastra.io/terms",
     },
-    // One owner-signed transaction performs USDC -> wYLDS -> PRIME. Hastra does
-    // not expose a deposit address and never takes custody of the signing key.
-    depositStyle: "vault_direct",
     // The ordinary deposit transaction mints wYLDS and stakes it for PRIME in
     // the same Solana transaction; there is no provider order after finality.
     depositSettlement: "atomic",
@@ -458,8 +392,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // presenting it as one would strand money: attribution runs through the
     // SENDING wallet's KYC registration, so USDC from an unregistered wallet is
     // not a subscription. Money moves only when SDP builds the transfer for an
-    // eligibility-checked owner and that owner signs — the vault_direct shape.
-    depositStyle: "vault_direct",
+    // eligibility-checked owner and that owner signs.
     depositSettlement: "provider_order",
     withdrawalSettlement: "provider_order",
     depositSlippageFloor: null,
@@ -487,7 +420,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://docs.nest.credit/security-and-compliance/terms-and-conditions",
     },
-    depositStyle: "vault_direct",
     depositSettlement: "provider_order",
     withdrawalSettlement: "provider_order",
     depositSlippageFloor: null,
@@ -529,8 +461,6 @@ export function earnProviderUsesSingleShareAccount(provider: string): boolean {
   return earnProviderDescriptor(provider)?.singleShareAccount === true;
 }
 
-/** Each provider's deposit shape (`EarnProviderDescriptor.depositStyle`). */
-export const EARN_PROVIDER_DEPOSIT_STYLE = descriptorColumn("depositStyle");
 /** What finality proves for a deposit (`EarnProviderDescriptor.depositSettlement`). */
 export const EARN_PROVIDER_DEPOSIT_SETTLEMENT = descriptorColumn("depositSettlement");
 export const EARN_ATOMIC_DEPOSIT_PROVIDERS = EARN_PROVIDERS.filter(
@@ -562,18 +492,6 @@ export function earnProviderDepositSettlement(provider: string): EarnMovementSet
 /** Unknown providers fail closed because atomicity is a positive settlement claim. */
 export function earnProviderWithdrawalSettlement(provider: string): EarnMovementSettlement {
   return earnProviderDescriptor(provider)?.withdrawalSettlement ?? "provider_order";
-}
-
-/**
- * Deposit shape for an OPEN provider string, defaulting to `vault_direct`.
- *
- * The default is the conservative one: `custodial` is the claim that SDP holds a
- * fundable address for this provider, and inventing that for an unrecognized id
- * would put a wrong send target in front of a customer. `vault_direct` promises
- * nothing SDP has to deliver.
- */
-export function earnDepositStyle(provider: string): EarnDepositStyle {
-  return earnProviderDescriptor(provider)?.depositStyle ?? "vault_direct";
 }
 
 /** Unknown providers fail closed to the ordinary enforceable-floor policy. */

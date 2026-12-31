@@ -103,15 +103,10 @@ SELECT
   'earn' AS module,
   CASE module_status
     WHEN 'requested' THEN 'pending'
-    WHEN 'processing' THEN 'pending'
-    WHEN 'pending_approval' THEN 'pending'
     WHEN 'submitted' THEN 'pending'
     WHEN 'confirmed' THEN 'succeeded'
     WHEN 'finalized' THEN 'succeeded'
-    WHEN 'completed' THEN 'succeeded'
-    WHEN 'partially_completed' THEN 'succeeded'
     WHEN 'failed' THEN 'failed'
-    WHEN 'cancelled' THEN 'canceled'
   END AS status
 FROM (
 SELECT
@@ -131,7 +126,7 @@ SELECT
     WHEN em.provider = 'kamino' AND em.execution_model = 'vault_direct'
       AND em.direction = 'deposit' AND em.status IN ('confirmed', 'finalized')
       AND em.deposit_receipt_observed_at IS NULL THEN NULL::text
-    WHEN em.status IN ('completed', 'partially_completed', 'confirmed', 'finalized')
+    WHEN em.status IN ('confirmed', 'finalized')
       THEN COALESCE(em.token_amount_settled, em.amount_settled)
     ELSE em.amount_requested
   END AS amount,

@@ -4,11 +4,7 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
-import {
-  EARN_PROVIDERS,
-  earnDepositStyle,
-  earnStrategyParticipation,
-} from "@sdp/types/provider-access";
+import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-access";
 import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -64,10 +60,6 @@ function withDiscoveryCapabilities<Result extends { strategies: readonly object[
     })),
   };
 }
-
-const VAULT_DIRECT_EARN_PROVIDERS = EARN_PROVIDERS.filter(
-  (provider) => earnDepositStyle(provider) === "vault_direct"
-);
 
 // jsdom implements no ResizeObserver, while the details modal's tabs read it.
 if (!globalThis.ResizeObserver) {
@@ -2750,7 +2742,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
 describe("EarnHoldingsWorkspace: provider access", () => {
   const available = { entitled: true, configured: true, enabled: true };
   const everyProvider: EarnProviderAccess = Object.fromEntries(
-    VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
+    EARN_PROVIDERS.map((provider) => [provider, available])
   );
 
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
@@ -2790,7 +2782,7 @@ describe("EarnHoldingsWorkspace: provider access", () => {
     // mirrored mainnet rows (never fundable from sandbox) cannot reopen it.
     renderWithAccess(
       Object.fromEntries(
-        VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [
+        EARN_PROVIDERS.map((provider) => [
           provider,
           { entitled: true, configured: false, enabled: false },
         ])

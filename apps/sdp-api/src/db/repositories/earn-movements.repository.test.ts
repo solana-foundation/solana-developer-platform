@@ -538,11 +538,13 @@ describe("Unified earn movement ledger (postgres)", () => {
   });
 
   describe("vocabulary conformance", () => {
+    // The lookup tables keep the rows of the retired `custodial` model until a migration deletes
+    // them. No movement uses them and @sdp/types does not declare them.
     it("seeds exactly the execution models, directions and statuses @sdp/types declares", async () => {
       const db = getDb(env);
 
       const models = await db
-        .prepare("SELECT id FROM earn_execution_models ORDER BY id")
+        .prepare("SELECT id FROM earn_execution_models WHERE id <> 'custodial' ORDER BY id")
         .all<{ id: string }>();
       expect((models.results ?? []).map((row) => row.id)).toEqual(
         [...EARN_EXECUTION_MODELS].sort()
@@ -557,7 +559,7 @@ describe("Unified earn movement ledger (postgres)", () => {
 
       const statuses = await db
         .prepare(
-          "SELECT execution_model, status, is_terminal FROM earn_movement_statuses ORDER BY execution_model, status"
+          "SELECT execution_model, status, is_terminal FROM earn_movement_statuses WHERE execution_model <> 'custodial' ORDER BY execution_model, status"
         )
         .all<{ execution_model: string; status: string; is_terminal: boolean }>();
 

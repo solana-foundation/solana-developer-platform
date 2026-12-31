@@ -3,11 +3,7 @@ import { providerNotConfigured } from "@sdp/earn/errors";
 import { isClusterFundableInEnvironment } from "@sdp/earn/support";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import {
-  type EarnProviderId,
-  earnDepositStyle,
-  isVaultDirectDepositEnabled,
-} from "@sdp/types/provider-access";
+import { type EarnProviderId, isVaultDirectDepositEnabled } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -93,7 +89,6 @@ export async function assertRecordedStrategyDepositAdmitted(
 ): Promise<void> {
   const { environment } = currentClusterScope();
   assertStrategyOnShelf(strategy);
-  assertVaultDirectDepositStyle(strategy.provider);
   if (!isEarnProviderId(strategy.provider))
     throw providerNotConfigured("Strategy provider is unavailable");
   assertVaultDepositEnvironmentOpen(environment, strategy.provider);
@@ -130,19 +125,8 @@ function assertVaultDepositEnvironmentOpen(
 }
 
 /**
- * The vault-deposit shape: a custodial provider reaching a vault route would
- * silently skip its wallet-provisioning model. It depends on the provider
- * alone, so the custody deposit checks it before its replay lookup.
- */
-export function assertVaultDirectDepositStyle(provider: string): void {
-  if (earnDepositStyle(provider) !== "vault_direct") {
-    throw badRequest(`${provider} does not support strategy deposits.`);
-  }
-}
-
-/**
  * Shared money-in admission for strategy preparation and execution adapters.
- * Runs in order: the Earn shelf, deposit-style shape, provider registration, environment capability,
+ * Runs in order: the Earn shelf, provider registration, environment capability,
  * the project provider rule, catalogue admission and the organization's
  * jurisdiction. The builder checks the exposure cap once it knows the
  * amount in the vault's deposit token. Withdrawal handlers must never call
@@ -158,7 +142,6 @@ export async function assertVaultDepositAdmissible(
   const { environment } = currentClusterScope();
 
   assertStrategyOnShelf(strategy);
-  assertVaultDirectDepositStyle(strategy.provider);
   if (!isEarnProviderId(strategy.provider)) {
     throw providerNotConfigured(
       `Earn provider ${strategy.provider} is not available in this deployment`

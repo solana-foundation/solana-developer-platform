@@ -17030,7 +17030,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`kind`** · `string` · required · one of `deposit`, `withdraw`
 
-        - **`moduleStatus`** · `string` · required · one of `requested`, `processing`, `pending_approval`, `completed`, `partially_completed`, `failed`, `cancelled`, `submitted`, `confirmed`, `finalized`
+        - **`moduleStatus`** · `string` · required · one of `requested`, `submitted`, `confirmed`, `finalized`, `failed`
 
       - **module: "dvp"**
 

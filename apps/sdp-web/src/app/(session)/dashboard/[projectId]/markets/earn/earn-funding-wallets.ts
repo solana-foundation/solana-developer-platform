@@ -16,12 +16,9 @@ import { dashboardRequest } from "@/lib/dashboard-fetch";
  * Funding wallets for the deposit flow: the org's own SDP wallets, plus the
  * display helpers every surface that names one needs.
  *
- * An SDP wallet is the funding source, never the Earn product itself. For a
- * custodial program the operator transfers funds to the provider's address, so
- * the choice shapes instructions only. For a `vault_direct` deposit the chosen
- * custody-wallet row is sent to the API because that wallet signs the on-chain
- * deposit and holds the resulting shares. One live wallet inventory serves
- * both flows; their write contracts remain deliberately separate.
+ * An SDP wallet is the funding source, never the Earn product itself. The
+ * chosen custody-wallet row is sent to the API because that wallet signs the
+ * on-chain deposit and holds the resulting shares.
  */
 
 /**

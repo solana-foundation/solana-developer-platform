@@ -294,7 +294,7 @@ export async function authorizeStoredEarnWithdrawal(
       environment: actor.environment,
       positionId: intent.positionId,
     });
-    if (position === null || position.kind !== "vault_direct") throw notFound("Earn position");
+    if (position === null) throw notFound("Earn position");
     if (position.custody_wallet_id !== null) {
       source = await resolveStrategyWallet(c, actor, position.custody_wallet_id);
     } else {

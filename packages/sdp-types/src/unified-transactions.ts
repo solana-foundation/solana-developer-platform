@@ -29,10 +29,6 @@ export interface UnifiedTransactionModuleContract {
   status: Record<string, UnifiedTransactionStatus>;
 }
 
-export const EARN_TRANSACTION_MODULE_STATUSES = [
-  ...new Set([...EARN_MOVEMENT_STATUSES.custodial, ...EARN_MOVEMENT_STATUSES.vault_direct]),
-];
-
 export const UNIFIED_TRANSACTION_MODULE_CONTRACTS = {
   payments: {
     kinds: [
@@ -66,20 +62,15 @@ export const UNIFIED_TRANSACTION_MODULE_CONTRACTS = {
   },
   earn: {
     kinds: ["deposit", "withdraw"],
-    moduleStatuses: EARN_TRANSACTION_MODULE_STATUSES,
+    moduleStatuses: EARN_MOVEMENT_STATUSES.vault_direct,
     status: {
       requested: "pending",
-      processing: "pending",
-      pending_approval: "pending",
       submitted: "pending",
       confirmed: "succeeded",
       finalized: "succeeded",
-      completed: "succeeded",
-      partially_completed: "succeeded",
       failed: "failed",
-      cancelled: "canceled",
     } as const satisfies Record<
-      (typeof EARN_TRANSACTION_MODULE_STATUSES)[number],
+      (typeof EARN_MOVEMENT_STATUSES.vault_direct)[number],
       UnifiedTransactionStatus
     >,
   },

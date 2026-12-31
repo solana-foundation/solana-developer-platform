@@ -3,7 +3,6 @@ import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import { earnDepositSwapMints } from "@sdp/types/earn-deposit-eligibility";
 import {
   type EarnProviderId,
-  earnDepositStyle,
   isVaultDirectDepositEnabled,
   type ProviderAvailabilityEntry,
 } from "@sdp/types/provider-access";
@@ -30,13 +29,9 @@ export type EarnDepositFundingStrategy = Pick<
 
 /** Discovery controls whether the strategy offers a direct vault deposit. */
 function offersVaultDeposit(
-  strategy: Pick<EarnDepositFundingStrategy, "capabilities" | "provider" | "status">
+  strategy: Pick<EarnDepositFundingStrategy, "capabilities" | "status">
 ): boolean {
-  return (
-    strategy.status === "active" &&
-    earnDepositStyle(strategy.provider) === "vault_direct" &&
-    strategy.capabilities.deposit
-  );
+  return strategy.status === "active" && strategy.capabilities.deposit;
 }
 
 /** The API's deposit mint first, followed by eligible swap sources in picker order. */

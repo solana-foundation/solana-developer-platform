@@ -978,6 +978,11 @@ STAY — they are provider-neutral, and the next custodial provider inherits the
 with zero route changes. `resolveEarnProviderClient` answers a clean 503 for
 the retired id, so a row that somehow survived the migration can never dispatch.
 
+2026-12-30: none of the three stayed. The capability and the program routes left
+with the core API (#2904), migration 0241 deleted the custodial ledger rows, and
+`@sdp/types` no longer declares the `custodial` model or its statuses. Every
+movement is `vault_direct`.
+
 **Accepted staleness, and one fidelity gap.** Mirrored rows refresh at the
 HOURLY catalogue cadence: the mirror upsert carries the snapshot's
 `currentApy` and `riskMetadata`, and the five-minute metrics pass deliberately

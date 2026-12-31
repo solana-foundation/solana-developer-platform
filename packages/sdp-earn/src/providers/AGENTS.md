@@ -204,8 +204,8 @@ catalogue read for a verified signing, delivery and exit integration.
 
 1. Add the ID to `EARN_PROVIDERS` and its entry to `EARN_PROVIDER_DESCRIPTORS`
    in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
-   execution policy: deposit style, settlement, slippage floors, deployed
-   clusters and participation defaults. The per-policy tables are derived from it.
+   execution policy: settlement, slippage floors, deployed clusters and
+   participation defaults. The per-policy tables are derived from it.
    Whether SDP offers the provider is the shelf, not a descriptor field.
    Earn has no organization entitlement to configure.
 2. Add an SDK-free catalogue client under
