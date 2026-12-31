@@ -144,7 +144,7 @@ operation detail or list. Use a new `Idempotency-Key` for any replacement.
 | `CUSTODY_POLICY_REFUSED` | The custody wallet's signing policy refused it. | Update the policy, then prepare again. |
 | `CUSTODY_NOT_SENT` | The custody provider never received it. | Check `error.message`, then prepare again. |
 | `CUSTODY_APPROVAL_EXPIRED` | The approval window closed. | Prepare again and approve before the deadline. |
-| `DEPOSIT_REFUSED` | The deposit stopped qualifying before SDP sent it. | Check [strategy and wallet eligibility](/docs/earn/deposits#strategy-and-wallet-eligibility). |
+| `DEPOSIT_REFUSED` | The deposit stopped qualifying, or the vault reached a limit, before SDP sent it. | Check `error.message`, then [strategy and wallet eligibility](/docs/earn/deposits#strategy-and-wallet-eligibility). |
 | `CUSTODY_EXECUTION_REFUSED` | A review found no effect on the position. | Contact support. Never retry automatically. |
 | `REDEMPTION_SUPERSEDED` | Cancelling a later redemption from the same wallet ended tracking, without proving this one's outcome. | Investigate. Never retry automatically. |
 

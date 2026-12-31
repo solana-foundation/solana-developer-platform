@@ -12,6 +12,7 @@ import {
   operationNextActionSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
 const withdrawal = operationIntentSchema.options[1].omit({ kind: true }).extend({
@@ -123,12 +124,32 @@ describe("Earn lifecycle tables", () => {
   }
 });
 
+describe("Earn example mints", () => {
+  for (const file of [
+    "../content/docs/earn/quickstart.mdx",
+    "../content/docs/earn/strategies.mdx",
+    "../content/docs/earn/deposits.mdx",
+    "../content/docs/earn/withdrawals.mdx",
+    "../../../examples/earn-quickstart/devnet.ts",
+  ]) {
+    it(`${file} copies only mints SDP knows`, async () => {
+      const source = await readFile(new URL(file, import.meta.url), "utf8");
+      const mints = source.match(/\b[1-9A-HJ-NP-Za-km-z]{43,44}\b/g) ?? [];
+      assert.ok(mints.length > 0, "Expected a mint");
+      assert.deepEqual(
+        mints.filter((mint) => !WELL_KNOWN_TOKEN_BY_MINT.has(mint)),
+        []
+      );
+    });
+  }
+});
+
 interface QuickstartOperation {
   id: string;
   status: Operation["status"];
   actionId: string;
   version: number;
-  nextAction: { type: string; transaction?: string } | null;
+  nextAction: Operation["nextAction"];
 }
 
 const prepared: QuickstartOperation = {
@@ -136,12 +157,17 @@ const prepared: QuickstartOperation = {
   status: "prepared",
   actionId: "opa_1",
   version: 1,
-  nextAction: { type: "sign_transaction", transaction: "unsigned" },
+  nextAction: {
+    type: "sign_transaction",
+    transaction: "unsigned",
+    lastValidBlockHeight: "1",
+    expiresAt: null,
+  },
 };
 const waiting: QuickstartOperation = {
   ...prepared,
   status: "submitted",
-  nextAction: { type: "wait" },
+  nextAction: { type: "wait", reason: "Confirming" },
 };
 const completed: QuickstartOperation = { ...prepared, status: "completed", nextAction: null };
 

@@ -18,10 +18,13 @@ export interface Wallet {
  *
  * @param path - The file, a JSON array of the key pair's 64 bytes.
  * @returns The wallet's address and signer.
+ * @throws When the file holds anything but one key pair.
  */
 export async function openWallet(path: string): Promise<Wallet> {
-  const bytes: number[] = JSON.parse(await readFile(path, "utf8"));
-  const { address, keyPair } = await createKeyPairSignerFromBytes(new Uint8Array(bytes));
+  const bytes: unknown = JSON.parse(await readFile(path, "utf8"));
+  if (!Array.isArray(bytes)) throw new Error(`${path} is not a solana-keygen wallet file`);
+  // Kit refuses bytes that aren't 64 long, or whose two halves aren't one key pair.
+  const { address, keyPair } = await createKeyPairSignerFromBytes(Uint8Array.from(bytes));
   return {
     address,
     sign: async (transaction) => {

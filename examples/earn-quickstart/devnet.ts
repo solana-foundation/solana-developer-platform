@@ -69,4 +69,5 @@ const withdrawn = resultOf(
     withdrawal: { positionId: deposited.positionId, amount: { kind: "all" } },
   })
 );
-console.log("Withdrew:", withdrawn.settledAmount);
+// SDP leaves the amount null when it can't prove it.
+console.log("Withdrew:", withdrawn.settledAmount ?? "amount not reported");

@@ -24,7 +24,8 @@ Result: completed
 
 ## Run it on devnet
 
-`devnet.ts` deposits 10 devnet USDC, then withdraws all of it.
+`devnet.ts` deposits 10 devnet USDC, then withdraws the wallet's whole position
+in that strategy, earlier deposits included.
 
 1. [Create a devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
    with Earn Execute, which includes Read.

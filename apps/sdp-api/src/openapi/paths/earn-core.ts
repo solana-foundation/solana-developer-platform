@@ -73,7 +73,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   positionErrors[404].description =
     "The custody wallet is missing or inaccessible, or an `afterMovementIds` entry doesn't match the selected scope.";
   positionErrors[503].description =
-    "SDP couldn't confirm an `afterMovementIds` entry. Retry later.";
+    "SDP couldn't confirm an `afterMovementIds` entry or check your request quota. Retry later.";
   registry.registerPath({
     ...common,
     method: "get",
@@ -102,7 +102,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   positionDetailErrors[404].description =
     "The position or an `afterMovementIds` entry is missing or inaccessible. A closed position needs `afterMovementIds`.";
   positionDetailErrors[503].description =
-    "SDP couldn't confirm an `afterMovementIds` entry, or read a discovered holding's balance. Retry later.";
+    "SDP couldn't confirm an `afterMovementIds` entry, read a discovered holding's balance or check your request quota. Retry later.";
   registry.registerPath({
     ...common,
     method: "get",

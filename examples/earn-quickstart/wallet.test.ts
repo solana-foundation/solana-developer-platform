@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -61,4 +61,14 @@ test("signs the exact transaction and leaves the sponsor's signature empty", asy
   const signature = signed.signatures[owner.address];
   assert.ok(signature);
   assert.ok(await verifySignature(owner.keyPair.publicKey, signature, signed.messageBytes));
+});
+
+test("refuses a file that isn't one key pair", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "earn-quickstart-"));
+  t.after(() => rm(folder, { recursive: true }));
+  const file = join(folder, "wallet.json");
+  for (const contents of [{ secret: "key" }, "key", 64, [1, 2, 3], Array(64).fill(7)]) {
+    await writeFile(file, JSON.stringify(contents));
+    await assert.rejects(openWallet(file), JSON.stringify(contents));
+  }
 });

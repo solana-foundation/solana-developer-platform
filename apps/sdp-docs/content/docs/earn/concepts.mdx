@@ -69,8 +69,8 @@ upgrade its program or restrict redemptions.
 
 Before signing, check that the transaction calls the provider's program. A
 deposit or a withdrawal of shares also includes the strategy's
-`providerReference`: the vault for Kamino and Veda, the token mint for Jupiter
-Lend and Hastra. For Kamino, the
+`providerReference`: the vault for Kamino and Veda, the deposit token's mint for
+Jupiter Lend and the PRIME mint for Hastra. For Kamino, the
 [program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/kamino-programs.ts)
 lists the program on each cluster.
 
@@ -101,8 +101,8 @@ owner is waiting. Read every wallet's
 GET /v1/earn/positions?sourceType=address&includeSummary=true&includeOwnerAddresses=true&includePositions=true
 ```
 
-They're all in `summary.totalsByStrategy[].positions`. The top-level `positions`
-is one page.
+Every position with a balance is in `summary.totalsByStrategy[].positions`. The
+top-level `positions` is one page.
 
 ### Customer balances in the dashboard
 

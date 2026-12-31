@@ -16,9 +16,19 @@ You need:
   ([faucet](https://faucet.solana.com/)) for fees and account rent and devnet
   USDC ([faucet](https://faucet.circle.com/)) to deposit.
 
-The TypeScript steps sign with the example's
-[`wallet.ts`](https://github.com/solana-foundation/solana-developer-platform/blob/main/examples/earn-quickstart/wallet.ts),
-which opens a `solana-keygen` file.
+The TypeScript steps run in the example's folder on Node.js 24.22.1 or newer.
+They sign with a key file from the
+[Solana CLI](https://solana.com/docs/intro/installation):
+
+```bash
+git clone https://github.com/solana-foundation/solana-developer-platform.git
+cd solana-developer-platform/examples/earn-quickstart
+pnpm install
+solana-keygen new --outfile wallet.json
+```
+
+Fund that wallet, save the steps below in order as `quickstart.ts`, then run
+`node quickstart.ts`.
 
 Every `POST` needs an `Idempotency-Key`. Save it with the body before sending.
 If no response arrives, resend both unchanged. You get the same operation, so
