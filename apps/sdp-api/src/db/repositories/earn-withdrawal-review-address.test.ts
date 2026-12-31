@@ -33,8 +33,8 @@ const withdrawals = () => createPostgresEarnVaultWithdrawalRequestsRepository(ge
 /** An SDP wallet's position, or the owner's own with `null`. */
 const positionOf = (walletId: string | null) => `earn_position_${walletId ?? "owner"}`;
 
-/** Build a delayed withdrawal the way preparation does: live for another 10,000 blocks. */
-async function build(id: string, walletId: string | null = WALLET) {
+/** Build a delayed withdrawal the way preparation does: live until block 20,000. */
+async function build(id: string, walletId: string | null = WALLET, currentBlockHeight = "10000") {
   await withdrawals().createWalletTransaction({
     ...scope,
     id,
@@ -56,7 +56,7 @@ async function build(id: string, walletId: string | null = WALLET) {
     deadlineTimestamp: "1700000120",
     unsignedTransaction: "AQ==",
     lastValidBlockHeight: "20000",
-    currentBlockHeight: "10000",
+    currentBlockHeight,
     operationOnly: true,
     supersede: operations().supersedeBuildWithin,
   });
@@ -284,6 +284,13 @@ describe("a delayed withdrawal review's request address", () => {
 
     await review("build_third");
     expect((await holders()).lease).toBe("build_third");
+  });
+
+  it("frees up when a build that never became a review expires", async () => {
+    await build("build_orphaned");
+    await expect(build("build_early", WALLET, "20000")).rejects.toThrow(LEASED);
+    await build("build_after", WALLET, "20001");
+    expect(await holders()).toEqual({ lease: "build_after", reservations: ["build_after"] });
   });
 
   it("stays with a saved review when the refresh that saved it runs again", async () => {
