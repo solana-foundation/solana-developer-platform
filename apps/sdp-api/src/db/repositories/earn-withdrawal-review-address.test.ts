@@ -275,6 +275,27 @@ describe("a delayed withdrawal review's request address", () => {
     expect(await holders()).toEqual({ lease: null, reservations: [] });
   });
 
+  it("frees up when a cancel lands between a refresh's build and its review", async () => {
+    const operation = await review("build_first");
+    await build("build_second");
+    await operations().cancelPreparation(scope, operation.id);
+    await expect(refresh(operation, "build_second")).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await holders()).toEqual({ lease: null, reservations: [] });
+
+    await review("build_third");
+    expect((await holders()).lease).toBe("build_third");
+  });
+
+  it("stays with a saved review when the refresh that saved it runs again", async () => {
+    const operation = await review("build_first");
+    await build("build_second");
+    await refresh(operation, "build_second");
+    await expect(refresh(operation, "build_second")).rejects.toMatchObject({
+      details: { reason: "stale_operation_action" },
+    });
+    expect(await holders()).toEqual({ lease: "build_second", reservations: ["build_second"] });
+  });
+
   it("can be given up by a superseded review without disturbing its new holder", async () => {
     const first = await review("build_first");
     await review("build_second");

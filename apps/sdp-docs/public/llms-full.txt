@@ -40288,7 +40288,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`409`** Usually an earlier withdrawal request from this wallet is still being prepared, pending or closing. Submit it or wait for it to finish, then retry. For other conflicts, follow `error.message`.
+- **`409`** Usually an earlier withdrawal request from this wallet was submitted and hasn't finished, or its owner still has to sign it. Submit it or wait for it to finish, then retry. For other conflicts, follow `error.message`.
 
   Same fields as `401`.
 

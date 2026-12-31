@@ -143,7 +143,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
     } else {
       errors[409].description =
-        "Usually an earlier withdrawal request from this wallet is still being prepared, pending or closing. Submit it or wait for it to finish, then retry. For other conflicts, follow `error.message`.";
+        "Usually an earlier withdrawal request from this wallet was submitted and hasn't finished, or its owner still has to sign it. Submit it or wait for it to finish, then retry. For other conflicts, follow `error.message`.";
       errors[503].description =
         "SDP couldn't verify a withdrawal route. Retry with the same key and body.";
     }

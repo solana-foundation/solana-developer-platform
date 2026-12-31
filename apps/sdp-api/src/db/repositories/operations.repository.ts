@@ -589,9 +589,12 @@ export function assertExecutableAction({ nextAction }: Operation): void {
   throw conflict("Operation is waiting for its advertised next action");
 }
 /** SDP never signed an unsubmitted custody build, so its address is free once its action ends. */
-async function releaseCustodyBuild(tx: DatabaseExecutor, row: OperationRecord): Promise<void> {
-  const { buildRef } = row.operation;
-  if ("walletId" in row.source && buildRef?.kind === "earn.queued_transaction")
+async function releaseCustodyBuild(
+  tx: DatabaseExecutor,
+  { source }: OperationRecord,
+  buildRef: OperationReference | null
+): Promise<void> {
+  if ("walletId" in source && buildRef?.kind === "earn.queued_transaction")
     await releaseWalletBuildAddress(tx, buildRef.id);
 }
 function sameJson(left: unknown, right: unknown): boolean {
@@ -653,6 +656,19 @@ export function createOperationsRepository(db: DatabaseClient) {
       [operation.id, operation.actionId, operation.version, ...scopeValues(scope)]
     );
     return row === null ? null : parseAttempt(row);
+  }
+  /** Free the address of a build whose review was refused: no operation names it, so nothing else can. */
+  async function releaseUnusedBuild(
+    scope: OperationScope,
+    id: string,
+    buildRef: OperationReference | null
+  ): Promise<void> {
+    await db.transaction(async (tx) => {
+      const row = await requireRecord(tx, scope, id, true);
+      // The review was saved and only its answer was lost.
+      if (row.operation.buildRef?.id === buildRef?.id) return;
+      await releaseCustodyBuild(tx, row, buildRef);
+    });
   }
   /** Whether a locked operation was submitted, or is being submitted now. */
   async function submissionOf(
@@ -1638,13 +1654,13 @@ export function createOperationsRepository(db: DatabaseClient) {
       scope: OperationScope,
       buildId: string
     ): Promise<boolean> {
-      // Newest first: row security keeps an id stored in JSON off every index, and the review
-      // being replaced is seldom more than a minute old.
+      // Row security keeps an id stored in JSON off every index, so this walks the project's open
+      // operations: 10 ms for ten thousand.
       const found = await tx.queryOne(
         `SELECT ${OPERATION_COLUMNS} FROM operations
          WHERE ${scopeSql} AND kind = 'earn.withdraw' AND status = 'prepared'
            AND build_ref ->> 'kind' = 'earn.queued_transaction' AND build_ref ->> 'id' = ?
-         ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
+         LIMIT 1 FOR UPDATE`,
         [...scopeValues(scope), buildId]
       );
       const row = found === null ? null : parseRecord(found);
@@ -1680,7 +1696,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation has no cancellable preparation", {
             reason: "operation_not_cancellable",
           });
-        await releaseCustodyBuild(tx, row);
+        await releaseCustodyBuild(tx, row, row.operation.buildRef);
         const changed = await tx.queryOne(
           `UPDATE operations SET status = 'cancelled', next_action = NULL,
              cancel_requested_at = COALESCE(cancel_requested_at, sdp_iso_now()),
@@ -1730,7 +1746,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       const nextAction = operationNextActionForWriteSchema.parse(prepared.nextAction);
       const review = reviewTermsForWrite(prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(prepared.buildRef);
-      return db.transaction(async (tx) => {
+      const replaceWithin = async (tx: DatabaseExecutor) => {
         const row = await requireRecord(tx, scope, id, true);
         await assertUnsubmitted(tx, scope, row);
         if (purpose === "cancel" && actionPrincipal === undefined)
@@ -1750,7 +1766,8 @@ export function createOperationsRepository(db: DatabaseClient) {
         assertReplacementEvidence(attempt, evidence);
         if (row.operation.version >= 2_147_483_647)
           throw conflict("Operation action version is exhausted");
-        if (evidence.kind === "never_dispatched") await releaseCustodyBuild(tx, row);
+        if (evidence.kind === "never_dispatched")
+          await releaseCustodyBuild(tx, row, row.operation.buildRef);
         const actionId = `opa_${randomUUID()}`;
         const updated = await tx.queryOne(
           `UPDATE operations SET action_id = ?, action_version = action_version + 1, action_purpose = ?,
@@ -1777,7 +1794,13 @@ export function createOperationsRepository(db: DatabaseClient) {
         const record = parseRecord(updated);
         await watchEarnCustomerRoute(tx, record);
         return record.operation;
-      });
+      };
+      try {
+        return await db.transaction(replaceWithin);
+      } catch (refusal) {
+        await releaseUnusedBuild(scope, id, buildRef);
+        throw refusal;
+      }
     },
 
     /** Stable pending work backs off; progress restarts prompt observation without changing money state. */
