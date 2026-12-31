@@ -1,3 +1,4 @@
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import type { EarnVaultDepositAvailability } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
@@ -15,7 +16,6 @@ import {
   holdingsStrategyRows,
   listHoldingsStrategies,
   offeredHoldingsStrategyQuery,
-  strategyTvlUsd,
 } from "./holdings-strategy-list";
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
@@ -24,6 +24,7 @@ const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id: "strategy-steakhouse",
     provider: "kamino",
     providerReference: "vault-steakhouse",
@@ -34,7 +35,7 @@ function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
     apyType: "variable",
     currentApy: "0.062",
     liquidityTerm: "instant",
-    riskMetadata: { tvlUsd: 12_000_000 },
+    tvlUsd: "12000000",
     status: "active",
     depositSlippage: null,
     withdrawalSlippage: null,
@@ -70,7 +71,7 @@ const SHELF = [
     name: "Allez USDC",
     shareMint: "share-allez",
     currentApy: "0.041",
-    riskMetadata: { tvlUsd: 25_000_000 },
+    tvlUsd: "25000000",
   }),
   strategy({
     ...earnStrategyParticipation("veda"),
@@ -81,7 +82,7 @@ const SHELF = [
     sourceKind: "rwa",
     shareMint: "share-fund",
     currentApy: undefined,
-    riskMetadata: undefined,
+    tvlUsd: null,
     liquidityTerm: "delayed",
     redemptionDelayDays: 7,
   }),
@@ -92,7 +93,7 @@ const SHELF = [
     name: "Alpha Vault",
     shareMint: "share-mainnet",
     currentApy: "0.09",
-    riskMetadata: { tvlUsd: 40_000_000 },
+    tvlUsd: "40000000",
     hostCluster: "mainnet-beta",
     fundable: false,
   }),
@@ -142,17 +143,6 @@ describe("HOLDINGS_AVAILABILITY_LABELS", () => {
     });
     // A provider that deposits in production only names that side instead.
     expect(t(HOLDINGS_AVAILABILITY_LABELS.production_only)).toBe("Production only");
-  });
-});
-
-describe("strategyTvlUsd", () => {
-  it("reads a usable dollar figure as a decimal and anything else as unknown", () => {
-    expect(strategyTvlUsd({ riskMetadata: { tvlUsd: 12_345_678.9 } })).toBe("12345678.9");
-    expect(strategyTvlUsd({ riskMetadata: { tvlUsd: 0 } })).toBe("0");
-    for (const tvlUsd of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1e21]) {
-      expect(strategyTvlUsd({ riskMetadata: { tvlUsd } })).toBeUndefined();
-    }
-    expect(strategyTvlUsd({ riskMetadata: undefined })).toBeUndefined();
   });
 });
 

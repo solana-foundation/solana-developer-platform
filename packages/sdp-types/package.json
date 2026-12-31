@@ -89,6 +89,11 @@
       "import": "./src/earn-shelf.ts",
       "default": "./src/earn-shelf.ts"
     },
+    "./earn-strategy-facts": {
+      "types": "./src/earn-strategy-facts.ts",
+      "import": "./src/earn-strategy-facts.ts",
+      "default": "./src/earn-strategy-facts.ts"
+    },
     "./earn-withdrawal-routes": {
       "types": "./src/earn-withdrawal-routes.ts",
       "import": "./src/earn-withdrawal-routes.ts",

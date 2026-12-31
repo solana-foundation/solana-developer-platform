@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import {
   isTerminalOperationStatus,
   type Operation,
@@ -62,6 +63,7 @@ const at = (minute: number) => new Date(Date.UTC(2026, 10, 18, 12, minute)).toIS
 function strategy(id: string, name: string, overrides: Partial<EarnStrategy> = {}): EarnStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id,
     name,
     provider: "kamino",

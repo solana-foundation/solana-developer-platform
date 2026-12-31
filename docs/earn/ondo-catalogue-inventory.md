@@ -23,10 +23,10 @@ the owner's USDY balance, and the exit is the reverse swap. Surfaced 2026-09-14
 
 ## Eligibility and issuer controls
 
-Recorded here and on the row (`riskMetadata.eligibility`,
-`riskMetadata.issuerControls`) so an integrator's compliance review does not
-depend on finding this file. The jurisdiction rules are Ondo's, from its
-[USDY eligibility page](https://docs.ondo.finance/general-access-products/usdy/eligibility),
+Recorded here and in the row's stored metadata (`riskMetadata.eligibility`,
+`riskMetadata.issuerControls`), which API keys don't receive. An integrator
+reads the jurisdictions from discovery's `jurisdictionRules`. The rules are
+Ondo's, from its [USDY eligibility page](https://docs.ondo.finance/general-access-products/usdy/eligibility),
 fetched 2026-10-15. Ondo's page governs: re-check it before relying on these
 lists. The row names the US and Canada and links the page for the rest.
 

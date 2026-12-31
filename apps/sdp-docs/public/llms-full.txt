@@ -1524,6 +1524,10 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "depositMints": ["4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"],
   "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "liquidityTerm": "instant",
+  "tvlUsd": null,
+  "curator": null,
+  "performanceFeeBps": null,
+  "managementFeeBps": null,
   "fundable": true,
   "requiresKyc": null,
   "requiresKyb": null,
@@ -1550,6 +1554,9 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `shareMint` | The receipt token a deposit gives you. |
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every devnet strategy. |
 | `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
+| `tvlUsd` | The provider's latest total value locked, in US dollars. `null` when it reports none, as on every devnet strategy. |
+| `curator` | ID of the strategy's curator, such as `jupiter`. `null` when the provider names none. |
+| `performanceFeeBps`, `managementFeeBps` | The provider's fee on earnings and its yearly fee on the balance, in [basis points](/docs/earn/strategies#read-rates-and-withdrawal-terms). `0` is no fee. `null` when it publishes none. |
 | `capabilities.deposit` | `true` when you can deposit. Preparation still checks status, limits and the exposure cap. |
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
@@ -1682,8 +1689,8 @@ Source: https://platform.solana.com/docs/earn/strategies
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
-cluster. The examples use `api` and `headers` from the
-[quickstart](/docs/earn/quickstart):
+cluster, largest total value locked (TVL) first, then newest. The examples use
+`api` and `headers` from the [quickstart](/docs/earn/quickstart):
 
 **TypeScript**
 
@@ -1762,7 +1769,8 @@ for the full terms.
 ## Minimum mainnet vault size
 
 Mainnet deposits require **$10 million in total value locked (TVL)**. Veda
-vaults skip this check, and so do devnet and withdrawals.
+vaults skip this check, and so do devnet and withdrawals. `tvlUsd` is the
+provider's latest figure in US dollars, or `null` when it reports none.
 
 Default discovery omits strategies that don't qualify. Preparing or
 submitting into one returns `400 BAD_REQUEST` with `details.reason`
@@ -1806,6 +1814,10 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `rate.value` is the provider-reported APY as a decimal fraction, so
   `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
   `rate.observedAt` is when the rate was observed, or `null` if that's unknown.
+- `performanceFeeBps` is the provider's fee on earnings. `managementFeeBps` is
+  its yearly fee on the balance. Both are in basis points, so `1000` is 10%.
+  `0` means no fee. `null` means the provider publishes none, so don't show it
+  as free. Kamino's rate is already after these fees.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
@@ -3042,6 +3054,7 @@ extra 0.019981 USDC stays in the customer's wallet.
 | Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
 | Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
 | Provider fee | `terms.providerFee` estimates the charge for this action in deposit tokens. The deposit includes it. A withdrawal estimate already deducts it. |
+| Strategy fees | `performanceFeeBps` and `managementFeeBps` on the strategy. The provider takes them inside the vault over time, so they aren't in `terms`. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
 Show “No fee” only when `terms.providerFee.value` is `"0"`, and “Unavailable”
@@ -3055,7 +3068,8 @@ action version.
 
 `rate.value` is the APY the provider reports. It isn't a promise of returns
 after costs, and Earn doesn't normalize rates across providers into one net
-yield.
+yield. Kamino's is already after its strategy fees, so don't subtract them
+again.
 
 ## Vault composition
 
@@ -37134,7 +37148,7 @@ Source: https://platform.solana.com/docs/reference/api/earn
 ### Discover strategies
 Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strategies
 
-> Lists strategies and their rates.
+> Lists strategies and their rates, largest TVL first, then newest.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
@@ -37310,17 +37324,21 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           SDP's last successful fetch, about every five minutes. During an outage, the previous snapshot and times stay.
 
-      - **`riskMetadata`** · `object`
+      - **`tvlUsd`** · `string | null` · required · pattern `^\d+(\.\d+)?$`
 
-        Curator and risk framework metadata, as published by the provider. Curators publish heterogeneous frameworks, so this is an open shape.
+        Total value locked in US dollars, as the provider last reported it. Decimal string. `null` when it reports none.
 
-        - **`curator`** · `string` · example `jupiter`
+      - **`curator`** · `string | null` · required · min length 1
 
-        - **`riskTier`** · `string`
+        ID of the strategy's curator, such as `jupiter`. New values can appear. `null` when the provider names none.
 
-        - **`frameworkUrl`** · `string`
+      - **`managementFeeBps`** · `integer | null` · required · min 0
 
-        - **`*`** · `any`
+        Yearly fee on the balance, in basis points: `100` is 1% a year. `0` means no fee. `null` when the provider publishes none.
+
+      - **`performanceFeeBps`** · `integer | null` · required · min 0
+
+        Fee on earnings, in basis points: `1000` is 10% of earnings. `0` means no fee. `null` when the provider publishes none.
 
       - **`status`** · `string` · required · one of `active`, `paused`, `deprecated`
 
@@ -37572,6 +37590,10 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "requiresKyb": null,
         "geographicallyRestricted": true,
         "termsUrl": "https://kamino.com/terms",
+        "tvlUsd": null,
+        "curator": null,
+        "managementFeeBps": null,
+        "performanceFeeBps": null,
         "id": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "provider": "kamino",
         "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
@@ -37584,7 +37606,6 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
         "apyType": "variable",
         "liquidityTerm": "instant",
-        "riskMetadata": {},
         "status": "active",
         "depositSlippage": null,
         "withdrawalSlippage": null,

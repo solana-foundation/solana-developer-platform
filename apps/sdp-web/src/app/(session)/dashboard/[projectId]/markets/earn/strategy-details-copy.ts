@@ -31,6 +31,8 @@ export interface StrategyDetailsCopy {
    * figure reads as the redemption delay the provider states.
    */
   readonly shareLock?: { readonly one: MessageKey; readonly other: MessageKey };
+  /** Beside the fees and an APY, where the provider says its APY already takes them out. */
+  readonly apyAfterFees?: MessageKey;
   /** A provider page that documents these figures and terms. */
   readonly source?: { readonly href: string; readonly label: MessageKey };
 }
@@ -54,6 +56,10 @@ const PROVIDER_STRATEGY_DETAILS_COPY = {
     compositionExplanation: "DashboardMarkets.strategyDetails.kamino.compositionExplanation",
     unallocatedLabel: "DashboardMarkets.strategyDetails.kamino.heldInVault",
     unallocatedNote: "DashboardMarkets.strategyDetails.kamino.heldInVaultNote",
+    // "The vault APY displayed on the interface reflects net yield after fees":
+    // docs.kamino.com/products/lending-vaults/risks#fee-drag. Checked on 2026-12-30: apart from
+    // rewards paid outside the share price, `apy7d` is a share's own price growth.
+    apyAfterFees: "DashboardMarkets.strategyDetails.kamino.apyAfterFees",
   },
   plume: {
     ...DEFAULT_STRATEGY_DETAILS_COPY,

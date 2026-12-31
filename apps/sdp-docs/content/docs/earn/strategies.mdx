@@ -5,8 +5,8 @@ description: Find a strategy that accepts deposits, then read its rate, slippage
 ---
 
 `GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
-cluster. The examples use `api` and `headers` from the
-[quickstart](/docs/earn/quickstart):
+cluster, largest total value locked (TVL) first, then newest. The examples use
+`api` and `headers` from the [quickstart](/docs/earn/quickstart):
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -86,7 +86,8 @@ for the full terms.
 ## Minimum mainnet vault size
 
 Mainnet deposits require **$10 million in total value locked (TVL)**. Veda
-vaults skip this check, and so do devnet and withdrawals.
+vaults skip this check, and so do devnet and withdrawals. `tvlUsd` is the
+provider's latest figure in US dollars, or `null` when it reports none.
 
 Default discovery omits strategies that don't qualify. Preparing or
 submitting into one returns `400 BAD_REQUEST` with `details.reason`
@@ -130,6 +131,10 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `rate.value` is the provider-reported APY as a decimal fraction, so
   `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
   `rate.observedAt` is when the rate was observed, or `null` if that's unknown.
+- `performanceFeeBps` is the provider's fee on earnings. `managementFeeBps` is
+  its yearly fee on the balance. Both are in basis points, so `1000` is 10%.
+  `0` means no fee. `null` means the provider publishes none, so don't show it
+  as free. Kamino's rate is already after these fees.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.

@@ -1,5 +1,6 @@
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { UNKNOWN_EARN_STRATEGY_PARTICIPATION } from "@sdp/types/earn-participation";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { requiredWellKnownMint } from "./well-known-mints";
 
 /**
@@ -13,6 +14,7 @@ export function testEarnStrategy(overrides: Partial<EarnCoreStrategy> = {}): Ear
   const providerReference = overrides.providerReference ?? "vault_test";
   return {
     ...UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id: "earn_strategy_test",
     name: "Test USDC",
     provider: "kamino",

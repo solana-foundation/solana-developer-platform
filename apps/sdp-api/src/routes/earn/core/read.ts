@@ -186,6 +186,8 @@ export async function readEarnDiscovery(
       const inRegion = regionAvailable(row);
       return {
         ...mapToEarnStrategy(row, environment, c.env),
+        // A dashboard tab from before the named facts reads TVL and the curator from here.
+        riskMetadata: credential === "dashboard" ? row.risk_metadata : undefined,
         composition: compositions.get(row.id),
         jurisdictionRules: jurisdictionRulesOf(row),
         rate: {

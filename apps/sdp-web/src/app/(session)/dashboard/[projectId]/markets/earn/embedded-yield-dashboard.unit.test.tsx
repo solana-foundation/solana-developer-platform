@@ -3,6 +3,7 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -50,6 +51,7 @@ type StrategyTotal = EarnCorePositionSummary["totalsByStrategy"][number];
 function strategyDefinition(): EarnCoreStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id: "strategy_1",
     provider: "kamino",
     providerReference: "core",

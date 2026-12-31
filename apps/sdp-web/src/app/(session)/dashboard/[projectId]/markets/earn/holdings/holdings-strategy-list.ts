@@ -90,17 +90,6 @@ export interface HoldingsStrategyFilterOptions {
 }
 
 /**
- * The provider's reported TVL in dollars as a decimal, when it is a usable figure. A number too
- * large or small for plain notation reads as unknown rather than as a malformed decimal.
- */
-export function strategyTvlUsd(
-  strategy: Pick<EarnStrategyWithCapabilities, "riskMetadata">
-): string | undefined {
-  const tvl = strategy.riskMetadata?.tvlUsd;
-  return typeof tvl === "number" ? knownWireDecimal(String(tvl)) : undefined;
-}
-
-/**
  * Held when a position is recorded, or when a wallet holds its shares with none behind them.
  * Without the witness of unrecorded shares, a strategy with no recorded position is unknown.
  */
@@ -158,7 +147,7 @@ export function holdingsStrategyRows(
       providerLabel,
       searchText: `${strategy.name} ${providerLabel}`.toLowerCase(),
       apy: knownWireDecimal(earnStrategyRateValue(strategy)),
-      tvl: strategyTvlUsd(strategy),
+      tvl: strategy.tvlUsd ?? undefined,
     };
   });
 }

@@ -1,4 +1,5 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import { formatCurrencyAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
@@ -274,6 +275,7 @@ describe("earnStrategyLiquidityLabel", () => {
   function liquidityStrategy(overrides: Partial<EarnStrategy> = {}): EarnStrategy {
     return {
       ...earnStrategyParticipation("kamino"),
+      ...UNPUBLISHED_EARN_STRATEGY_FACTS,
       id: "earn_strategy_liquidity",
       provider: "kamino",
       providerReference: "LiquidityVault11111111111111111111111111111",

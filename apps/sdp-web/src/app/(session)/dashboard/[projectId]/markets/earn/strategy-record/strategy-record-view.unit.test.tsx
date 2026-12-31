@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -58,6 +59,7 @@ const PROVIDER_ACCESS = { kamino: { entitled: true, configured: true, enabled: t
 function strategy(overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id: "strategy-steakhouse",
     provider: "kamino",
     providerReference: "vault-steakhouse",
@@ -74,7 +76,8 @@ function strategy(overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
       source: { provider: "kamino", providerReference: "vault-steakhouse" },
     },
     liquidityTerm: "instant",
-    riskMetadata: { tvlUsd: 31_000_000, curator: "steakhouse" },
+    tvlUsd: "31000000",
+    curator: "steakhouse",
     status: "active",
     depositSlippage: null,
     withdrawalSlippage: null,
@@ -98,8 +101,12 @@ const issuerGated = strategy({
 
 /** A strategy whose provider publishes nothing beyond its catalogue row. */
 function bareStrategy(): EarnCoreStrategy {
-  const { riskMetadata: _risk, shareMint: _share, rate, ...rest } = strategy();
-  return { ...rest, rate: { ...rate, value: null, observedAt: null } };
+  const { shareMint: _share, rate, ...rest } = strategy();
+  return {
+    ...rest,
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
+    rate: { ...rate, value: null, observedAt: null },
+  };
 }
 
 function position(overrides: Partial<Position> = {}): Position {
@@ -660,13 +667,42 @@ describe("EarnStrategyRecord", () => {
     mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
     renderRecord();
 
-    for (const label of ["Curator", "Total deposits", "Deployed", "Share token", "Fees", "Audit"]) {
+    for (const label of ["Curator", "Total deposits", "Deployed", "Share token", "Fees"]) {
       expect(detail(label).textContent).toBe("Not published");
     }
-    expect(screen.getAllByText("Not published").length).toBeGreaterThan(6);
+    expect(screen.getAllByText("Not published").length).toBeGreaterThan(5);
     const body = document.querySelector("[data-strategy-record-body]")?.textContent ?? "";
     expect(body).not.toContain("—");
     expect(body).not.toMatch(/\b0(\.0+)?%/);
+  });
+
+  it.each([
+    {
+      fees: { performanceFeeBps: 1_000, managementFeeBps: 0 },
+      reads: "10% of earningsAPY is after fees",
+    },
+    {
+      fees: { performanceFeeBps: 1_000, managementFeeBps: 25 },
+      reads: "10% of earnings and 0.25% of the balance a yearAPY is after fees",
+    },
+    {
+      fees: { performanceFeeBps: 0, managementFeeBps: 25 },
+      reads: "0.25% of the balance a yearAPY is after fees",
+    },
+    { fees: { performanceFeeBps: 0, managementFeeBps: 0 }, reads: "No fee" },
+  ])("says what the strategy charges: $reads", ({ fees, reads }) => {
+    mocks.shelves = shelves({ catalogueStrategies: [strategy(fees)] });
+    renderRecord();
+    expect(detail("Fees").textContent).toBe(reads);
+  });
+
+  it.each([
+    { row: "a rate Kamino hasn't reported", charged: bareStrategy() },
+    { row: "a provider that doesn't say", charged: strategy({ provider: "veda" }) },
+  ])("claims no APY after fees for $row", ({ charged }) => {
+    mocks.shelves = shelves({ catalogueStrategies: [{ ...charged, performanceFeeBps: 500 }] });
+    renderRecord();
+    expect(detail("Fees").textContent).toBe("5% of earnings");
   });
 
   it("gives a member who cannot write no actions, but lets them read a request", () => {

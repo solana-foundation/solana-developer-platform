@@ -3,6 +3,7 @@
 import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { OPERATION_NETWORK_FEE_KIND, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -58,6 +59,7 @@ const DEVNET_USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 /** A Mainnet Kamino vault: deposits settle atomically, so other stablecoins swap in. */
 const steakhouse: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("kamino"),
+  ...UNPUBLISHED_EARN_STRATEGY_FACTS,
   id: "strategy-steakhouse",
   name: "Steakhouse USDC",
   provider: "kamino",

@@ -1,5 +1,6 @@
 import { earnCachedVaultCompositionSchema } from "@sdp/types/earn-composition";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
+import { earnStrategyFactsSchema } from "@sdp/types/earn-strategy-facts";
 import { z } from "zod";
 import { errorResponseSchema, isoDateTimeSchema, successResponseSchema } from "./base";
 import {
@@ -107,19 +108,7 @@ const earnStrategySchema = z
       .describe(
         "The vault's actual holdings, refreshed about every five minutes. Mainnet Kamino vaults only, after a successful refresh. `asOf` and `fetchedAt` don't change during an outage. Not a quote."
       ),
-    riskMetadata: z
-      .object({
-        curator: z.string().optional().openapi({ example: "jupiter" }),
-        riskTier: z.string().optional(),
-        frameworkUrl: z.string().optional(),
-      })
-      .passthrough()
-      .optional()
-      .openapi({
-        description:
-          "Curator and risk framework metadata, as published by the provider. Curators " +
-          "publish heterogeneous frameworks, so this is an open shape.",
-      }),
+    ...earnStrategyFactsSchema.shape,
     status: z.enum(["active", "paused", "deprecated"]).openapi({
       description: "The strategy's lifecycle. Only `active` strategies accept new " + "deposits.",
     }),

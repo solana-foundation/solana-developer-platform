@@ -6,12 +6,13 @@ import {
   CUSTODY_SETUP_REFUSAL_REASONS,
   type CustodyProvider,
 } from "./custody";
-import { EARN_EXECUTION_MODELS } from "./earn";
+import { EARN_EXECUTION_MODELS, type EarnStrategy } from "./earn";
 import {
   type EarnStrategyParticipation,
   earnStrategyParticipationSchema,
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
 } from "./earn-participation";
+import { type EarnStrategyFacts, earnStrategyFactsSchema } from "./earn-strategy-facts";
 import { HASTRA_DEPLOYMENTS } from "./hastra-programs";
 import { JUPITER_LEND_EARN_PROGRAM_IDS } from "./jupiter-lend-programs";
 import { KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT, KAMINO_KVAULT_PROGRAM_IDS } from "./kamino-programs";
@@ -151,6 +152,14 @@ export interface EarnWithdrawSlippageFloor {
 /** Whether a provider's deposit can encode a share floor at all. */
 export type EarnDepositFloorSupport = "enforceable" | "unsupported";
 
+/** The catalogue metadata keys that hold a provider's fees, each in basis points. */
+export interface EarnFeeMetadataKeys {
+  /** A yearly share of the balance, whatever the provider calls it. */
+  readonly managementFeeBps: string;
+  /** A share of earnings. */
+  readonly performanceFeeBps: string;
+}
+
 /**
  * Everything SDP declares about one Earn provider. Whether SDP OFFERS it, and
  * which of its strategies, is not here: that is the Earn shelf
@@ -165,6 +174,8 @@ export interface EarnProviderDescriptor {
   readonly singleShareAccount: boolean;
   /** Informational provider requirements; stored strategy metadata cannot override them. */
   readonly participation: EarnStrategyParticipation;
+  /** Where its catalogue client stores the fees it publishes; `null` says it publishes none. */
+  readonly feeMetadata: EarnFeeMetadataKeys | null;
   /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
   readonly depositStyle: EarnDepositStyle;
   /**
@@ -252,6 +263,7 @@ function deployedClusters(
 const UNIMPLEMENTED_PROVIDER = {
   singleShareAccount: false,
   participation: UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+  feeMetadata: null,
   depositStyle: "vault_direct",
   depositSettlement: "atomic",
   withdrawalSettlement: "atomic",
@@ -278,6 +290,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://veda.tech/terms",
     },
+    // Veda's platform fee accrues with time on the vault's assets: a management fee.
+    feeMetadata: { managementFeeBps: "platformFeeBps", performanceFeeBps: "performanceFeeBps" },
     // Implemented: a non-custodial BoringVault deposit signed from the
     // organization's custody wallet, same shape as Kamino. Not a stub's
     // placeholder — `@sdp/veda` builds the instruction and implements no
@@ -324,6 +338,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://kamino.com/terms",
     },
+    feeMetadata: { managementFeeBps: "managementFeeBps", performanceFeeBps: "performanceFeeBps" },
     depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
@@ -355,6 +370,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://developers.jup.ag/docs/legal/terms-of-use",
     },
+    feeMetadata: null,
     depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
@@ -382,6 +398,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://docs.ondo.finance/legal/terms-of-service",
     },
+    feeMetadata: null,
     // Non-custodial like Kamino/Veda, though the "vault" is the open market:
     // the deposit is a custody-signed USDC→USDY swap and the position is the
     // USDY balance in the organization's own wallet. There is no address to
@@ -415,6 +432,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://hastra.io/terms",
     },
+    feeMetadata: null,
     // One owner-signed transaction performs USDC -> wYLDS -> PRIME. Hastra does
     // not expose a deposit address and never takes custody of the signing key.
     depositStyle: "vault_direct",
@@ -454,6 +472,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://www.wisdomtreeconnect.com/terms-of-service",
     },
+    feeMetadata: null,
     // WisdomTree's on-receipt deposit wallet LOOKS like a fundable address, but
     // presenting it as one would strand money: attribution runs through the
     // SENDING wallet's KYC registration, so USDC from an unregistered wallet is
@@ -487,6 +506,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://docs.nest.credit/security-and-compliance/terms-and-conditions",
     },
+    feeMetadata: null,
     depositStyle: "vault_direct",
     depositSettlement: "provider_order",
     withdrawalSettlement: "provider_order",
@@ -552,6 +572,41 @@ export function earnStrategyParticipation(provider: string): EarnStrategyPartici
   const defaults =
     earnProviderDescriptor(provider)?.participation ?? UNKNOWN_EARN_STRATEGY_PARTICIPATION;
   return earnStrategyParticipationSchema.parse(defaults);
+}
+
+// Stored metadata is open JSON. A figure that isn't one reads as unpublished, so a bad row can't
+// fail the list it is on.
+const storedStrategyFactsSchema = z.object({
+  tvlUsd: z
+    .number()
+    .min(0)
+    .max(Number.MAX_SAFE_INTEGER)
+    .transform(String)
+    .pipe(earnStrategyFactsSchema.shape.tvlUsd.unwrap())
+    .nullable()
+    .catch(null),
+  curator: earnStrategyFactsSchema.shape.curator.catch(null),
+  managementFeeBps: earnStrategyFactsSchema.shape.managementFeeBps.catch(null),
+  performanceFeeBps: earnStrategyFactsSchema.shape.performanceFeeBps.catch(null),
+});
+
+/**
+ * What a strategy's provider publishes about it, read from its stored catalogue metadata.
+ *
+ * @param strategy - The strategy's provider and the metadata its catalogue client stored.
+ * @returns Each fact, null where the provider publishes none.
+ */
+export function earnStrategyFacts({
+  provider,
+  riskMetadata,
+}: Pick<EarnStrategy, "provider" | "riskMetadata">): EarnStrategyFacts {
+  const fees = earnProviderDescriptor(provider)?.feeMetadata;
+  return storedStrategyFactsSchema.parse({
+    tvlUsd: riskMetadata?.tvlUsd,
+    curator: riskMetadata?.curator,
+    managementFeeBps: fees && riskMetadata?.[fees.managementFeeBps],
+    performanceFeeBps: fees && riskMetadata?.[fees.performanceFeeBps],
+  });
 }
 
 /** Unknown providers fail closed because atomicity is a positive settlement claim. */

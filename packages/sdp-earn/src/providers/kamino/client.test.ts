@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
+import { earnStrategyFacts } from "@sdp/types/provider-access";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import type { EarnRuntimeContext } from "#/types";
 import {
@@ -192,6 +193,16 @@ describe("distillKaminoVault", () => {
       managementFeeBps: 25,
       performanceFeeBps: 0,
     });
+  });
+
+  it("stores its figures where discovery reads them", () => {
+    const result = distillKaminoVault(vault({ performanceFeeBps: 500 }), metrics());
+    assert.equal(result.outcome, "catalogued");
+    assert.deepEqual(
+      result.outcome === "catalogued" &&
+        earnStrategyFacts({ provider: "kamino", riskMetadata: result.snapshot.riskMetadata }),
+      { tvlUsd: "10000000", curator: null, managementFeeBps: 25, performanceFeeBps: 500 }
+    );
   });
 
   it("quotes the trailing 7d rate even when the spot rate is 10x it (PRO-1922)", () => {

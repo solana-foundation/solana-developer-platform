@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { UNKNOWN_EARN_STRATEGY_PARTICIPATION } from "@sdp/types/earn-participation";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -30,6 +31,7 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
 }));
 const STRATEGY_DEFAULTS = {
   ...UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+  ...UNPUBLISHED_EARN_STRATEGY_FACTS,
   provider: "kamino",
   depositMints: [USDC],
   sourceKind: "defi",

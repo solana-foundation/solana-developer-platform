@@ -2,6 +2,7 @@ import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   earnCorePositionDetailSchema,
+  earnDashboardDiscoveryResponseSchema,
   earnDashboardPositionsResponseSchema,
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
@@ -53,14 +54,16 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     operationId: "discoverEarnStrategies",
     summary: "Discover strategies",
     description:
-      "Lists strategies and their rates. Deposit only where `capabilities.deposit` is `true`. See [choosing a strategy](/docs/earn/strategies#pick-one-that-accepts-deposits).",
+      "Lists strategies and their rates, largest TVL first, then newest. Deposit only where `capabilities.deposit` is `true`. See [choosing a strategy](/docs/earn/strategies#pick-one-that-accepts-deposits).",
     request: {
       query: publicOnly ? earnDiscoveryQuerySchema : earnDashboardDiscoveryQuerySchema,
     },
     responses: {
       200: {
         description: "One page of strategies. A missing rate means the APY is unknown.",
-        content: jsonContent(earnDiscoveryResponseSchema),
+        content: jsonContent(
+          publicOnly ? earnDiscoveryResponseSchema : earnDashboardDiscoveryResponseSchema
+        ),
       },
       ...earnErrorResponses([400, 401, 403, 429, 500, 503], "depositMint"),
     },

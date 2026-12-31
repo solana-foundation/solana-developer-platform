@@ -18,7 +18,8 @@
       "kamino": {
         "compositionExplanation": "The vault supplies funds to lending pools on Kamino. Borrowers pay interest and pledge assets to secure their loans.",
         "heldInVault": "Held in vault",
-        "heldInVaultNote": "Funds held in the vault are not earning lending interest."
+        "heldInVaultNote": "Funds held in the vault are not earning lending interest.",
+        "apyAfterFees": "APY is after fees"
       },
       "plume": {
         "compositionNote": "Includes pending asset transfers. Liquid assets span the vault's chains and are not a quote for instant withdrawal.",
@@ -77,7 +78,9 @@
       "shareTokenAddress": "Share token address",
       "viewShareToken": "View the share token in Solana Explorer",
       "fees": "Fees",
-      "audit": "Audit",
+      "performanceFee": "{rate} of earnings",
+      "managementFee": "{rate} of the balance a year",
+      "noFee": "No fee",
       "terms": "Terms",
       "providerTerms": "{provider} terms",
       "questions": "Questions",

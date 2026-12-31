@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { EarnStrategyParticipation } from "./earn-participation";
+import type { EarnStrategyFacts } from "./earn-strategy-facts";
 import type { earnBalanceReadContextSchema } from "./earn-wire";
 import type { SolanaCluster, WellKnownTokenSymbol } from "./well-known-tokens";
 import { WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -160,15 +161,13 @@ export const EARN_STRATEGY_FIGURE_STATUSES = ["awaiting_metrics", "observed"] as
 export type EarnStrategyFigureStatus = (typeof EARN_STRATEGY_FIGURE_STATUSES)[number];
 
 /**
- * Curator/risk metadata surfaced on the strategy catalogue. Curators publish
- * heterogeneous risk frameworks, so this stays an open shape with a few
- * well-known fields the dashboard can render consistently.
+ * What a provider's catalogue client stored about a strategy: open JSON, since each
+ * provider reports its own figures and notes. `earnStrategyFacts` names the parts
+ * callers read.
  */
 export interface EarnStrategyRiskMetadata {
-  /** Open curator id — see EARN_KNOWN_CURATOR_LABELS for display mapping. */
+  /** Open curator id. The dashboard's `earnCuratorLabel` words it. */
   curator?: string;
-  riskTier?: string;
-  frameworkUrl?: string;
   [key: string]: unknown;
 }
 
@@ -189,7 +188,7 @@ export interface EarnStrategyWithdrawalSlippagePolicy {
   defaultToleranceBps: number | null;
 }
 
-export interface EarnStrategy extends EarnStrategyParticipation {
+export interface EarnStrategy extends EarnStrategyParticipation, EarnStrategyFacts {
   id: string;
   /**
    * Strategy provider ID. Open string on the read model: catalogue rows
@@ -214,6 +213,10 @@ export interface EarnStrategy extends EarnStrategyParticipation {
   liquidityTerm: EarnLiquidityTerm;
   /** Days until a redemption settles, for delayed-liquidity strategies. */
   redemptionDelayDays?: number;
+  /**
+   * Dashboard sessions only, for one release: a tab opened before `EarnStrategyFacts`
+   * reads TVL and the curator from it.
+   */
   riskMetadata?: EarnStrategyRiskMetadata;
   status: EarnStrategyStatus;
   /** Null when this provider's deposit builder needs no quote-derived floor. */

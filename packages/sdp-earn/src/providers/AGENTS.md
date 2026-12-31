@@ -36,10 +36,19 @@ module tags and release-channel rules. Provider registration does not change tho
 ## Catalogue changes
 
 Curators are data in `risk_metadata.curator`. Unknown IDs render through
-`earnCuratorLabel`; optional display labels live in `EARN_KNOWN_CURATOR_LABELS`
-in `packages/sdp-types/src/earn.ts`. Derive attribution from provider-verified
-fields or authorities, never a permissionless strategy name. The same evidence
+`earnCuratorLabel`; optional display labels live beside it, in the dashboard's
+`earn-format.ts`. Derive attribution from provider-verified fields or
+authorities, never a permissionless strategy name. The same evidence
 requirement applies to a strategy's RWA classification.
+
+Discovery names four facts from that metadata: `tvlUsd`, `curator`,
+`managementFeeBps` (a yearly share of the balance) and `performanceFeeBps` (a
+share of earnings). `earnStrategyFacts` in `provider-access.ts` is the one place
+that maps them, at read time, so stored rows need no resync. Every client stores
+the first two under those keys, TVL as a number. Fees keep the provider's own
+keys, in basis points, and the descriptor's `feeMetadata` says which is which, or
+`null` for a provider that publishes none. Leave out a figure the provider
+doesn't send: 0 is a claim that there is no fee.
 
 Closed category values live in `packages/sdp-types/src/earn.ts`, including
 source kind, APY type, liquidity term and supported deposit-token symbols.
@@ -82,7 +91,8 @@ refuses production deposits until reviewed. Precedence is documented once, in
 Deploy the API producer before the dashboard consumer: the shared dashboard
 schema requires all four fields and rejects older discovery payloads. Adding
 the metadata makes no provider or RPC calls; defaults apply to existing rows
-without waiting for a catalogue resync.
+without waiting for a catalogue resync. TVL, the curator and the fees need no
+order: the dashboard fills one an older API leaves out from `riskMetadata`.
 
 `earn_strategies` rows are keyed by provider, provider reference and environment.
 The hourly `apps/sdp-api/src/cron/earn-catalogue-sync.ts` calls registered
@@ -205,7 +215,8 @@ catalogue read for a verified signing, delivery and exit integration.
 1. Add the ID to `EARN_PROVIDERS` and its entry to `EARN_PROVIDER_DESCRIPTORS`
    in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
    execution policy: deposit style, settlement, slippage floors, deployed
-   clusters and participation defaults. The per-policy tables are derived from it.
+   clusters, participation defaults and where its fees are stored. The
+   per-policy tables are derived from it.
    Whether SDP offers the provider is the shelf, not a descriptor field.
    Earn has no organization entitlement to configure.
 2. Add an SDK-free catalogue client under

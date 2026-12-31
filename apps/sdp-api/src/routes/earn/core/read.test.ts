@@ -354,6 +354,33 @@ describe("Earn core read contracts", () => {
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
+  it("names provider figures for every caller and stored metadata for the dashboard only", async () => {
+    const stored = { tvlUsd: 31_000_000, platformFeeBps: 0, performanceFeeBps: 1_000 };
+    const row = await seedStrategy("strategy-with-fees", { riskMetadata: stored });
+    const listed = async (response: Response) => {
+      expect(response.status).toBe(200);
+      const body: { data: EarnDiscoveryResponse } = await response.json();
+      return body.data.strategies;
+    };
+    const figures = {
+      id: row.id,
+      tvlUsd: "31000000",
+      curator: null,
+      managementFeeBps: 0,
+      performanceFeeBps: 1_000,
+    };
+
+    const [forKey, ...otherForKey] = await listed(await get(`discovery?id=${row.id}`));
+    expect(otherForKey).toEqual([]);
+    expect(forKey).toMatchObject(figures);
+    expect(forKey).not.toHaveProperty("riskMetadata");
+
+    // A tab opened before the named fields shipped parses the stored metadata.
+    expect(await listed(await getAsDashboard(`discovery?id=${row.id}`))).toEqual([
+      expect.objectContaining({ ...figures, riskMetadata: stored }),
+    ]);
+  });
+
   it("lists only shelf vaults unless catalogue-only rows are requested", async () => {
     const repo = createPostgresEarnRepository(getDb(env));
     const ids = new Map<string, string>();

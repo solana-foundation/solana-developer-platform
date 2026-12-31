@@ -85,6 +85,12 @@ HTTPS. These fields describe provider requirements, not a participant's live
 approval or SDP geofencing. Never use them as signing or withdrawal gates;
 provider eligibility and normal authorization remain separate.
 
+Discovery also names each strategy's `tvlUsd`, `curator`, `managementFeeBps` and
+`performanceFeeBps`, read from the stored metadata by `earnStrategyFacts`. `null`
+means the provider publishes none, never zero. The stored `riskMetadata` itself
+goes only to dashboard sessions, for one release after the named fields; an API
+key never receives it, so a figure a partner needs gets a named field.
+
 Every Earn and operation response carries a curated example
 (`openapi/schemas/earn-examples.ts`, `earn-operation-examples.ts`). Without one,
 the API reference assembles field examples into a state the API can't return,

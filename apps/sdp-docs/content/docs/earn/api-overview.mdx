@@ -84,6 +84,10 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "depositMints": ["4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"],
   "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "liquidityTerm": "instant",
+  "tvlUsd": null,
+  "curator": null,
+  "performanceFeeBps": null,
+  "managementFeeBps": null,
   "fundable": true,
   "requiresKyc": null,
   "requiresKyb": null,
@@ -110,6 +114,9 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `shareMint` | The receipt token a deposit gives you. |
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every devnet strategy. |
 | `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
+| `tvlUsd` | The provider's latest total value locked, in US dollars. `null` when it reports none, as on every devnet strategy. |
+| `curator` | ID of the strategy's curator, such as `jupiter`. `null` when the provider names none. |
+| `performanceFeeBps`, `managementFeeBps` | The provider's fee on earnings and its yearly fee on the balance, in [basis points](/docs/earn/strategies#read-rates-and-withdrawal-terms). `0` is no fee. `null` when it publishes none. |
 | `capabilities.deposit` | `true` when you can deposit. Preparation still checks status, limits and the exposure cap. |
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |

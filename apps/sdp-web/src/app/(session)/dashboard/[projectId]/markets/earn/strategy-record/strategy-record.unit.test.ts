@@ -1,4 +1,5 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import type { Operation, OperationSource } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
@@ -32,6 +33,7 @@ const KEY = JSON.stringify(["kamino", "vault-steakhouse"]);
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id: "strategy-steakhouse",
     provider: "kamino",
     providerReference: "vault-steakhouse",
@@ -42,7 +44,8 @@ function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
     apyType: "variable",
     currentApy: "0.062",
     liquidityTerm: "instant",
-    riskMetadata: { tvlUsd: 31_000_000, curator: "steakhouse" },
+    tvlUsd: "31000000",
+    curator: "steakhouse",
     status: "active",
     depositSlippage: null,
     withdrawalSlippage: null,
@@ -58,8 +61,8 @@ function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
 
 /** A strategy as a provider that publishes nothing but its catalogue row lists it. */
 function bareStrategy(): HoldingsStrategy {
-  const { currentApy: _apy, riskMetadata: _risk, shareMint: _share, ...rest } = strategy();
-  return rest;
+  const { currentApy: _apy, shareMint: _share, ...rest } = strategy();
+  return { ...rest, ...UNPUBLISHED_EARN_STRATEGY_FACTS };
 }
 
 function position(
@@ -1013,8 +1016,39 @@ describe("strategyRecordFacts", () => {
       totalDeposits: { kind: "unpublished" },
       deployed: { kind: "unpublished" },
       shareMint: { kind: "unpublished" },
+      fees: { kind: "unpublished" },
       apy: { kind: "unpublished" },
     });
+  });
+
+  it.each([
+    {
+      fees: { performanceFeeBps: 1_000, managementFeeBps: 25 },
+      charges: [
+        { kind: "performance", bps: 1_000 },
+        { kind: "management", bps: 25 },
+      ],
+    },
+    {
+      fees: { performanceFeeBps: 1_000, managementFeeBps: 0 },
+      charges: [{ kind: "performance", bps: 1_000 }],
+    },
+    {
+      fees: { performanceFeeBps: null, managementFeeBps: 25 },
+      charges: [{ kind: "management", bps: 25 }],
+    },
+    { fees: { performanceFeeBps: 0, managementFeeBps: 0 }, charges: [] },
+  ])("lists the fees above zero for $fees", ({ fees, charges }) => {
+    expect(strategyRecordFacts(strategy(fees)).fees).toEqual({ kind: "value", value: charges });
+  });
+
+  it("never reads a zero beside an unpublished fee as no fee", () => {
+    for (const fees of [
+      { performanceFeeBps: 0, managementFeeBps: null },
+      { performanceFeeBps: null, managementFeeBps: 0 },
+    ]) {
+      expect(strategyRecordFacts(strategy(fees)).fees).toEqual({ kind: "unpublished" });
+    }
   });
 
   it("states the facts a strategy carries", () => {
