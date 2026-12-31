@@ -1,4 +1,5 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { describe, expect, it, vi } from "vitest";
@@ -57,7 +58,7 @@ describe("strategy share mint facts", () => {
   });
 
   it("answers a failed read as RPC's failure, and reads again next time", async () => {
-    const mint = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+    const mint = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
     mocks.read.mockRejectedValueOnce(fetchFailedError());
     await expect(scoped(() => strategyShareDecimals(mint))).rejects.toMatchObject({
       reason: "upstream_unavailable",

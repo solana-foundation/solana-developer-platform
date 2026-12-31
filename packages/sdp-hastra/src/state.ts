@@ -16,7 +16,7 @@ import {
   UPGRADEABLE_LOADER_ID,
 } from "./constants";
 import { SdpHastraError } from "./errors";
-import type { RpcAccount, RpcAccountWire } from "./rpc";
+import type { RpcAccount } from "./rpc";
 import { decodeRpcAccounts, getMultipleAccountWires, namedVaults } from "./rpc";
 import type { HastraRuntime } from "./types";
 
@@ -313,7 +313,7 @@ export async function readHastraState(
   extra: readonly string[] = [],
   /** Already-derived addresses; with them the identity read is sent before this yields. */
   derived?: HastraAddresses
-): Promise<{ state: HastraState; extra: (RpcAccountWire | null)[] }> {
+): Promise<{ state: HastraState; extra: unknown[] }> {
   const { deployment } = config;
   const addresses = derived ?? (await deriveHastraAddresses(deployment));
   const firstAddresses = [
@@ -451,7 +451,7 @@ export async function readHastraState(
     mintConfig.redeemVault,
     stakeVaultConfig.vaultTokenAccount,
   ] as const;
-  const held = new Map<string, RpcAccountWire | null>(
+  const held = new Map<string, unknown>(
     remembered.map((address, index) => [address, values[firstAddresses.length + index] ?? null])
   );
   const unread = vaultAddresses.filter((address) => !held.has(address));

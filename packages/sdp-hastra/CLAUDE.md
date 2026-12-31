@@ -53,8 +53,9 @@ the original order, and the par build's reuse proof (finalized PDA, history,
 and the recent-block window only when history exists) is sent only after the
 state checks pass, one step at a time.
 A read that fails or comes back malformed throws one of these `*_UNREADABLE`
-codes, which the API answers with a 503. `PROGRAM_MISMATCH` is only for an
-account that was read and isn't the pinned one.
+codes, which the API answers with a 503: `rpcRequest` parses every result with
+its method's zod schema. `PROGRAM_MISMATCH` is only for an account that was read
+and isn't the pinned one.
 Rent-exempt minimums come from `getMinimumBalanceForRentExemption` where the
 build uses them, kept 10 minutes per (cluster, endpoint digest, size) and never
 on failure. `resetHastraReadCaches()` is the test seam for both memories.

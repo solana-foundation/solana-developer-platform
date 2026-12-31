@@ -1708,6 +1708,17 @@ describe("Hastra RPC budget", () => {
     });
   }
 
+  /** Answers `method` with `result`, and every other method as stubbed. */
+  function answerMethod(method: string, result: unknown): void {
+    const stub = vi.mocked(globalThis.fetch);
+    const healthy = stub.getMockImplementation();
+    if (!healthy) throw new Error("test premise: stubRpc installs the stub first");
+    stub.mockImplementation(async (url, init) => {
+      const request = JSON.parse(String(init?.body)) as { method: string };
+      return request.method === method ? Response.json({ result }) : healthy(url, init);
+    });
+  }
+
   it("reads a position in three requests cold, then two once the vaults are remembered", async () => {
     const fixture = withPrime(fixtureState());
     const read = () =>
@@ -1964,6 +1975,8 @@ describe("Hastra RPC budget", () => {
     expect(requests()).toEqual([[...identity(fixture), ...vaults(fixture)], requestRead]);
   });
 
+  const unreadable = "The Solana RPC returned an unreadable answer while reading Hastra accounts.";
+
   it.each([
     {
       outage: "HTTP 429",
@@ -1973,7 +1986,14 @@ describe("Hastra RPC budget", () => {
     {
       outage: "a page that isn't JSON",
       answer: () => new Response("<html>maintenance</html>"),
-      message: "The Solana RPC returned an unreadable answer while reading Hastra accounts.",
+      message: unreadable,
+    },
+    { outage: "a null reply", answer: () => Response.json(null), message: unreadable },
+    { outage: "a null result", answer: () => Response.json({ result: null }), message: unreadable },
+    {
+      outage: "a short account list",
+      answer: () => Response.json({ result: { value: [null] } }),
+      message: unreadable,
     },
   ])("fails a full outage ($outage) with VAULT_UNREADABLE", async ({ answer, message }) => {
     const fixture = withPrime(fixtureState());
@@ -2006,6 +2026,34 @@ describe("Hastra RPC budget", () => {
     await expect(makeClient().getParRedemptionOptions(CTX, reference)).rejects.toMatchObject({
       code: "VAULT_UNREADABLE",
       message: `The Solana RPC returned malformed account data for ${DEPLOYMENT.vaultMintProgramAddress}.`,
+    });
+  });
+
+  it.each([
+    ["getAccountInfo", null, "REQUEST_UNREADABLE"],
+    ["getAccountInfo", {}, "REQUEST_UNREADABLE"],
+    ["getSignaturesForAddress", null, "REQUEST_UNREADABLE"],
+    ["getSignaturesForAddress", [{ err: null, slot: 900 }], "REQUEST_UNREADABLE"],
+    ["getTransaction", { meta: { err: null, logMessages: [1] } }, "REQUEST_UNREADABLE"],
+    ["getSlot", null, "REQUEST_UNREADABLE"],
+    ["getBlocks", null, "REQUEST_UNREADABLE"],
+    ["getMinimumBalanceForRentExemption", null, "VAULT_UNREADABLE"],
+  ])("refuses a par request when %s answers %j", async (method, result, code) => {
+    stubRpc(withPrime(fixtureState()).accounts, {
+      latestSlot: 900,
+      windowStart: 800,
+      lifecycle: "unrelated",
+    });
+    await expect(
+      makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
+    ).resolves.toBeDefined();
+    resetHastraReadCaches();
+    answerMethod(method, result);
+    await expect(
+      makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
+    ).rejects.toMatchObject({
+      code,
+      message: expect.stringContaining("The Solana RPC returned an unreadable answer while"),
     });
   });
 
