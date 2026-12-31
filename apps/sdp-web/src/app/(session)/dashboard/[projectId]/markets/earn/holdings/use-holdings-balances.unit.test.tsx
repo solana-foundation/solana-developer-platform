@@ -393,6 +393,7 @@ it("recovers more than 100 outstanding pairs through bounded HTTP reads", async 
           positions: [{ ...position, source: { walletId: position.custodyWalletId } }],
           hasMore: false,
           nextCursor: null,
+          coverage: "sdp_tracked_positions",
           balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 },
         },
       });

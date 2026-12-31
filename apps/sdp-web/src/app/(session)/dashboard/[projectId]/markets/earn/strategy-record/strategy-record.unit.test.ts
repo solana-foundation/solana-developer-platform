@@ -167,7 +167,7 @@ describe("mapFigure", () => {
       kind: "value",
       value: "$5",
     });
-    for (const kind of ["pending", "unread", "settling", "unpublished"] as const) {
+    for (const kind of ["pending", "unread", "settling", "expired", "unpublished"] as const) {
       expect(mapFigure({ kind }, () => "written")).toEqual({ kind });
     }
   });
@@ -344,18 +344,31 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
-  it.each([
-    [
-      "nothing records the shares held",
-      { positions: [], unrecordedShareMints: new Set(["share-steakhouse"]) },
-    ],
-    [
-      "the tokens held share no unit",
-      { positions: [position(), position({ id: "second", tokenMint: USDY })] },
-    ],
-  ])("says what earned and net principal wait for while %s", (_state, held) => {
+  it("says a withdrawal expired once it went unpaid, since nothing settles until it is cancelled", () => {
+    const held = (...operations: Operation[]) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({
+          positions: [position({ pendingExit: { tokenValue: "100" } })],
+          summary: summary([{ costBasis: null, earned: null }]),
+          settlingStrategyKeys: new Set([KEY]),
+          operations,
+        })
+      );
+    const both = (kind: "settling" | "expired") => ({
+      position: { earned: { kind }, deposited: { kind } },
+    });
+    const waiting = testPendingWithdrawal({ id: "withdrawal-2" }, "solver_queue");
+    expect(held(waiting)).toMatchObject(both("settling"));
+    expect(held(testUnpaidWithdrawal())).toMatchObject(both("expired"));
+    // One still waiting on its provider doesn't hide the one that needs someone.
+    expect(held(waiting, testUnpaidWithdrawal())).toMatchObject(both("expired"));
+  });
+
+  it("says what earned and net principal wait for while the tokens held share no unit", () => {
+    const positions = [position(), position({ id: "second", tokenMint: USDY })];
     const ledger = (overrides: Partial<StrategyRecordReads> = {}) =>
-      strategyRecordHoldings(strategy(), reads({ ...held, ...overrides }));
+      strategyRecordHoldings(strategy(), reads({ positions, ...overrides }));
     const both = (kind: string) => ({ position: { earned: { kind }, deposited: { kind } } });
     const certified = summary([{ costBasis: "1840", earned: "5.99" }]);
     expect(ledger({ summary: undefined, lastCertifiedSummary: certified })).toMatchObject(
@@ -480,27 +493,31 @@ describe("strategyRecordHoldings", () => {
     expect(strategyRecordHoldings(strategy(), reads(empty))).toEqual({ kind: "failed" });
   });
 
-  it("withholds the value while a wallet holds shares no position records", () => {
-    const unrecorded = strategyRecordHoldings(
-      strategy(),
-      reads({ unrecordedShareMints: new Set(["share-steakhouse"]) })
-    );
-    expect(unrecorded).toMatchObject({
+  it("states what SDP recorded while a wallet holds shares no position records", () => {
+    const unrecordedShareMints = new Set(["share-steakhouse"]);
+    const recorded = strategyRecordHoldings(strategy(), reads());
+    if (recorded.kind !== "held") throw new Error("Expected a recorded holding");
+    expect(recorded.position.unrecordedShares).toBe(false);
+    expect(strategyRecordHoldings(strategy(), reads({ unrecordedShareMints }))).toEqual({
+      kind: "held",
+      position: { ...recorded.position, unrecordedShares: true },
+    });
+
+    expect(
+      strategyRecordHoldings(strategy(), reads({ positions: [], unrecordedShareMints }))
+    ).toEqual({ kind: "unrecorded" });
+
+    // Until a read says whether one does, no one can say what the figures leave out.
+    const unwitnessed = (witnessPending: boolean) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({ unrecordedShareMints: undefined, witnessPending })
+      );
+    expect(unwitnessed(false)).toMatchObject({
       kind: "held",
       position: { value: { kind: "unread" }, shares: { kind: "unread" }, wallets: [] },
     });
-
-    const shelfOnly = strategyRecordHoldings(
-      strategy(),
-      reads({ positions: [], unrecordedShareMints: new Set(["share-steakhouse"]) })
-    );
-    expect(shelfOnly).toMatchObject({ kind: "held", position: { value: { kind: "unread" } } });
-
-    const witnessReading = strategyRecordHoldings(
-      strategy(),
-      reads({ unrecordedShareMints: undefined, witnessPending: true })
-    );
-    expect(witnessReading).toMatchObject({
+    expect(unwitnessed(true)).toMatchObject({
       position: { value: { kind: "pending" }, shares: { kind: "pending" } },
     });
   });
@@ -727,9 +744,21 @@ describe("strategyRecordState", () => {
     expect(strategyRecordWithdrawals([customer], strategy(), new Set())).toEqual([]);
   });
 
+  it("reads a holding unread until the feed says what is leaving it", () => {
+    expect(strategyRecordState("available", held, undefined)).toEqual({ kind: "unread" });
+    expect(strategyRecordState("available", held, [])).toEqual({ kind: "active" });
+    // The deposit verdict needs no feed.
+    expect(strategyRecordState("available", { kind: "failed" }, undefined)).toEqual({
+      kind: "open",
+    });
+  });
+
   it("reads Active while held, else open or the reason deposits are closed", () => {
     expect(strategyRecordState("region_unavailable", held, [])).toEqual({ kind: "active" });
     expect(strategyRecordState("available", { kind: "none" }, [])).toEqual({
+      kind: "open",
+    });
+    expect(strategyRecordState("available", { kind: "unrecorded" }, [])).toEqual({
       kind: "open",
     });
     expect(strategyRecordState("cluster_unavailable", { kind: "failed" }, [])).toEqual({

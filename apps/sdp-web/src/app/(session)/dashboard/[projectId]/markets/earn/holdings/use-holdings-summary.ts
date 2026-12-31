@@ -7,6 +7,7 @@ import type { Operation } from "@sdp/types/operations";
 import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
   type EarnStrategiesInFlight,
   earnCustodyStrategiesInFlight,
@@ -29,6 +30,7 @@ import {
 import { useHoldingsBalances } from "./use-holdings-balances";
 
 const EMPTY_HOLDINGS_ACTIVITIES = [] as const;
+const NO_POSITIONS = [] as const;
 
 // The shelf polls at the composition worker's own cadence: each row carries the vault composition
 // snapshot the worker rewrites every EARN_COMPOSITION_REFRESH_MINUTES, so an open page tracks it
@@ -71,22 +73,34 @@ function holdingsShareMints(
   };
 }
 
+/** The average APY across what the figures count, or why there is none. */
+export type HoldingsApy =
+  | { readonly kind: "known"; readonly value: string }
+  /** A position holds its par intermediate (Hastra wYLDS), which SDP reads no rate for. */
+  | { readonly kind: "intermediate" }
+  /** Nothing is held, or a value or a rate is missing. */
+  | { readonly kind: "unknown" };
+
+const UNKNOWN_APY = { kind: "unknown" } as const satisfies HoldingsApy;
+
 function holdingsPortfolioApy(
   allocation: HoldingsAllocation,
   positions: readonly EarnVaultPosition[] | undefined,
   positionsError: unknown,
   strategies: readonly EarnStrategy[] | undefined,
   strategiesError: unknown
-): string | undefined {
+): HoldingsApy {
   // What a withdrawal has pending earns no rate, so a total waiting only on its payout holds nothing
   // up here.
   const counted =
     allocation.deployedValue !== undefined || allocation.deployedAbsence === "awaitsPayout";
-  if (!counted || positionsError || strategiesError) return undefined;
-  return estimatedHoldingsApy({
-    positions: onShelfPositions(positions, allocation.offShelfPositionIds),
-    strategies,
-  });
+  if (!counted || positionsError || strategiesError) return UNKNOWN_APY;
+  const held = onShelfPositions(positions, allocation.offShelfPositionIds);
+  const value = estimatedHoldingsApy({ positions: held, strategies });
+  if (value !== undefined) return { kind: "known", value };
+  return held?.some(({ parIntermediate }) => parIntermediate !== undefined)
+    ? { kind: "intermediate" }
+    : UNKNOWN_APY;
 }
 
 /** First-read stage shared by the holdings and Markets summaries. */
@@ -172,6 +186,29 @@ function useStrategiesMovedSinceRead(
 }
 
 /**
+ * The positions as they stood when the wallets were last read. Wallets are read less often than
+ * positions, and after them when a movement settles, so shares SDP has just withdrawn still show in
+ * a wallet once their position has closed. The witness needs both reads to tell them from shares
+ * deposited outside SDP.
+ *
+ * @param wallets - The wallets read; a new value marks a new read.
+ * @param positions - The positions read, undefined while unread.
+ * @returns The positions read with the wallets, or the first read after them.
+ */
+function usePositionsAtWalletRead(
+  wallets: readonly EarnFundingWallet[] | undefined,
+  positions: readonly EarnVaultPosition[] | undefined
+): readonly EarnVaultPosition[] {
+  const [read, setRead] = useState({ wallets, positions });
+  let atRead = read.positions;
+  if (read.wallets !== wallets || (atRead === undefined && positions !== undefined)) {
+    atRead = positions;
+    setRead({ wallets, positions });
+  }
+  return atRead ?? NO_POSITIONS;
+}
+
+/**
  * The project's custody-wallet holdings and the figures summed from them, over one set of reads:
  * the positions and funding wallets (`useHoldingsBalances`) and the project's own shelf. Earn's
  * Strategies tab and the Markets overview both call it, so they share every SWR key and the
@@ -204,22 +241,32 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     () => holdingsShelfScope(cluster, strategies, Boolean(strategiesError)),
     [cluster, strategies, strategiesError]
   );
+  const positionsAtWalletRead = usePositionsAtWalletRead(wallets, positions);
   const allocation = useMemo(
     () =>
       summarizeHoldingsAllocation({
         positions,
+        positionsAtWalletRead,
         positionsFailed: Boolean(positionsError),
         shareMints,
         shelf: shelfScope,
         wallets: walletsError ? undefined : wallets,
       }),
-    [positions, positionsError, shareMints, shelfScope, wallets, walletsError]
+    [
+      positions,
+      positionsAtWalletRead,
+      positionsError,
+      shareMints,
+      shelfScope,
+      wallets,
+      walletsError,
+    ]
   );
   const portfolioApy = useMemo(
     () =>
       includePortfolioApy
         ? holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError)
-        : undefined,
+        : UNKNOWN_APY,
     [includePortfolioApy, allocation, positions, positionsError, strategies, strategiesError]
   );
   const earnedUsd = useMemo(

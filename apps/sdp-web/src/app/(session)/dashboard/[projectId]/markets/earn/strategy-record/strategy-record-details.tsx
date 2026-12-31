@@ -561,6 +561,7 @@ function deployedValue(
     // Only holdings figures wait on a read or a settlement; a strategy fact never does.
     case "pending":
     case "settling":
+    case "expired":
     case "unpublished":
       return { value: <NotPublished /> };
     default: {

@@ -70,8 +70,9 @@ describe("resolveMarketsHeroState", () => {
   const allocation = (
     deployedValue: string | undefined,
     availableCash: string | undefined,
-    offShelfPositionIds?: ReadonlySet<string>
-  ) => ({ deployedValue, availableCash, offShelfPositionIds });
+    offShelfPositionIds?: ReadonlySet<string>,
+    unrecordedShareMints = NOTHING_UNRECORDED
+  ) => ({ deployedValue, availableCash, offShelfPositionIds, unrecordedShareMints });
   const hero = (
     input: Partial<Parameters<typeof resolveMarketsHeroState>[0]> = {}
   ): ReturnType<typeof resolveMarketsHeroState> =>
@@ -104,6 +105,11 @@ describe("resolveMarketsHeroState", () => {
   it("is not zero while a holding off the shelf is still withdrawable", () => {
     expect(hero({ allocation: allocation("0", "0", new Set(["position-retired"])) })).toBe("ready");
     expect(hero({ allocation: allocation("0", "0", new Set()) })).toBe("zero");
+  });
+
+  it("is not zero while a wallet holds shares no position records", () => {
+    const outside = allocation("0", "0", undefined, new Set(["share-kamino"]));
+    expect(hero({ allocation: outside })).toBe("ready");
   });
 
   it("claims zero only once the feed shows nothing on the move", () => {
@@ -245,7 +251,7 @@ describe("heldStrategies", () => {
     expect(held.more).toEqual({ count: 2, value: undefined });
   });
 
-  it("withholds a row's value where Strategies withholds it", () => {
+  it("states a row's value where Strategies states it", () => {
     const positions = [
       position(),
       position({
@@ -256,11 +262,11 @@ describe("heldStrategies", () => {
         tokenValue: "40",
       }),
     ];
-    // A wallet holds Kamino's shares with no position behind them: its recorded sum is a floor.
-    const floor = heldStrategies(positions, [strategy()], new Set(["share-kamino"]));
-    expect(floor.rows.map(({ name, value }) => [name, value])).toEqual([
+    // A wallet holding Kamino's shares with no position behind them leaves the recorded sum.
+    const beside = heldStrategies(positions, [strategy()], new Set(["share-kamino"]));
+    expect(beside.rows.map(({ name, value }) => [name, value])).toEqual([
+      ["Kamino Vault USDC", "2515.66"],
       ["Steakhouse USDC", "40"],
-      ["Kamino Vault USDC", undefined],
     ]);
     // Without the witness nothing can be stated.
     expect(

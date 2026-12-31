@@ -224,7 +224,7 @@ function summary(
     },
     movingStrategyKeys: new Set(),
     settlingStrategyKeys: new Set(),
-    portfolioApy: undefined,
+    portfolioApy: { kind: "unknown" },
     readStage: overrides.readStage ?? "ready",
     earnedUsd: Object.hasOwn(overrides, "earnedUsd") ? overrides.earnedUsd : "12.34",
     earnedPending: overrides.earnedPending ?? false,
@@ -339,6 +339,19 @@ describe("MarketsOverview", () => {
     const row = within(within(heroSection()).getByRole("listitem"));
     expect(row.getByText("12.00 USDY")).toBeDefined();
     expect(row.getByText("No USD price")).toBeDefined();
+  });
+
+  it("keeps every figure beside shares deposited outside SDP, and says it leaves them out", () => {
+    mocks.summary = summary({
+      allocation: { unrecordedShareMints: new Set(["share-steakhouse"]) },
+    });
+    renderOverview();
+    const hero = within(heroSection());
+    expect(hero.getByLabelText("Excludes shares deposited outside SDP.")).toBeDefined();
+    expect(hero.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Steakhouse USDCKamino · 6.2% APY$500.00 USDC",
+      "Gauntlet USDCKamino · 5.0% APY$250.00 USDC",
+    ]);
   });
 
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {

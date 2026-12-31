@@ -246,8 +246,13 @@ function StrategyHolding({
           {t("DashboardMarkets.treasury.positionPendingUnpriced")}
         </span>
       );
-    case "unread":
     case "unrecorded":
+      return (
+        <span className="block whitespace-normal text-tertiary">
+          {t("DashboardMarkets.treasury.positionUnrecorded")}
+        </span>
+      );
+    case "unread":
     case undefined:
       return (
         <>

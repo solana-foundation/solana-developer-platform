@@ -147,22 +147,41 @@ function recordEnded(
  * The feed with newer observations of its operations merged in, such as the shared observer's
  * batch or an action's answer, keeping any it saw end.
  *
- * @param current - The feed as cached, or undefined before its first read.
+ * @param current - The feed as cached.
  * @param operations - What was observed.
  * @returns The feed to cache.
  */
 export function observeInEarnFeed(
-  current: EarnOperationsFeed | undefined,
+  current: EarnOperationsFeed,
   operations: readonly Operation[]
 ): EarnOperationsFeed {
-  const held = current?.operations ?? [];
   return {
-    activeIds: current?.activeIds ?? [],
-    nextCursor: current?.nextCursor ?? null,
-    expanded: current?.expanded ?? false,
-    operations: mergeOperations(held, operations),
-    ended: recordEnded(current?.ended ?? [], held, operations),
+    ...current,
+    operations: mergeOperations(current.operations, operations),
+    ended: recordEnded(current.ended, current.operations, operations),
   };
+}
+
+/**
+ * Writes newer observations into the shared feed once it has answered. Before that a write would
+ * pass a few operations off as the whole feed, and SWR drops a key's error on any write: a holding
+ * with money on its way out would read Active, at a balance that leaves it out.
+ *
+ * @param config - The SWR cache the feed lives in, and its `mutate`.
+ * @param operations - What was observed.
+ * @returns Settled once the feed holds them.
+ */
+export async function publishToEarnFeed(
+  { cache, mutate }: Pick<ReturnType<typeof useSWRConfig>, "cache" | "mutate">,
+  operations: readonly Operation[]
+): Promise<void> {
+  const key = earnQueryKeys.operations();
+  if (cache.get(key)?.data === undefined) return;
+  await mutate<EarnOperationsFeed>(
+    key,
+    (current) => current && observeInEarnFeed(current, operations),
+    { revalidate: false }
+  );
 }
 
 /**
@@ -239,11 +258,7 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
             { revalidate: false }
           )
         ),
-        mutate<EarnOperationsFeed>(
-          earnQueryKeys.operations(),
-          (current) => (current ? observeInEarnFeed(current, operations) : current),
-          { revalidate: false }
-        ),
+        publishToEarnFeed({ cache, mutate }, operations),
       ]);
     },
     reportProgress: async (progress) => {
@@ -411,9 +426,12 @@ export function useEarnOperations() {
       const generation = currentPaging().generation + 1;
       await updatePaging(() => ({ generation, stage: { kind: "refreshing" } }));
       try {
-        await mutate((current) => (current ? { ...current, expanded: false } : current), {
-          revalidate: false,
-        });
+        // A feed that never answered has no pages to drop, and a write would drop its error.
+        if (currentFeed() !== undefined) {
+          await mutate((current) => current && { ...current, expanded: false }, {
+            revalidate: false,
+          });
+        }
         // Strategies also owns this refresh. Revalidation alone skips unmounted Activity
         // readers, so invalidate their snapshots and cursors even when the tab is closed.
         const [feed] = await Promise.all([

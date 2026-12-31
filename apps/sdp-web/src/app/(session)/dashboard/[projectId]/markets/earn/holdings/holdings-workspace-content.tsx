@@ -25,9 +25,11 @@ import {
   formatProviderApy,
   formatUsd,
   positionDisplayName,
-  shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
+import {
+  custodyWalletName,
+  type EarnFundingWallet,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
   LazyEarnCancelSection,
   LazyEarnWithdrawSection,
@@ -41,6 +43,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
+  EarnRetryButton,
   EarnRowAmount,
   EarnSummary,
   EarnVerb,
@@ -91,6 +94,7 @@ import {
   earnStrategyHref,
 } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import {
   awaitsPayoutAmount,
   type HoldingsAllocation,
@@ -100,6 +104,7 @@ import {
 import { HOLDINGS_POSITION_COLUMNS, HOLDINGS_POSITIONS_BODY } from "./holdings-layout";
 import { HoldingsStrategies, type HoldingsStrategiesProps } from "./holdings-strategies";
 import type { HoldingsPositionBalance } from "./use-holdings-balances";
+import type { HoldingsApy } from "./use-holdings-summary";
 
 type NumericSortState = "ascending" | "descending" | "none";
 
@@ -109,14 +114,28 @@ const VERIFIED_AT_FORMAT = {
   timeZoneName: "short",
 } as const satisfies Intl.DateTimeFormatOptions;
 
-/** Where a position's balance read stands, for tests and tooling reading the row. */
-function balanceReadState(
-  syncing: boolean,
-  lastVerifiedAt: number | undefined
-): "syncing" | "stale" | "live" {
-  if (syncing) return "syncing";
-  if (lastVerifiedAt !== undefined) return "stale";
-  return "live";
+/** Each position's newest movement under way; undefined until the feed has answered once. */
+type PositionsInFlight = ReadonlyMap<string, EarnMovement> | undefined;
+
+/** Where a position's balance read stands, for its cell and for tests and tooling. */
+type PositionBalanceRead =
+  | { readonly kind: "unread" }
+  | { readonly kind: "syncing" }
+  | { readonly kind: "stale"; readonly verifiedAt: number }
+  | { readonly kind: "live" };
+
+/**
+ * Without the feed's first answer nothing says what a withdrawal has taken out, so a position's
+ * wallet balance is not its balance: it reads unread, whatever the positions read says.
+ */
+function positionBalanceRead(
+  inFlight: PositionsInFlight,
+  { lastVerifiedAt, syncing }: HoldingsPositionBalance
+): PositionBalanceRead {
+  if (inFlight === undefined) return { kind: "unread" };
+  if (syncing) return { kind: "syncing" };
+  if (lastVerifiedAt !== undefined) return { kind: "stale", verifiedAt: lastVerifiedAt };
+  return { kind: "live" };
 }
 
 function SortableNumericTableHead({
@@ -154,6 +173,13 @@ function SortableNumericTableHead({
   );
 }
 
+/** What the average APY is, or why there is none. */
+const APY_HINTS = {
+  known: "DashboardMarkets.treasury.summaryApyCaption",
+  intermediate: "DashboardMarkets.treasury.summaryApyIntermediate",
+  unknown: "DashboardMarkets.treasury.summaryApyUnavailable",
+} as const satisfies Record<HoldingsApy["kind"], MessageKey>;
+
 /**
  * The tab's readings: what is in strategies as the hero figure, then the estimated APY, the
  * stablecoins a deposit can start from and what the positions earned. Holdings the shelf no
@@ -170,7 +196,7 @@ function HoldingsSummary({
   allocation: HoldingsAllocation;
   earned: string | undefined;
   earnedPending: boolean;
-  estimatedApy: string | undefined;
+  estimatedApy: HoldingsApy;
   isLoading: boolean;
   refreshing: boolean;
 }) {
@@ -201,13 +227,12 @@ function HoldingsSummary({
       stats={[
         {
           id: "apy",
-          hint: t(
-            estimatedApy === undefined
-              ? "DashboardMarkets.treasury.summaryApyUnavailable"
-              : "DashboardMarkets.treasury.summaryApyCaption"
-          ),
+          hint: t(APY_HINTS[estimatedApy.kind]),
           label: t("DashboardMarkets.treasury.summaryLineApy"),
-          value: formatProviderApy(estimatedApy, locale),
+          value: formatProviderApy(
+            estimatedApy.kind === "known" ? estimatedApy.value : undefined,
+            locale
+          ),
           refreshing,
         },
         {
@@ -223,7 +248,7 @@ function HoldingsSummary({
   );
 }
 
-/** How a position reads: its newest movement under way, or Active. */
+/** How a position reads: its newest movement under way, Active, or that no one can say. */
 interface PositionStatusText {
   word: string;
   tone: StatusTone;
@@ -232,11 +257,15 @@ interface PositionStatusText {
 }
 
 function positionStatusText(
-  movement: EarnMovement | undefined,
-  { pendingExit, tokenMint }: EarnCustodyPosition,
+  inFlight: PositionsInFlight,
+  { id, pendingExit, tokenMint }: EarnCustodyPosition,
   locale: string,
   t: ReturnType<typeof useTranslations>
 ): PositionStatusText {
+  if (inFlight === undefined) {
+    return { word: t("DashboardMarkets.strategyRecord.couldNotRead"), tone: "neutral" };
+  }
+  const movement = inFlight.get(id);
   if (movement === undefined) {
     return { word: t("DashboardMarkets.treasury.positionStatusActive"), tone: "positive" };
   }
@@ -258,24 +287,21 @@ function HoldingsPositionBalanceCell({
   balance,
   tokenMint,
   parIntermediate,
+  read,
   status,
   underWay,
-  syncing,
-  lastVerifiedAt,
 }: {
   positionId: string;
   balance: string | undefined;
   tokenMint: string;
   parIntermediate: EarnCustodyPosition["parIntermediate"];
+  read: PositionBalanceRead;
   status: PositionStatusText;
   /** A movement is under way, so on a phone its word goes ahead of the par note. */
   underWay: boolean;
-  syncing: boolean;
-  lastVerifiedAt?: number;
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const syncingLabel = t("DashboardMarkets.treasury.positionBalanceSyncing");
   // One line under the balance qualifies it: a stale read, the par intermediate it includes, or,
   // on a phone, where the status column drops out, the position's status word, which a movement
   // under way puts ahead of the intermediate.
@@ -284,34 +310,59 @@ function HoldingsPositionBalanceCell({
       {status.word}
     </StatusText>
   );
+  let figure: ReactNode = (
+    <EarnRowAmount
+      amount={earnRowAmount(balance, { mint: tokenMint }, { locale, markMint: tokenMint, t })}
+    />
+  );
   let note: ReactNode = word;
-  if (lastVerifiedAt !== undefined) {
-    note = (
-      <span
-        className="block truncate text-tertiary"
-        title={new Date(lastVerifiedAt).toLocaleString(locale, VERIFIED_AT_FORMAT)}
-      >
-        {t("DashboardMarkets.treasury.positionBalanceLastVerified")}
-      </span>
-    );
-  } else if (parIntermediate !== undefined && !syncing) {
-    // Wraps rather than truncates, so the amount reads whole.
-    note = (
-      <>
-        {underWay ? word : null}
+  switch (read.kind) {
+    case "unread":
+      // The status says the same, so a phone reads it once.
+      figure = (
+        <StatusText className="whitespace-normal" tone={status.tone}>
+          {status.word}
+        </StatusText>
+      );
+      note = null;
+      break;
+    case "syncing":
+      figure = <RowBalanceRefreshing className="h-3.5 w-12" />;
+      break;
+    case "stale":
+      note = (
         <span
-          className={cn(
-            "whitespace-normal text-pretty text-tertiary",
-            underWay ? "hidden @2xl:block" : "block"
-          )}
-          data-earn-vault-par-intermediate
+          className="block truncate text-tertiary"
+          title={new Date(read.verifiedAt).toLocaleString(locale, VERIFIED_AT_FORMAT)}
         >
-          {t("DashboardEarn.parRedemption.positionIntermediateValue", {
-            value: formatEarnAmount(parIntermediate.tokenValue, { mint: tokenMint }, locale),
-          })}
+          {t("DashboardMarkets.treasury.positionBalanceLastVerified")}
         </span>
-      </>
-    );
+      );
+      break;
+    case "live":
+      if (parIntermediate === undefined) break;
+      // Wraps rather than truncates, so the amount reads whole.
+      note = (
+        <>
+          {underWay ? word : null}
+          <span
+            className={cn(
+              "whitespace-normal text-pretty text-tertiary",
+              underWay ? "hidden @2xl:block" : "block"
+            )}
+            data-earn-vault-par-intermediate
+          >
+            {t("DashboardEarn.parRedemption.positionIntermediateValue", {
+              value: formatEarnAmount(parIntermediate.tokenValue, { mint: tokenMint }, locale),
+            })}
+          </span>
+        </>
+      );
+      break;
+    default: {
+      const exhaustive: never = read;
+      throw new Error(`Unhandled balance read: ${JSON.stringify(exhaustive)}`);
+    }
   }
   return (
     <TableCell
@@ -323,23 +374,17 @@ function HoldingsPositionBalanceCell({
     >
       <div
         className="flex min-h-5 items-center justify-end"
-        data-earn-vault-balance={balanceReadState(syncing, lastVerifiedAt)}
+        data-earn-vault-balance={read.kind}
         id={balanceId(positionId)}
         tabIndex={-1}
-        title={syncing ? syncingLabel : undefined}
+        title={
+          read.kind === "syncing"
+            ? t("DashboardMarkets.treasury.positionBalanceSyncing")
+            : undefined
+        }
       >
         <div className="min-w-0" data-earn-vault-balance-value>
-          {syncing ? (
-            <RowBalanceRefreshing className="h-3.5 w-12" />
-          ) : (
-            <EarnRowAmount
-              amount={earnRowAmount(
-                balance,
-                { mint: tokenMint },
-                { locale, markMint: tokenMint, t }
-              )}
-            />
-          )}
+          {figure}
         </div>
       </div>
       {parIntermediate === undefined ? (
@@ -386,15 +431,6 @@ function exitHref(exit: HoldingsExit, position: EarnCustodyPosition, strategyId:
 /** A row exit's toggle, found again to take focus back when its section closes. */
 function exitToggleId({ position, source }: Pick<HoldingsOpenExit, "position" | "source">) {
   return `${position.id}:${source}`;
-}
-
-/** A custody wallet's name as the Wallet column reads it: its label, else its address. */
-function holdingsWalletName(
-  walletById: ReadonlyMap<string, EarnFundingWallet>,
-  walletId: string
-): string {
-  const wallet = walletById.get(walletId);
-  return wallet?.label?.trim() || shortenMarketAddress(wallet?.publicKey ?? walletId);
 }
 
 /** What every verb on a row shares. */
@@ -540,6 +576,7 @@ function HoldingsExitSection({
   operations: readonly Operation[] | undefined;
   walletName: (walletId: string) => string;
 }) {
+  const cluster = useSolanaCluster();
   const { position } = exit;
   const shared = {
     ...section,
@@ -550,6 +587,7 @@ function HoldingsExitSection({
       name: positionDisplayName(position),
       provider: position.provider,
       shareMint: position.shareMint,
+      cluster,
     },
   };
   if (exit.source === "cancel") {
@@ -576,8 +614,8 @@ interface HoldingsPositionRows {
   balanceOf: (position: EarnCustodyPosition) => HoldingsPositionBalance;
   /** The shelf strategy whose record a position's row opens; left out, rows stay plain. */
   recordStrategyIdOf?: (position: EarnCustodyPosition) => string | undefined;
-  /** Each position's newest movement under way (`earnInFlightMovementByPosition`). */
-  inFlight: ReadonlyMap<string, EarnMovement>;
+  /** What each position has under way (`earnInFlightMovementByPosition`). */
+  inFlight: PositionsInFlight;
   /** The shared operations feed, for what can be cancelled. */
   operations: readonly Operation[] | undefined;
   /** The exit open in place on a row with no record page, if any. */
@@ -586,6 +624,7 @@ interface HoldingsPositionRows {
   exitPending: boolean;
   onToggleExit: (exit: HoldingsOpenExit) => void;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
+  walletName: (walletId: string) => string;
 }
 
 /**
@@ -604,6 +643,7 @@ function HoldingsPositionsTable({
   recordStrategyIdOf,
   table,
   walletById,
+  walletName,
 }: HoldingsPositionRows & {
   positions: readonly EarnCustodyPosition[];
   /** Names the table for tests and tooling, and the block an exit opens in place under. */
@@ -617,7 +657,8 @@ function HoldingsPositionsTable({
       ? positions
       : sortByOptionalDecimal(
           positions,
-          (position) => knownWireDecimal(balanceOf(position).value),
+          // Rows that read no balance keep their order rather than give one away.
+          (position) => inFlight && knownWireDecimal(balanceOf(position).value),
           balanceSort
         );
   return (
@@ -652,10 +693,10 @@ function HoldingsPositionsTable({
           {sorted.map((position) => {
             const asset = earnMintAsset(position.tokenMint);
             const balance = balanceOf(position);
-            const movement = inFlight.get(position.id);
-            const status = positionStatusText(movement, position, locale, t);
+            const movement = inFlight?.get(position.id);
+            const status = positionStatusText(inFlight, position, locale, t);
             const recordStrategyId = recordStrategyIdOf?.(position);
-            const wallet = holdingsWalletName(walletById, position.custodyWalletId);
+            const wallet = walletName(position.custodyWalletId);
             const detail = earnDetailLine([earnProviderLabel(position.provider), asset.symbol]);
             return (
               <EarnStrategyRecordRow
@@ -679,10 +720,9 @@ function HoldingsPositionsTable({
                   positionId={position.id}
                   balance={awaitsPayoutAmount(position) ? undefined : balance.value}
                   tokenMint={position.tokenMint}
-                  lastVerifiedAt={balance.lastVerifiedAt}
                   parIntermediate={position.parIntermediate}
+                  read={positionBalanceRead(inFlight, balance)}
                   status={status}
-                  syncing={balance.syncing}
                   underWay={movement !== undefined}
                 />
                 <TableCell
@@ -740,6 +780,7 @@ function HoldingsPositions({
   exitSection,
   failed,
   isLoading,
+  onRetry,
   positions,
   unrecordedShareMints,
   ...rows
@@ -748,6 +789,8 @@ function HoldingsPositions({
   exitSection: ReactNode;
   failed: boolean;
   isLoading: boolean;
+  /** Reads what failed again, the feed included. */
+  onRetry: () => Promise<unknown>;
   positions: readonly EarnCustodyPosition[];
   unrecordedShareMints: ReadonlySet<string> | undefined;
 }) {
@@ -756,6 +799,7 @@ function HoldingsPositions({
   // An empty or failed list sits in the middle of the rows' footprint.
   const centered = !isLoading && positions.length === 0;
   let body: ReactNode;
+  let retry: ReactNode;
   if (isLoading) {
     body = <EarnTableSkeleton columns={HOLDINGS_POSITION_COLUMNS} rows={2} />;
   } else if (failed && positions.length === 0) {
@@ -767,23 +811,31 @@ function HoldingsPositions({
     );
   } else if (positions.length === 0) {
     // "No positions" is a claim of ABSENCE, so it needs the same witness every other surface
-    // needs. Receipt tokens with no row behind them, or a witness that could not be built,
-    // mean holdings may exist that this list cannot show.
+    // needs, and shares with no row behind them are said beside it.
     body =
-      unrecordedShareMints === undefined || unrecordedShareMints.size > 0 ? (
+      unrecordedShareMints === undefined ? (
         <ListEmptyState
-          description={t("DashboardMarkets.treasury.vaultPositionsIncompleteDescription")}
+          description={t("DashboardMarkets.treasury.vaultPositionsErrorDescription")}
           message={t("DashboardMarkets.treasury.vaultPositionsIncompleteTitle")}
         />
       ) : (
-        <ListEmptyState message={t("DashboardMarkets.treasury.vaultPositionsEmptyTitle")} />
+        <ListEmptyState
+          description={
+            unrecordedShareMints.size > 0
+              ? t("DashboardMarkets.treasury.unrecordedShares")
+              : undefined
+          }
+          message={t("DashboardMarkets.treasury.vaultPositionsEmptyTitle")}
+        />
       );
   } else {
     body = <HoldingsPositionsTable {...rows} positions={positions} table="positions" />;
+    // The feed failed before it ever answered, so no row can say how its money stands.
+    if (rows.inFlight === undefined) retry = <EarnRetryButton onRetry={onRetry} />;
   }
 
   return (
-    <RecordBlock title={t("DashboardMarkets.treasury.vaultPositionsTitle")}>
+    <RecordBlock aside={retry} title={t("DashboardMarkets.treasury.vaultPositionsTitle")}>
       <div className={cn(HOLDINGS_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
       {exitSection}
     </RecordBlock>
@@ -831,13 +883,13 @@ function partitionListedPositions(
   positions: readonly EarnCustodyPosition[] | undefined,
   balanceOf: (position: EarnCustodyPosition) => HoldingsPositionBalance,
   offShelfPositionIds: ReadonlySet<string> | undefined,
-  inFlight: ReadonlyMap<string, EarnMovement>
+  inFlight: PositionsInFlight
 ) {
   const active: EarnCustodyPosition[] = [];
   const retired: EarnCustodyPosition[] = [];
   for (const position of positions ?? []) {
     const depositing =
-      position.closedAt === null && inFlight.get(position.id)?.kind === "earn.deposit";
+      position.closedAt === null && inFlight?.get(position.id)?.kind === "earn.deposit";
     if (!isOpenVaultPosition(position) && !depositing && !balanceOf(position).syncing) continue;
     (offShelfPositionIds?.has(position.id) ? retired : active).push(position);
   }
@@ -941,9 +993,11 @@ interface EarnHoldingsWorkspaceContentProps
   needsYou?: ReactNode;
   /** Takes each operation an exit opened in place prepares or observes. */
   onOperationUpdated: (operation: Operation) => void;
+  /** Reads again whichever of the holdings' reads failed. */
+  onRetry: () => Promise<unknown>;
   /** The shared operations feed, for what each position has under way. */
   operations: readonly Operation[] | undefined;
-  portfolioApy: string | undefined;
+  portfolioApy: HoldingsApy;
   positions: readonly EarnCustodyPosition[] | undefined;
   positionsFailed: boolean;
   /**
@@ -976,6 +1030,7 @@ export function EarnHoldingsWorkspaceContent({
   mainnetCatalogueLoading,
   needsYou,
   onOperationUpdated,
+  onRetry,
   operations,
   portfolioApy,
   positions,
@@ -986,12 +1041,14 @@ export function EarnHoldingsWorkspaceContent({
   summaryLoading,
   wallets,
 }: EarnHoldingsWorkspaceContentProps) {
+  const t = useTranslations();
   const walletById = useMemo(
     () => new Map(wallets.map((wallet) => [wallet.id, wallet] as const)),
     [wallets]
   );
   const inFlight = useMemo(
     () =>
+      operations &&
       earnInFlightMovementByPosition(operations, earnTopUpPosition(positions ?? [], strategies)),
     [operations, positions, strategies]
   );
@@ -1006,8 +1063,9 @@ export function EarnHoldingsWorkspaceContent({
     !positionsLoading && positions !== undefined && operations !== undefined && !exitPending
   );
   const walletName = useCallback(
-    (walletId: string) => holdingsWalletName(walletById, walletId),
-    [walletById]
+    (walletId: string) =>
+      custodyWalletName(walletId, walletById, t("DashboardMarkets.treasury.unnamedWallet")),
+    [t, walletById]
   );
   const positionRows = {
     balanceOf,
@@ -1017,6 +1075,7 @@ export function EarnHoldingsWorkspaceContent({
     openExit: exits.open,
     operations,
     walletById,
+    walletName,
   };
   // The section eases open under its table and closes the same way; the block's 16px gap goes
   // inside it, so the space opens with the section rather than before it.
@@ -1070,6 +1129,7 @@ export function EarnHoldingsWorkspaceContent({
         recordStrategyIdOf={recordStrategyIdOf}
         failed={positionsFailed}
         isLoading={positionsLoading}
+        onRetry={onRetry}
         positions={listed.active}
         unrecordedShareMints={allocation.unrecordedShareMints}
       />

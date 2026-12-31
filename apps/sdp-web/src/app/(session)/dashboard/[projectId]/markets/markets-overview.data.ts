@@ -36,7 +36,10 @@ export type MarketsHeroState = "loading" | "failed" | "zero" | "ready";
  */
 export function resolveMarketsHeroState(input: {
   readStage: HoldingsReadStage;
-  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedValue" | "offShelfPositionIds">;
+  allocation: Pick<
+    HoldingsAllocation,
+    "availableCash" | "deployedValue" | "offShelfPositionIds" | "unrecordedShareMints"
+  >;
   operations: readonly Operation[] | undefined;
 }): MarketsHeroState {
   switch (input.readStage) {
@@ -50,11 +53,18 @@ export function resolveMarketsHeroState(input: {
       throw new Error(`Unhandled holdings read stage: ${String(exhaustive)}`);
     }
   }
-  const { availableCash, deployedValue, offShelfPositionIds } = input.allocation;
+  const { availableCash, deployedValue, offShelfPositionIds, unrecordedShareMints } =
+    input.allocation;
   // Zero needs both figures known and empty: an unknown one may hide money, so it reads ready.
-  // A holding off the shelf is in neither figure but is still money at work.
+  // A holding off the shelf, or in shares no position records, is in neither figure but is still
+  // money at work.
   const empty = (value: string | undefined) => value !== undefined && !isPositiveDecimal(value);
-  if (!empty(deployedValue) || !empty(availableCash) || (offShelfPositionIds?.size ?? 0) > 0) {
+  if (
+    !empty(deployedValue) ||
+    !empty(availableCash) ||
+    (offShelfPositionIds?.size ?? 0) > 0 ||
+    (unrecordedShareMints?.size ?? 0) > 0
+  ) {
     return "ready";
   }
   // Money on the move is in neither figure: a deposit that has left the wallet but not reached

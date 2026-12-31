@@ -7,13 +7,13 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { DetailRow } from "@sdp/ui/detail-list";
 import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
 import { formatBasisPoints, formatReviewAmount, formatShareAmount } from "./earn-format";
 import { EarnOperationCosts, EarnPayoutSwapRows } from "./earn-operation-review";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import type { EarnSectionStep } from "./earn-transaction-section";
 import {
+  formatWithdrawalDate,
   type WithdrawSummaryKind,
   withdrawalDates,
   withdrawSummaryKind,
@@ -34,7 +34,7 @@ export interface EarnWithdrawStrategy {
   /** Absent only for positions no longer listed in discovery. */
   readonly withdrawalSlippage?: EarnStrategy["withdrawalSlippage"];
   /** The cluster the strategy runs on; payout swaps run only where deposit swaps do. */
-  readonly cluster?: SolanaCluster;
+  readonly cluster: SolanaCluster;
 }
 
 interface SummaryProps {
@@ -173,17 +173,15 @@ function ExpectedProceedsRows({ operation, slippage, strategy }: SummaryProps) {
   );
 }
 
-/** A date in UTC, which v1 states every withdrawal date in; unknown says so. */
-function UtcDate({ iso }: { iso: string | null }) {
+/** A withdrawal's date; unknown says so. */
+function WithdrawalDate({ iso }: { iso: string | null }) {
   const t = useTranslations();
   const locale = useLocale();
-  const date = iso === null ? null : formatDateTime(locale, "UTC", iso);
-  if (date === null) {
-    return (
+  return (
+    formatWithdrawalDate(iso, locale, t) ?? (
       <span className="text-tertiary">{t("DashboardMarkets.strategyRecord.notPublished")}</span>
-    );
-  }
-  return t("DashboardEarn.core.dateUtc", { date });
+    )
+  );
 }
 
 /**
@@ -232,11 +230,11 @@ function DelayedSummary(props: SummaryProps) {
         </DetailRow>
       ) : null}
       <DetailRow fit="wrap" label={t("DashboardEarn.core.paymentCanStartAfter")}>
-        <UtcDate iso={dates.paymentCanStartAt} />
+        <WithdrawalDate iso={dates.paymentCanStartAt} />
       </DetailRow>
       {lapses ? (
         <DetailRow fit="wrap" label={t("DashboardEarn.core.canCancelAfter")}>
-          <UtcDate iso={dates.sharesRecoverableAfter} />
+          <WithdrawalDate iso={dates.sharesRecoverableAfter} />
         </DetailRow>
       ) : null}
       {props.showPaidTo ? <PaidToRow {...props} /> : null}

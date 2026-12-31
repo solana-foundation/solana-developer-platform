@@ -158,13 +158,13 @@ export function awaitsPayoutAmount({
 }
 
 /**
- * Why the deployed figure is absent, as a reader acts on it: a read did not come back
- * (`unreadable`); every read came back and they cannot be squared with each other
- * (`unreconciled`), where "a position value could not be read" would be false on a screen that is
- * listing those values, hydrated, in the table below; or they can, and a pending withdrawal's
- * amount is known only once its provider pays it (`awaitsPayout`).
+ * Why the deployed figure is absent, as a reader acts on it: a position or wallet read did not
+ * come back (`unreadable`); they did, and the shelf that says which tokens are shares did not
+ * (`shelfUnread`), where "a position value could not be read" would be false on a screen that is
+ * listing those values, hydrated, in the table below; or a pending withdrawal's amount is known
+ * only once its provider pays it (`awaitsPayout`).
  */
-type DeployedAbsence = "unreadable" | "unreconciled" | "awaitsPayout";
+type DeployedAbsence = "unreadable" | "shelfUnread" | "awaitsPayout";
 
 export interface HoldingsAllocation {
   /** USD-stable cash across wallets; undefined when any wallet read is unavailable. */
@@ -175,8 +175,8 @@ export interface HoldingsAllocation {
    */
   depositableCash: string | undefined;
   /**
-   * Value of open vault positions the shelf lists ("In strategies"); undefined when it cannot be
-   * certified complete.
+   * Value of open vault positions the shelf lists ("In strategies"); undefined when one is unknown,
+   * or when no one can say what the sum leaves out (`unrecordedShareMints`).
    */
   deployedValue: string | undefined;
   /** Set exactly when `deployedValue` is absent. */
@@ -188,8 +188,9 @@ export interface HoldingsAllocation {
   offShelfPositionIds: ReadonlySet<string> | undefined;
   /**
    * Share mints the org demonstrably holds that no open position records, or
-   * undefined when that cannot be determined. The strategy table reads this so
-   * a row never claims "no active position" over a holding.
+   * undefined when that cannot be determined. Anyone can send a wallet shares,
+   * so they withhold nothing: the figures count what SDP recorded, and each
+   * surface says where a wallet holds more.
    */
   unrecordedShareMints: ReadonlySet<string> | undefined;
 }
@@ -219,8 +220,8 @@ function isUsdStableBalance(balance: HoldingsAllocationBalance): boolean {
  * A provably-zero balance is not a holding: an emptied share account can
  * outlive the position it belonged to (this payload appends the SOL row at
  * zero, so a zero row is a shape the client must handle rather than an
- * upstream invariant to lean on), and counting one would keep a fully exited
- * treasury permanently unavailable. Anything NOT provably zero counts, so an
+ * upstream invariant to lean on), and counting one would say a fully exited
+ * treasury still holds shares. Anything NOT provably zero counts, so an
  * unparseable amount reads as held: it is not evidence of an empty account.
  */
 export function heldVaultShareMints(
@@ -515,22 +516,36 @@ export function strategyHoldingUnit(
   return open.every(({ tokenMint }) => isWellKnownUsdStableMint(tokenMint)) ? "USD" : undefined;
 }
 
+/**
+ * Whether a wallet is known to hold a strategy's shares with no position behind them.
+ *
+ * @param strategy - The strategy, with the share mint its positions issue when known.
+ * @param unrecordedShareMints - The allocation's witness, undefined when unavailable.
+ * @returns Whether what SDP recorded in the strategy leaves some shares out.
+ */
+export function hasUnrecordedShares(
+  { shareMint }: { shareMint?: string },
+  unrecordedShareMints: HoldingsAllocation["unrecordedShareMints"]
+): boolean {
+  return shareMint !== undefined && unrecordedShareMints?.has(shareMint) === true;
+}
+
 /** How many open positions a strategy has, and what they are worth or why that isn't stated. */
 export type StrategyPositionValue = { readonly count: number } & (
   | { readonly kind: "none" }
   | { readonly kind: "known"; readonly value: string; readonly unit: EarnUnit }
   /** Every balance was read, and a withdrawal's amount is known only once its provider pays. */
   | { readonly kind: "awaitsPayout" }
-  /** A balance was not read, or the tokens held share no unit. */
+  /** A balance or the witness could not be read, or the tokens held share no unit. */
   | { readonly kind: "unread" }
-  /** A wallet holds its shares with no position behind them, or no read can say if one does. */
+  /** No open position, but a wallet holds its shares: deposited outside SDP. */
   | { readonly kind: "unrecorded" }
 );
 
 /**
  * What a strategy's open positions are worth, the one rule Strategies, the record and the Markets
- * overview share. Only USD stablecoins can share a total across mints. Unrecorded shares withhold
- * it: the recorded sum is then a floor, and printing it would contradict the summary.
+ * overview share. Only USD stablecoins can share a total across mints. It counts what SDP recorded,
+ * as the summary does, and like it states nothing without the witness of what that leaves out.
  *
  * @param strategy - The strategy, with the share mint its positions issue when known.
  * @param positions - The positions read; only the strategy's open ones count.
@@ -548,17 +563,14 @@ export function strategyPositionValue(
       earnStrategyReferenceKey(position.provider, position.providerReference) ===
         earnStrategyReferenceKey(strategy.provider, strategy.providerReference)
   );
-  // Applies to a row WITH recorded positions too, not just an empty one: a
-  // second wallet holding this vault's shares with no row behind them makes
-  // the recorded figure a floor, and printing it would contradict the summary
-  // and that wallet's tile, which both read unavailable here. Without the
-  // witness at all, "no active position" is equally unsupportable.
-  const unrecorded =
-    unrecordedShareMints === undefined ||
-    (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
   const count = active.length;
-  if (unrecorded) return { kind: "unrecorded", count };
-  if (count === 0) return { kind: "none", count };
+  if (unrecordedShareMints === undefined) return { kind: "unread", count };
+  if (count === 0) {
+    return {
+      kind: hasUnrecordedShares(strategy, unrecordedShareMints) ? "unrecorded" : "none",
+      count,
+    };
+  }
   const total = totalEarnVaultHoldings(active);
   if (total.kind !== "known") return { ...total, count };
   const unit = strategyHoldingUnit(active);
@@ -568,12 +580,12 @@ export function strategyPositionValue(
 type OpenPositionsByPublicKey = Map<string, HoldingsAllocationPosition[]>;
 
 /**
- * Open positions per on-chain wallet.
+ * Positions not yet closed, per on-chain wallet. One last read as empty is among them: a first
+ * deposit's shares can reach its wallet before its position reads them.
  *
  * Grouped by ADDRESS rather than by custody row, because a position records
  * exactly one row id while the same wallet may appear as several. Grouping by
- * row would read a sibling row's shares as unrecorded and park that wallet on
- * "unavailable" forever.
+ * row would read a sibling row's shares as unrecorded forever.
  */
 function openPositionsByPublicKey(
   wallets: readonly HoldingsAllocationWallet[],
@@ -581,7 +593,7 @@ function openPositionsByPublicKey(
 ): OpenPositionsByPublicKey {
   const publicKeyByWalletId = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
   const grouped = new Map<string, HoldingsAllocationPosition[]>();
-  for (const position of positions.filter(isOpenVaultPosition)) {
+  for (const position of positions.filter(({ closedAt }) => closedAt === null)) {
     const publicKey = publicKeyByWalletId.get(position.custodyWalletId);
     // A position whose custody wallet is absent from the read is handled by the
     // observation check in the summary, not here.
@@ -604,12 +616,12 @@ interface WalletCoverage {
  * portfolio, and whether any wallet's balances could not be read.
  */
 function resolveWalletCoverage({
-  openByPublicKey,
+  recordedByPublicKey,
   shareMints,
   wallets,
 }: {
   /** Undefined when the positions read failed. */
-  openByPublicKey: OpenPositionsByPublicKey | undefined;
+  recordedByPublicKey: OpenPositionsByPublicKey | undefined;
   shareMints: VaultShareMintVocabulary;
   wallets: readonly HoldingsAllocationWallet[] | undefined;
 }): WalletCoverage {
@@ -621,7 +633,7 @@ function resolveWalletCoverage({
     return { unrecordedShareMints: undefined, someWalletUnreadable: false };
 
   let unrecordedShareMints: Set<string> | undefined =
-    openByPublicKey === undefined || !shareMints.complete ? undefined : new Set<string>();
+    recordedByPublicKey === undefined || !shareMints.complete ? undefined : new Set<string>();
   let someWalletUnreadable = false;
 
   for (const wallet of wallets) {
@@ -632,8 +644,8 @@ function resolveWalletCoverage({
       someWalletUnreadable = true;
       continue;
     }
-    const open = openByPublicKey?.get(wallet.publicKey) ?? [];
-    const recorded = new Set(open.map((position) => position.shareMint));
+    const positions = recordedByPublicKey?.get(wallet.publicKey) ?? [];
+    const recorded = new Set(positions.map((position) => position.shareMint));
     for (const mint of held) {
       if (!recorded.has(mint)) unrecordedShareMints?.add(mint);
     }
@@ -649,12 +661,15 @@ function resolveWalletCoverage({
  */
 export function summarizeHoldingsAllocation({
   positions,
+  positionsAtWalletRead,
   positionsFailed = false,
   shareMints,
   shelf,
   wallets,
 }: {
   positions: readonly HoldingsSummaryPosition[] | undefined;
+  /** The positions when `wallets` were read, which record shares there though they closed since. */
+  positionsAtWalletRead: readonly HoldingsSummaryPosition[];
   /** The positions are an earlier read's: listed where the shelf puts them, in no figure. */
   positionsFailed?: boolean;
   shareMints: VaultShareMintVocabulary;
@@ -672,23 +687,27 @@ export function summarizeHoldingsAllocation({
       ? undefined
       : availableStableCash(wallets, openByPublicKey, shelf.depositMints);
   const { someWalletUnreadable, unrecordedShareMints } = resolveWalletCoverage({
-    openByPublicKey,
+    recordedByPublicKey:
+      wallets === undefined || counted === undefined
+        ? undefined
+        : openPositionsByPublicKey(wallets, [...counted, ...positionsAtWalletRead]),
     shareMints,
     wallets,
   });
   const offShelfPositionIds = offShelfOpenPositionIds(positions, shelf.strategyKeys);
 
-  // A holding no position records makes the recorded sum a floor, not a total.
-  const certified = unrecordedShareMints !== undefined && unrecordedShareMints.size === 0;
+  // A holding no position records makes the recorded sum a floor, not a total. It shows only while
+  // the witness lets `holdingsSummaryHints` say so.
+  const witnessed = unrecordedShareMints !== undefined;
   const deployed = deployedVaultTotal(onShelfPositions(counted, offShelfPositionIds));
-  const deployedValue = certified && deployed.kind === "known" ? deployed.value : undefined;
+  const deployedValue = witnessed && deployed.kind === "known" ? deployed.value : undefined;
 
   const readFailed = counted === undefined || wallets === undefined || someWalletUnreadable;
   let deployedAbsence: DeployedAbsence | undefined;
   if (deployedValue === undefined) {
-    // A certified total can still be absent when a position's value is unknown.
-    if (certified && deployed.kind === "awaitsPayout") deployedAbsence = "awaitsPayout";
-    else deployedAbsence = certified || readFailed ? "unreadable" : "unreconciled";
+    // A witnessed total can still be absent when a position's value is unknown.
+    if (witnessed && deployed.kind === "awaitsPayout") deployedAbsence = "awaitsPayout";
+    else deployedAbsence = witnessed || readFailed ? "unreadable" : "shelfUnread";
   }
   return {
     availableCash,
@@ -700,18 +719,23 @@ export function summarizeHoldingsAllocation({
   };
 }
 
-function deployedSummaryHint(absence: DeployedAbsence | undefined) {
-  switch (absence) {
+function deployedSummaryHint({
+  deployedAbsence,
+  unrecordedShareMints,
+}: Pick<HoldingsAllocation, "deployedAbsence" | "unrecordedShareMints">) {
+  switch (deployedAbsence) {
     case undefined:
-      return undefined;
+      return unrecordedShareMints?.size
+        ? ("DashboardMarkets.treasury.unrecordedSharesExcluded" as const)
+        : undefined;
     case "unreadable":
       return "DashboardMarkets.treasury.summaryDeployedUnavailable" as const;
-    case "unreconciled":
-      return "DashboardMarkets.treasury.summaryDeployedUnreconciled" as const;
+    case "shelfUnread":
+      return "DashboardMarkets.treasury.summaryDepositCashPending" as const;
     case "awaitsPayout":
       return "DashboardMarkets.treasury.summaryDeployedAwaitsPayout" as const;
     default: {
-      const exhaustive: never = absence;
+      const exhaustive: never = deployedAbsence;
       throw new Error(`Unhandled deployed value absence: ${String(exhaustive)}`);
     }
   }
@@ -817,18 +841,19 @@ export function holdingsEarnedPending({
 }
 
 /**
- * Why a summary withholds a figure, as the message its (i) shows: the deployed figure's absence
- * (`DeployedAbsence`) and the cash figure's. Strategies and the Markets overview both state them by
- * these keys.
+ * What a summary's (i) says of a figure: why the deployed one is withheld (`DeployedAbsence`) or
+ * what it leaves out, and what the cash one counts or why it is withheld. Strategies and the
+ * Markets overview both state them by these keys.
  *
  * @param allocation - The summary's allocation.
- * @returns The deployed figure's hint, undefined while it shows, and the cash figure's.
+ * @returns The deployed figure's hint, undefined while it shows and leaves nothing out, and the
+ *   cash figure's.
  */
 export function holdingsSummaryHints(
-  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedAbsence">
+  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedAbsence" | "unrecordedShareMints">
 ) {
   return {
-    deployed: deployedSummaryHint(allocation.deployedAbsence),
+    deployed: deployedSummaryHint(allocation),
     cash:
       allocation.availableCash === undefined
         ? ("DashboardMarkets.treasury.summaryCashUnavailable" as const)

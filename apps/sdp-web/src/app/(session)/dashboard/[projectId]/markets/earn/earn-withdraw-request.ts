@@ -310,11 +310,7 @@ export function earnWithdrawalRequest(
  * stablecoins a deposit can swap from on the strategy's cluster. One entry (the token alone)
  * means no choice: a cluster without swaps, or a token Jupiter swaps aren't approved for.
  */
-export function earnPayoutMints(
-  cluster: SolanaCluster | undefined,
-  tokenMint: string
-): readonly string[] {
-  if (cluster === undefined) return [tokenMint];
+export function earnPayoutMints(cluster: SolanaCluster, tokenMint: string): readonly string[] {
   const swappable = earnSwapSourceTokens(cluster).map(({ mint }) => mint);
   if (!swappable.includes(tokenMint)) return [tokenMint];
   return [tokenMint, ...swappable.filter((mint) => mint !== tokenMint)];

@@ -320,16 +320,16 @@ export function earnTopUpPosition(
  * withdrawal by the position it names, a deposit by the position SDP records it settling into or,
  * before SDP records one, the position it tops up. A position with none has nothing moving.
  *
- * @param operations - The shared feed, undefined while it loads.
+ * @param operations - The shared feed.
  * @param topUpPosition - Finds a deposit's position before SDP records it (`earnTopUpPosition`).
  * @returns The in-flight movement per position id.
  */
 export function earnInFlightMovementByPosition(
-  operations: readonly Operation[] | undefined,
+  operations: readonly Operation[],
   topUpPosition?: EarnTopUpPosition
 ): ReadonlyMap<string, EarnMovement> {
   const byPosition = new Map<string, EarnMovement>();
-  for (const operation of operations ?? []) {
+  for (const operation of operations) {
     if (!isEarnMovementInFlight(operation)) continue;
     const positionIds =
       operation.intent.kind === "earn.withdraw"

@@ -12,8 +12,8 @@ import {
 } from "@/test/earn-operations";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
 import {
-  type EarnOperationsFeed,
   observeInEarnFeed,
+  publishToEarnFeed,
   useEarnLinkedOperation,
   useEarnOperation,
   useEarnOperations,
@@ -188,24 +188,11 @@ function renderFeed() {
   return renderHook(
     () => {
       const feed = useEarnOperations();
-      const { mutate } = useSWRConfig();
+      const config = useSWRConfig();
       return {
         ...feed,
-        poll: () => mutate(earnQueryKeys.operations()),
-        observe: (operation: Operation) =>
-          mutate<EarnOperationsFeed>(
-            earnQueryKeys.operations(),
-            (current) =>
-              current
-                ? {
-                    ...current,
-                    operations: current.operations.map((candidate) =>
-                      candidate.id === operation.id ? operation : candidate
-                    ),
-                  }
-                : current,
-            { revalidate: false }
-          ),
+        poll: () => config.mutate(earnQueryKeys.operations()),
+        observe: (operation: Operation) => publishToEarnFeed(config, [operation]),
       };
     },
     { wrapper }
@@ -614,6 +601,44 @@ it("keeps existing history visible when a background read fails", async () => {
   expect(result.current.operations?.[0]?.id).toBe("visible");
 });
 
+it("stays unread until it answers, whatever an action observes or a refresh starts", async () => {
+  const answer = deferred<Response>();
+  let failing = true;
+  let historyReads = 0;
+  transport.mockImplementation(async (path: string) => {
+    if (failing)
+      return Response.json(
+        { error: { code: "PROVIDER_UNAVAILABLE", message: "Unavailable" } },
+        { status: 503 }
+      );
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    historyReads += 1;
+    return answer.promise;
+  });
+  const { result } = renderFeed();
+  await waitFor(() => expect(result.current.activeError).toBeDefined());
+
+  // One operation is not the feed: a reader would take every other movement for finished.
+  await act(() => result.current.observe(historyOperation("prepared-here", "prepared")));
+  expect(result.current.operations).toBeUndefined();
+  expect(result.current.activeError).toBeDefined();
+
+  failing = false;
+  let refreshing: Promise<unknown> | undefined;
+  act(() => {
+    refreshing = result.current.refresh();
+  });
+  await waitFor(() => expect(historyReads).toBe(1));
+  expect(result.current.activeError).toBeDefined();
+  await act(async () => {
+    answer.resolve(page([historyOperation("read")]));
+    await refreshing;
+  });
+  expect(result.current.activeError).toBeUndefined();
+  expect(result.current.operations?.map(({ id }) => id)).toEqual(["read"]);
+});
+
 it("does not expose a late response after switching the project cache scope", async () => {
   const first = deferred<Response>();
   let scope = "first";
@@ -954,7 +979,10 @@ it("keeps what the feed watched end, latest first, up to a hundred", () => {
     version,
   });
   const held = Array.from({ length: 101 }, (_, index) => underWay(`exit-${index}`));
-  let feed = observeInEarnFeed(undefined, held);
+  let feed = observeInEarnFeed(
+    { operations: [], activeIds: [], nextCursor: null, expanded: false, ended: [] },
+    held
+  );
   expect(feed.ended).toEqual([]);
 
   // Final when first seen: nothing the feed watched has ended.

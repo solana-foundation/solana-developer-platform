@@ -1,7 +1,8 @@
+import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatEarnings } from "./earn-format";
@@ -70,6 +71,38 @@ export function EarnRowAmount({
         <span className={cn("whitespace-normal text-tertiary", noteClassName)}>{amount.note}</span>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * Try again: re-reads what failed, spinning in place while it reads.
+ *
+ * @param props - The button's props.
+ * @param props.onRetry - Reads again, settled once every read has.
+ * @returns The button.
+ */
+export function EarnRetryButton({ onRetry }: { onRetry: () => Promise<unknown> }) {
+  const t = useTranslations();
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setRetrying(false);
+    }
+  };
+  return (
+    <Button
+      loading={retrying}
+      onClick={() => void retry()}
+      size="sm"
+      type="button"
+      variant="outline"
+    >
+      {t("DashboardMarkets.strategyRecord.retry")}
+    </Button>
   );
 }
 

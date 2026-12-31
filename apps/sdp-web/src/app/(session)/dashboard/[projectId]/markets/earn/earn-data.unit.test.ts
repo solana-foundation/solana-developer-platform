@@ -1,7 +1,9 @@
 import type { EarnWalletPosition } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { testPositionsPage } from "@/test/earn-positions";
+import { required } from "@/test/required";
 import { setWindowPathname } from "@/test/window-location";
 import {
   appendVaultPositionsRead,
@@ -240,35 +242,31 @@ function vaultPosition(
 }
 
 describe("fetchEarnVaultPositions", () => {
+  const summary: EarnCorePositionSummary = {
+    costBasisCoverage: "complete",
+    unknownCostBasisPositionCount: 0,
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 0,
+    totalsByStrategy: [],
+    totalsByToken: [
+      {
+        tokenMint: USDC,
+        walletCount: 1,
+        positionCount: 1,
+        unavailablePositionCount: 0,
+        costBasis: "0.5",
+        earned: "-0.000001",
+      },
+    ],
+  };
+
   it("carries the API's custody summary on the first read without another request", async () => {
-    const summary = {
-      costBasisCoverage: "complete",
-      unknownCostBasisPositionCount: 0,
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      totalsByStrategy: [],
-      totalsByToken: [
-        {
-          tokenMint: USDC,
-          walletCount: 1,
-          positionCount: 1,
-          unavailablePositionCount: 0,
-          costBasis: "0.5",
-          earned: "-0.000001",
-        },
-      ],
-    };
-    const fetchMock = vi.fn().mockResolvedValue(
-      Response.json({
-        data: {
-          positions: [vaultPosition("veda", "veda")],
-          summary,
-          hasMore: false,
-          nextCursor: null,
-        },
-      })
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ data: testPositionsPage([vaultPosition("veda", "veda")], { summary }) })
+      );
     vi.stubGlobal("fetch", fetchMock);
     const read = await readEarnVaultPositions();
     expect(read.summary).toEqual(summary);
@@ -277,8 +275,29 @@ describe("fetchEarnVaultPositions", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includeSummary=true");
   });
 
+  it.each([
+    [
+      "a position without its token",
+      { positions: [{ ...vaultPosition("a"), tokenMint: undefined }] },
+    ],
+    [
+      "a position whose value is a number",
+      { positions: [{ ...vaultPosition("a"), tokenValue: 1 }] },
+    ],
+    [
+      "a position without its principal",
+      { positions: [{ ...vaultPosition("a"), costBasis: undefined }] },
+    ],
+    ["a summary without its totals", { summary: { ...summary, totalsByToken: undefined } }],
+    ["no summary", { summary: undefined }],
+  ])("fails the read on %s", async (_, malformed) => {
+    const page = { ...testPositionsPage([vaultPosition("a")], { summary }), ...malformed };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ data: page })));
+    await expect(readEarnVaultPositions()).rejects.toThrow();
+  });
+
   it("requires the API to acknowledge every confirmed movement on the balance read", async () => {
-    const data = { positions: [vaultPosition("vault_1")], hasMore: false, nextCursor: null };
+    const data = testPositionsPage([vaultPosition("vault_1")]);
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ data }))
@@ -305,18 +324,11 @@ describe("fetchEarnVaultPositions", () => {
     // Pages that report more must be full, so the first page carries a whole
     // page of rows and only the final one is short.
     const pages = [
-      {
-        positions: Array.from({ length: 100 }, (_, index) =>
-          vaultPosition(`vault_${index}`, "upshift")
-        ),
-        hasMore: true,
-        nextCursor: "cursor_1",
-      },
-      {
-        positions: [vaultPosition("vault_2", "kamino")],
-        hasMore: false,
-        nextCursor: null,
-      },
+      testPositionsPage(
+        Array.from({ length: 100 }, (_, index) => vaultPosition(`vault_${index}`, "upshift")),
+        { hasMore: true, nextCursor: "cursor_1" }
+      ),
+      testPositionsPage([vaultPosition("vault_2", "kamino")]),
     ];
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -346,9 +358,7 @@ describe("fetchEarnVaultPositions", () => {
     const plain = { ...vaultPosition("vault_plain"), suggestedPayoutMint: null };
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(
-        Response.json({ data: { positions: [suggested, plain], hasMore: false, nextCursor: null } })
-      );
+      .mockResolvedValue(Response.json({ data: testPositionsPage([suggested, plain]) }));
     vi.stubGlobal("fetch", fetchMock);
     const positions = await fetchEarnVaultPositions();
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includePayoutSuggestions=true");
@@ -360,7 +370,7 @@ describe("fetchEarnVaultPositions", () => {
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(
           JSON.stringify({
-            data: { positions: [vaultPosition("vault_1")], hasMore: true, nextCursor: null },
+            data: testPositionsPage([vaultPosition("vault_1")], { hasMore: true }),
           }),
           { headers: { "Content-Type": "application/json" } }
         )
@@ -380,11 +390,10 @@ describe("fetchEarnVaultPositions", () => {
       page += 1;
       return new Response(
         JSON.stringify({
-          data: {
-            positions: Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
-            hasMore: true,
-            nextCursor: `cursor_${current}`,
-          },
+          data: testPositionsPage(
+            Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
+            { hasMore: true, nextCursor: `cursor_${current}` }
+          ),
         }),
         { headers: { "Content-Type": "application/json" } }
       );
@@ -407,11 +416,10 @@ describe("fetchEarnVaultPositions", () => {
       page += 1;
       return new Response(
         JSON.stringify({
-          data: {
-            positions: Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
-            hasMore: current < 19,
-            nextCursor: current < 19 ? `cursor_${current}` : null,
-          },
+          data: testPositionsPage(
+            Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
+            { hasMore: current < 19, nextCursor: current < 19 ? `cursor_${current}` : null }
+          ),
         }),
         { headers: { "Content-Type": "application/json" } }
       );
@@ -427,11 +435,10 @@ describe("fetchEarnVaultPositions", () => {
       async () =>
         new Response(
           JSON.stringify({
-            data: {
-              positions: Array.from({ length: 100 }, () => vaultPosition("vault_1")),
-              hasMore: true,
-              nextCursor: "same_cursor",
-            },
+            data: testPositionsPage(
+              Array.from({ length: 100 }, () => vaultPosition("vault_1")),
+              { hasMore: true, nextCursor: "same_cursor" }
+            ),
           }),
           { headers: { "Content-Type": "application/json" } }
         )
@@ -655,15 +662,13 @@ describe("batched confirmation reads", () => {
         [];
       expect(batch.length).toBeLessThanOrEqual(100);
       return Response.json({
-        data: {
-          positions: [
+        data: testPositionsPage(
+          [
             { ...vaultPosition("a"), tokenValue: amounts.shift() },
             { ...vaultPosition("b"), tokenValue: "3" },
           ],
-          hasMore: false,
-          nextCursor: null,
-          balanceReadContext: { afterMovementIds: batch, minimumSlot: slots.shift() },
-        },
+          { balanceReadContext: { afterMovementIds: batch, minimumSlot: required(slots.shift()) } }
+        ),
       });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -684,7 +689,7 @@ describe("batched confirmation reads", () => {
       const batch =
         new URL(input, "https://example.test").searchParams.get("afterMovementIds")?.split(",") ??
         [];
-      const page = { positions: [vaultPosition("a")], hasMore: false, nextCursor: null };
+      const page = testPositionsPage([vaultPosition("a")]);
       // Only the full first batch proves its movements; the second answers without evidence.
       return Response.json({
         data:
@@ -708,15 +713,12 @@ describe("batched confirmation reads", () => {
           new URL(input, "https://example.test").searchParams.get("afterMovementIds")?.split(",") ??
           [];
         return Response.json({
-          data: {
-            positions:
-              batch.length === 100
-                ? [vaultPosition("open")]
-                : [vaultPosition("closed"), vaultPosition("open")],
-            hasMore: false,
-            nextCursor: null,
-            balanceReadContext: { afterMovementIds: batch, minimumSlot: 200 },
-          },
+          data: testPositionsPage(
+            batch.length === 100
+              ? [vaultPosition("open")]
+              : [vaultPosition("closed"), vaultPosition("open")],
+            { balanceReadContext: { afterMovementIds: batch, minimumSlot: 200 } }
+          ),
         });
       })
     );
@@ -739,12 +741,9 @@ it("limits concurrent confirmation batches to two while draining a large backlog
     await new Promise<void>((resolve) => finish.push(resolve));
     active -= 1;
     return Response.json({
-      data: {
-        positions: [vaultPosition("a")],
-        hasMore: false,
-        nextCursor: null,
+      data: testPositionsPage([vaultPosition("a")], {
         balanceReadContext: { afterMovementIds: batch, minimumSlot: 200 },
-      },
+      }),
     });
   });
   vi.stubGlobal("fetch", fetchMock);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
@@ -12,6 +13,7 @@ import {
   testUnpaidWithdrawal,
   testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
+import { testPositionsPage } from "@/test/earn-positions";
 import { useEarnVaultPositions } from "./earn-data";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 
@@ -40,7 +42,7 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const summary = {
+const summary: EarnCorePositionSummary = {
   costBasisCoverage: "complete",
   unknownCostBasisPositionCount: 0,
   walletCount: 1,
@@ -68,21 +70,21 @@ function stubPositionReads() {
         requests.push({
           url,
           answer: (status = 200, holdings = [position]) => {
-            const page = {
-              positions: holdings.map((holding) => ({
+            const data = testPositionsPage(
+              holdings.map((holding) => ({
+                costBasis: null,
+                earned: null,
                 ...holding,
                 source: { walletId: holding.custodyWalletId },
                 costBasisKnown: true,
               })),
-              hasMore: false,
-              nextCursor: null,
-              ...(query.get("includeSummary") === "true" && { summary }),
-            };
-            // A read naming movements answers with the context that proves them.
-            const data =
-              ids.length > 0
-                ? { ...page, balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 } }
-                : page;
+              {
+                summary: query.get("includeSummary") === "true" ? summary : undefined,
+                // A read naming movements answers with the context that proves them.
+                balanceReadContext:
+                  ids.length > 0 ? { afterMovementIds: ids, minimumSlot: 101 } : undefined,
+              }
+            );
             resolve(
               status === 200
                 ? Response.json({ data })

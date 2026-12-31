@@ -8,13 +8,12 @@ import { useCallback, useRef } from "react";
 import { useSWRConfig } from "swr";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
-import { type EarnOperationsFeed, observeInEarnFeed } from "@/lib/earn-operations";
+import { publishToEarnFeed } from "@/lib/earn-operations";
 import { earnCancelHref } from "@/lib/earn-routes";
 import { SplitSectionMount } from "./earn-lazy-sections";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { earnMovementHolding, earnMovementStrategy } from "./earn-movement-status";
 import { cancellationUnderWay } from "./earn-pending-exit";
-import { earnQueryKeys } from "./earn-query-key";
 import { earnReviewModal } from "./earn-section-preload";
 
 /**
@@ -51,21 +50,17 @@ function EarnReviewModalLoading() {
  * @returns The `onUpdated` callback every Earn review and section takes.
  */
 export function useEarnOperationUpdates(refreshSettledHoldings: (operation: Operation) => void) {
-  const { mutate } = useSWRConfig();
+  const { cache, mutate } = useSWRConfig();
   const observed = useRef(new Map<string, string>());
   return useCallback(
     (operation: Operation) => {
       const observation = JSON.stringify(operation);
       if (observed.current.get(operation.id) === observation) return;
       observed.current.set(operation.id, observation);
-      void mutate<EarnOperationsFeed>(
-        earnQueryKeys.operations(),
-        (current) => observeInEarnFeed(current, [operation]),
-        { revalidate: false }
-      );
+      void publishToEarnFeed({ cache, mutate }, [operation]);
       refreshSettledHoldings(operation);
     },
-    [mutate, refreshSettledHoldings]
+    [cache, mutate, refreshSettledHoldings]
   );
 }
 

@@ -37,6 +37,7 @@ import {
 import {
   type HoldingsAllocationPosition,
   hasPendingExit,
+  hasUnrecordedShares,
   holdingsEarnedPending,
   isOpenVaultPosition,
   strategyHoldingUnit,
@@ -69,12 +70,15 @@ export type RecordFigure<Value> =
   | { readonly kind: "unread" }
   /** Withheld while a movement waits on its provider, which can take days. Drawn still. */
   | { readonly kind: "settling" }
+  /** Withheld by a withdrawal that expired unpaid, until someone cancels it. Drawn still. */
+  | { readonly kind: "expired" }
   /** The provider publishes none. */
   | { readonly kind: "unpublished" };
 
 const PENDING = { kind: "pending" } as const;
 const UNREAD = { kind: "unread" } as const;
 const SETTLING = { kind: "settling" } as const;
+const EXPIRED = { kind: "expired" } as const;
 const UNPUBLISHED = { kind: "unpublished" } as const;
 
 function figure<Value>(value: Value): RecordFigure<Value> {
@@ -165,6 +169,8 @@ export interface StrategyRecordPosition {
   /** Net principal (`costBasis`), signed: negative once payouts exceed deposits. */
   readonly deposited: RecordFigure<string>;
   readonly shares: RecordFigure<string>;
+  /** A wallet holds more shares than the position records, which the figures leave out. */
+  readonly unrecordedShares: boolean;
   /** Largest first; By wallet shows only when there are two or more. */
   readonly wallets: readonly StrategyRecordWallet[];
 }
@@ -174,6 +180,8 @@ export type StrategyRecordHoldings =
   | { readonly kind: "loading" }
   | { readonly kind: "failed" }
   | { readonly kind: "none" }
+  /** No position, but a wallet holds its shares: deposited outside SDP. */
+  | { readonly kind: "unrecorded" }
   | { readonly kind: "held"; readonly position: StrategyRecordPosition };
 
 /** Where the strategy stands for this project, as its state band says. */
@@ -188,6 +196,8 @@ export type StrategyRecordState =
       readonly amount: EarnUnitTotal | undefined;
     }
   | { readonly kind: "active" }
+  /** Held, with no word yet of whether some of it is on its way out: the feed never answered. */
+  | { readonly kind: "unread" }
   | { readonly kind: "open" }
   | {
       readonly kind: "closed";
@@ -278,11 +288,11 @@ function isStrategyCustodyWithdrawal(
  * @returns The in-flight withdrawals.
  */
 export function strategyRecordWithdrawals(
-  operations: readonly Operation[] | undefined,
+  operations: readonly Operation[],
   strategy: Pick<HoldingsStrategy, "id">,
   positionIds: ReadonlySet<string>
 ): EarnMovement[] {
-  return (operations ?? []).filter(
+  return operations.filter(
     (operation): operation is EarnMovement =>
       isEarnMovementInFlight(operation) &&
       isStrategyCustodyWithdrawal(operation, strategy, positionIds)
@@ -557,11 +567,12 @@ function ledgerFigures(
     | "lastCertifiedSummary"
     | "movingStrategyKeys"
     | "settlingStrategyKeys"
+    | "operations"
     | "feedPending"
     | "positionsError"
     | "refreshing"
   >,
-  strategy: Pick<HoldingsStrategy, "provider" | "providerReference">,
+  strategy: Pick<HoldingsStrategy, "id" | "provider" | "providerReference">,
   open: readonly StrategyRecordPositionInput[],
   unit: EarnUnit | undefined
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
@@ -574,12 +585,17 @@ function ledgerFigures(
     strategyKeys: new Set([key]),
     movingStrategyKeys: reads.movingStrategyKeys,
   });
+  const expired = strategyRecordRequests(reads.operations, strategy, open).some(
+    ({ state }) => state === "ready"
+  );
   // The API withholds both while a movement is unsettled, and a provider can take days, so that
-  // wait reads still, in words. Until the feed answers, no one can tell which wait it is.
+  // wait reads still, in words. Until the feed answers, no one can tell which wait it is. An
+  // expired withdrawal settles nothing until it is cancelled, whatever else is still settling.
   let fallback: RecordFigure<string> = UNREAD;
   if (waiting || reads.feedPending) fallback = PENDING;
+  else if (expired) fallback = EXPIRED;
   else if (reads.settlingStrategyKeys.has(key)) fallback = SETTLING;
-  // With nothing recorded yet, or tokens that share no unit, only the wait can be stated.
+  // For tokens that share no unit, only the wait can be stated.
   if (unit === undefined) return { earned: fallback, deposited: fallback };
   const total = strategyLedgerTotal(reads.summary, strategy, open);
   const costBasis = total?.costBasis ?? withheldCostBasis(reads, open);
@@ -592,8 +608,8 @@ function ledgerFigures(
 /**
  * What the project holds in the strategy: the open positions' value (`strategyPositionValue`, the
  * rule Strategies' rows and the overview's held rows share), earned and net principal from the
- * API's summary, the shares, and each wallet's part. A wallet holding the strategy's shares with
- * no position behind them still counts as held, with every figure it would make short unread.
+ * API's summary, the shares, and each wallet's part. Every figure counts what SDP recorded, and
+ * `unrecordedShares` says where a wallet holds more.
  * Holding nothing is a claim of absence, so it needs the witness of unrecorded shares: while that
  * reads the holdings load, and without it they are unread.
  *
@@ -613,23 +629,19 @@ export function strategyRecordHoldings(
   );
   const position = strategyPositionValue(strategy, open, reads.unrecordedShareMints);
   if (position.kind === "none") return { kind: "none" };
-  if (position.count === 0 && reads.unrecordedShareMints === undefined) {
-    return reads.witnessPending ? { kind: "loading" } : { kind: "failed" };
-  }
+  if (position.kind === "unrecorded") return { kind: "unrecorded" };
+  if (position.count === 0) return { kind: reads.witnessPending ? "loading" : "failed" };
 
   // A missing value can still have a known unit for the ledger.
   const unit = strategyHoldingUnit(open);
-  const unrecorded = position.kind === "unrecorded";
+  const witnessed = reads.unrecordedShareMints !== undefined;
   // Value and shares wait together: while balances settle, or while the witness still reads.
-  const pending = reads.refreshing || (unrecorded && reads.witnessPending);
-  let value: RecordFigure<string> = UNREAD;
-  if (pending) value = PENDING;
-  else if (!unrecorded) value = totalFigure(position);
+  const pending = reads.refreshing || reads.witnessPending;
 
   const shareCounts = open.map((held) => held.shares);
   let shares: RecordFigure<string> = UNREAD;
   if (pending) shares = PENDING;
-  else if (!unrecorded && shareCounts.every((count) => count !== undefined)) {
+  else if (witnessed && shareCounts.every((count) => count !== undefined)) {
     const sum = sumDecimalStrings(shareCounts);
     if (sum !== undefined) shares = figure(sum);
   }
@@ -639,10 +651,11 @@ export function strategyRecordHoldings(
     kind: "held",
     position: {
       unit,
-      value,
+      value: pending ? PENDING : totalFigure(position),
       shares,
+      unrecordedShares: hasUnrecordedShares(strategy, reads.unrecordedShareMints),
       ...ledgerFigures(reads, strategy, open, unit),
-      wallets: unrecorded ? [] : recordWallets(open, byWallet, reads.refreshing),
+      wallets: witnessed ? recordWallets(open, byWallet, reads.refreshing) : [],
     },
   };
 }
@@ -650,20 +663,22 @@ export function strategyRecordHoldings(
 /**
  * Where the strategy stands for the project, the state band's verdict: Withdrawing while a
  * withdrawal is under way out of it (an exit that escrowed every share included), Active while
- * the project holds it, else open to deposits or the reason it takes none.
+ * the project holds it, else open to deposits or the reason it takes none. A holding is Active
+ * only once the feed has said nothing is leaving it.
  *
  * @param availability - The deposit verdict (`earnVaultDepositAvailability`).
  * @param holdings - What the project holds in it.
- * @param withdrawals - The withdrawals under way out of it (`strategyRecordWithdrawals`).
+ * @param withdrawals - The withdrawals under way out of it (`strategyRecordWithdrawals`),
+ *   undefined until the feed has answered once.
  * @returns The band's state.
  */
 export function strategyRecordState(
   availability: EarnVaultDepositAvailability,
   holdings: StrategyRecordHoldings,
-  withdrawals: readonly EarnMovement[]
+  withdrawals: readonly EarnMovement[] | undefined
 ): StrategyRecordState {
-  const [newest] = withdrawals;
-  if (newest !== undefined) {
+  if (withdrawals !== undefined && withdrawals.length > 0) {
+    const [newest] = withdrawals;
     // One its provider prices as it pays still names what it asked for in a token.
     const amounts = withdrawals.map(
       (withdrawal) => pendingExitAmount(withdrawal) ?? movementTokenAmount(withdrawal)
@@ -676,7 +691,7 @@ export function strategyRecordState(
       amount: totals.length === 1 ? totals[0] : undefined,
     };
   }
-  if (holdings.kind === "held") return { kind: "active" };
+  if (holdings.kind === "held") return { kind: withdrawals === undefined ? "unread" : "active" };
   if (availability === "available") return { kind: "open" };
   return { kind: "closed", availability };
 }

@@ -55,6 +55,7 @@ const strategy: EarnWithdrawStrategy = {
   provider: "veda",
   shareMint: SHARES,
   withdrawalSlippage: { quoteRequired: true, defaultToleranceBps: 50 },
+  cluster: "devnet",
 };
 const WALLETS = new Map([
   ["wallet", "Treasury"],
@@ -1397,9 +1398,10 @@ describe("payout stablecoin", () => {
   }
 
   it("keeps the unit plain where no swap can pay out", () => {
-    renderWithdraw();
-    expect(menu()).toBeNull();
-    renderWithdraw({ strategy: { ...strategy, cluster: "devnet" } });
+    renderWithdraw({
+      strategy: { ...strategy, cluster: "devnet" },
+      initialPosition: suggesting(null),
+    });
     expect(menu()).toBeNull();
   });
 

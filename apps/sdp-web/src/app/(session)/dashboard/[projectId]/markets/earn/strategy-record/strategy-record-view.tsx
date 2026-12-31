@@ -50,6 +50,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
+  EarnRetryButton,
   EarnVerb,
   RowBalanceRefreshing,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
@@ -64,6 +65,7 @@ import {
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { useEarnSubmissionsMoving } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import { formatWithdrawalDate } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-terms";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
   HOLDINGS_AVAILABILITY_LABELS,
@@ -203,7 +205,7 @@ export function EarnStrategyRecord({
           <ListEmptyState
             message={t("DashboardMarkets.strategyRecord.loadFailedTitle")}
             description={t("DashboardMarkets.strategyRecord.loadFailedBody")}
-            action={<RecordRetryButton onRetry={retry} />}
+            action={<EarnRetryButton onRetry={retry} />}
           />
         </>
       );
@@ -278,32 +280,6 @@ function useRecordLookup(strategyId: string, shelves: CatalogueShelves): Strateg
   const missing = lookup.kind === "failed" || lookup.kind === "not_found" ? lookup.kind : undefined;
   if (lookup.kind !== "loading" && missing !== lastMissing) setLastMissing(missing);
   return lookup.kind === "loading" && lastMissing !== undefined ? { kind: lastMissing } : lookup;
-}
-
-/** Try again: re-reads what failed, spinning in place while it reads. */
-function RecordRetryButton({ onRetry }: { onRetry: () => Promise<unknown> }) {
-  const t = useTranslations();
-  const [retrying, setRetrying] = useState(false);
-  const retry = async () => {
-    if (retrying) return;
-    setRetrying(true);
-    try {
-      await onRetry();
-    } finally {
-      setRetrying(false);
-    }
-  };
-  return (
-    <Button
-      loading={retrying}
-      onClick={() => void retry()}
-      size="sm"
-      type="button"
-      variant="outline"
-    >
-      {t("DashboardMarkets.strategyRecord.retry")}
-    </Button>
-  );
 }
 
 function StrategyRecordNotFound() {
@@ -665,7 +641,7 @@ function StrategyRecordBody({
   const canWrite = useCanWrite();
   const { sdpEnvironment } = useDashboardWorkspace();
   const { balances, shelf } = summary;
-  const { positions, positionsError, wallets } = balances;
+  const { positions, positionsError, wallets, walletsError } = balances;
   const strategyPositions = useMemo(
     () => strategyRecordPositions(strategy, positions),
     [positions, strategy]
@@ -676,7 +652,7 @@ function StrategyRecordBody({
     [canWrite, operations, strategyPositions]
   );
   const positionIds = new Set(strategyPositions.map(({ id }) => id));
-  const withdrawals = strategyRecordWithdrawals(operations, strategy, positionIds);
+  const withdrawals = operations && strategyRecordWithdrawals(operations, strategy, positionIds);
   // A movement that ended may have left the feed's newest page, and the feed keeps it (`ended`),
   // so a returned request and the last transaction stay on the record.
   const knownOperations = useMemo(
@@ -819,6 +795,7 @@ function StrategyRecordBody({
             apy={facts.apy}
             holdings={holdings}
             onRetry={summary.retryFailedReads}
+            readFailed={Boolean(positionsError || walletsError || shelf.error)}
             strategy={strategy}
           />
           {requests.length > 0 ? (
@@ -1107,6 +1084,7 @@ function RecordToggleButton({
 const BAND_TONES = {
   withdrawing: "info",
   active: "ok",
+  unread: "neutral",
   open: "ok",
   closed: "warn",
 } as const satisfies Record<StrategyRecordState["kind"], StateBandTone>;
@@ -1144,6 +1122,8 @@ function bandCopy(
     }
     case "active":
       return { word: t("DashboardMarkets.strategyRecord.stateActive"), body: undefined };
+    case "unread":
+      return { word: t("DashboardMarkets.strategyRecord.couldNotRead"), body: undefined };
     case "open":
       return { word: t("DashboardMarkets.strategyRecord.stateOpen"), body: undefined };
     case "closed":
@@ -1187,7 +1167,7 @@ function StrategyRecordBand({
   const locale = useLocale();
   // Until the holdings read, the band cannot tell Active from open or closed, nor Withdrawing from
   // the rest until the feed answers, so it holds its place. A failed read states what the other
-  // tells, and the deposit verdict holds either way.
+  // tells: a holding with no feed to read reads unread, and the deposit verdict holds either way.
   if (state.kind !== "withdrawing" && (holdings.kind === "loading" || feedPending)) {
     return <StrategyRecordBandSkeleton />;
   }
@@ -1222,6 +1202,10 @@ function MissingFigure({
         <span className={QUIET_FIGURE}>
           {t("DashboardMarkets.strategyRecord.waitingForSettlement")}
         </span>
+      );
+    case "expired":
+      return (
+        <span className={QUIET_FIGURE}>{t("DashboardEarn.movementStatus.withdrawalExpired")}</span>
       );
     case "unpublished":
       return (
@@ -1292,23 +1276,31 @@ function StrategyRecordHoldingsBlock({
   apy,
   holdings,
   onRetry,
+  readFailed,
   strategy,
 }: {
   apy: StrategyRecordFacts["apy"];
   holdings: StrategyRecordHoldings;
   onRetry: () => Promise<unknown>;
+  /** A read the position's figures need has failed, so some of them read unread. */
+  readFailed: boolean;
   strategy: HoldingsStrategy;
 }) {
   if (holdings.kind === "held") {
     return (
-      <StrategyRecordPositionBlock apy={apy} position={holdings.position} strategy={strategy} />
+      <StrategyRecordPositionBlock
+        apy={apy}
+        position={holdings.position}
+        retry={readFailed ? <EarnRetryButton onRetry={onRetry} /> : undefined}
+        strategy={strategy}
+      />
     );
   }
   if (holdings.kind === "loading") return <StrategyRecordPositionSkeleton />;
   return (
     <StrategyRecordApyBlock
       apy={apy}
-      failed={holdings.kind === "failed"}
+      holdings={holdings.kind}
       onRetry={onRetry}
       strategy={strategy}
     />
@@ -1382,20 +1374,37 @@ function DepositedFact({ position }: { position: StrategyRecordPosition }) {
   );
 }
 
-/** What the project holds: the position's value, then earned, APY, deposited and shares. */
+/**
+ * What the project holds: the position's value, then earned, APY, deposited and shares. Shares
+ * deposited outside SDP are in none of them, which the title's row says, so it moves nothing.
+ */
 function StrategyRecordPositionBlock({
   apy,
   position,
+  retry,
   strategy,
 }: {
   apy: StrategyRecordFacts["apy"];
   position: StrategyRecordPosition;
+  /** Try again, in the title's row so it moves nothing, while a failed read leaves figures unread. */
+  retry: ReactNode;
   strategy: HoldingsStrategy;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   return (
-    <RecordBlock quiet title={t("DashboardMarkets.strategyRecord.position")}>
+    <RecordBlock
+      aside={
+        retry ??
+        (position.unrecordedShares ? (
+          <p className="text-meta text-secondary">
+            {t("DashboardMarkets.treasury.unrecordedSharesExcluded")}
+          </p>
+        ) : null)
+      }
+      quiet
+      title={t("DashboardMarkets.strategyRecord.position")}
+    >
       <div>
         <PositionValueFigure value={position.value} unit={position.unit} />
         <div className="mt-4">
@@ -1420,17 +1429,18 @@ function StrategyRecordPositionBlock({
 }
 
 /**
- * The APY, alone, where the project holds nothing: the rate a deposit would earn. When the
- * holdings could not be read, it says so beside the rate, with Try again.
+ * The APY, alone, where the project has no position: the rate a deposit would earn. It says under
+ * the rate when a wallet holds shares deposited outside SDP, or when the holdings could not be
+ * read, with Try again.
  */
 function StrategyRecordApyBlock({
   apy,
-  failed,
+  holdings,
   onRetry,
   strategy,
 }: {
   apy: StrategyRecordFacts["apy"];
-  failed: boolean;
+  holdings: Exclude<StrategyRecordHoldings["kind"], "loading" | "held">;
   onRetry: () => Promise<unknown>;
   strategy: HoldingsStrategy;
 }) {
@@ -1451,12 +1461,17 @@ function StrategyRecordApyBlock({
             <MissingFigure figure={apy} refreshingClassName="h-9 w-32" />
           </div>
         )}
-        {failed ? (
+        {holdings === "unrecorded" ? (
+          <p className="text-body text-secondary">
+            {t("DashboardMarkets.treasury.unrecordedShares")}
+          </p>
+        ) : null}
+        {holdings === "failed" ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="text-body text-secondary">
               {t("DashboardMarkets.strategyRecord.positionUnreadBody")}
             </p>
-            <RecordRetryButton onRetry={onRetry} />
+            <EarnRetryButton onRetry={onRetry} />
           </div>
         ) : null}
       </div>
@@ -1474,6 +1489,7 @@ function WalletValue({ value, unit }: Pick<StrategyRecordPosition, "value" | "un
       return <RowBalanceRefreshing className="h-3.5 w-20" />;
     case "unread":
     case "settling":
+    case "expired":
     case "unpublished":
       return <MissingFigure figure={amount} />;
     default:
@@ -1546,14 +1562,17 @@ function StrategyRecordWallets({
   );
 }
 
-/** The line under a request: its wallet, and the date that matters in its state. */
+/**
+ * The line under a request: its wallet, and the date that matters in its state. The provider's
+ * dates read as the review stated them, in UTC; the day it was asked for reads in the viewer's zone.
+ */
 const REQUEST_LINES = {
-  waiting: "DashboardMarkets.strategyRecord.requestPayableMeta",
-  ready: "DashboardMarkets.strategyRecord.requestExpiredMeta",
-  checking: "DashboardMarkets.strategyRecord.requestDatedMeta",
-  returning: "DashboardMarkets.strategyRecord.requestDatedMeta",
-  returned: "DashboardMarkets.strategyRecord.requestDatedMeta",
-} as const satisfies Record<StrategyRecordRequestState, MessageKey>;
+  waiting: { key: "DashboardMarkets.strategyRecord.requestPayableMeta", utc: true },
+  ready: { key: "DashboardMarkets.strategyRecord.requestExpiredMeta", utc: true },
+  checking: { key: "DashboardMarkets.strategyRecord.requestDatedMeta", utc: false },
+  returning: { key: "DashboardMarkets.strategyRecord.requestDatedMeta", utc: false },
+  returned: { key: "DashboardMarkets.strategyRecord.requestDatedMeta", utc: false },
+} as const satisfies Record<StrategyRecordRequestState, { key: MessageKey; utc: boolean }>;
 
 /**
  * The withdrawals the provider holds, or held, out of the project's holding. Only a member who can
@@ -1588,7 +1607,10 @@ function StrategyRecordRequests({
             walletId === undefined
               ? t("DashboardMarkets.treasury.unnamedWallet")
               : walletName(walletId);
-          const date = formatDate(locale, timeZone, request.date);
+          const line = REQUEST_LINES[state];
+          const date = line.utc
+            ? formatWithdrawalDate(request.date, locale, t)
+            : formatDate(locale, timeZone, request.date);
           const cancel = cancels.find(({ withdrawal }) => withdrawal.id === operation.id);
           return (
             <li
@@ -1605,7 +1627,7 @@ function StrategyRecordRequests({
                 </StatusText>
               </span>
               <span className="text-meta text-secondary tabular-nums @2xl:col-start-1">
-                {date ? t(REQUEST_LINES[state], { wallet, date }) : wallet}
+                {date ? t(line.key, { wallet, date }) : wallet}
                 {state === "ready" && cancel ? (
                   <span className="block">{t("DashboardEarn.queuedWithdraw.recoveryReady")}</span>
                 ) : null}
