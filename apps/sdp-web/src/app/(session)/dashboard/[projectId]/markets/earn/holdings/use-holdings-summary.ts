@@ -30,7 +30,6 @@ import {
 import { useHoldingsBalances } from "./use-holdings-balances";
 
 const EMPTY_HOLDINGS_ACTIVITIES = [] as const;
-const NO_POSITIONS = [] as const;
 
 // The shelf polls at the composition worker's own cadence: each row carries the vault composition
 // snapshot the worker rewrites every EARN_COMPOSITION_REFRESH_MINUTES, so an open page tracks it
@@ -185,27 +184,63 @@ function useStrategiesMovedSinceRead(
   );
 }
 
+/** What a wallet held as it was last seen to change, and its positions then. */
+interface WalletWitness {
+  held: string;
+  /** Undefined until the positions are read. */
+  positions: readonly EarnVaultPosition[] | undefined;
+}
+
+type WalletWitnesses = ReadonlyMap<string, WalletWitness>;
+
+/** Each wallet's witness after a read: the one before it while the wallet holds the same. */
+function witnessWallets(
+  before: WalletWitnesses,
+  wallets: readonly EarnFundingWallet[] | undefined,
+  positions: readonly EarnVaultPosition[] | undefined
+): WalletWitnesses {
+  return new Map(
+    wallets?.map(({ id, balances }) => {
+      const held = JSON.stringify(balances?.map(({ mint, amount }) => [mint, amount]));
+      const last = before.get(id);
+      if (last?.positions !== undefined && last.held === held) return [id, last];
+      return [
+        id,
+        { held, positions: positions?.filter((position) => position.custodyWalletId === id) },
+      ];
+    })
+  );
+}
+
 /**
- * The positions as they stood when the wallets were last read. Wallets are read less often than
+ * The positions as they stood when each wallet last changed. Wallets are read less often than
  * positions, and after them when a movement settles, so shares SDP has just withdrawn still show in
- * a wallet once their position has closed. The witness needs both reads to tell them from shares
- * deposited outside SDP.
+ * a wallet once their position has closed. The witness needs both to tell them from shares
+ * deposited outside SDP. Kept by wallet, since a settled movement reads only its own again.
  *
  * @param wallets - The wallets read; a new value marks a new read.
  * @param positions - The positions read, undefined while unread.
- * @returns The positions read with the wallets, or the first read after them.
+ * @returns Every wallet's positions from when it last changed, or from the first read after that.
  */
 function usePositionsAtWalletRead(
   wallets: readonly EarnFundingWallet[] | undefined,
   positions: readonly EarnVaultPosition[] | undefined
 ): readonly EarnVaultPosition[] {
-  const [read, setRead] = useState({ wallets, positions });
-  let atRead = read.positions;
-  if (read.wallets !== wallets || (atRead === undefined && positions !== undefined)) {
-    atRead = positions;
-    setRead({ wallets, positions });
+  const positionsRead = positions !== undefined;
+  const [read, setRead] = useState(() => ({
+    wallets,
+    positionsRead,
+    witnesses: witnessWallets(new Map(), wallets, positions),
+  }));
+  let { witnesses } = read;
+  if (read.wallets !== wallets || (positionsRead && !read.positionsRead)) {
+    witnesses = witnessWallets(witnesses, wallets, positions);
+    setRead({ wallets, positionsRead, witnesses });
   }
-  return atRead ?? NO_POSITIONS;
+  return useMemo(
+    () => [...witnesses.values()].flatMap((witness) => witness.positions ?? []),
+    [witnesses]
+  );
 }
 
 /**

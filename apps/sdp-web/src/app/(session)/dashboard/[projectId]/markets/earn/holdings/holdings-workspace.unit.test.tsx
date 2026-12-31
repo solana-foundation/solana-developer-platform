@@ -137,6 +137,7 @@ const mocks = vi.hoisted(() => ({
   positionsReadStartedAt: 1_000,
   positionsReadLandedAt: 1_000,
   livePositionShares: "119.5",
+  // SAFETY: widens the initial undefined to what a test sets.
   livePositionParIntermediate: undefined as
     | { mint: string; amount: string; withdrawableAmount: string; tokenValue: string }
     | undefined,
@@ -1758,11 +1759,35 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByLabelText("Excludes shares deposited outside SDP.")).toBeNull();
     expect(screen.queryByText(/outside SDP/)).toBeNull();
 
-    // Shares the next wallet read still holds are not that position's.
-    mocks.walletBalances = mocks.walletBalances && [...mocks.walletBalances];
+    // Shares left in the wallet once the withdrawn ones have gone are not that position's.
+    mocks.walletBalances = mocks.walletBalances?.map((balance) =>
+      balance.mint === SHARE_MINT ? { ...balance, amount: "5000000", uiAmount: "5" } : balance
+    );
     view.rerender(workspaceElement());
     expect(screen.getByLabelText("Excludes shares deposited outside SDP.")).toBeTruthy();
     expect(devnetStrategyRow("Steakhouse USDC")?.textContent).toContain("Outside SDP");
+  });
+
+  it("never says so either while only another wallet is read again", () => {
+    const usdc = (amount: string) => [
+      { token: "USDC", mint: USDC_MINT, amount: `${amount}000000`, uiAmount: amount, decimals: 6 },
+    ];
+    mocks.secondWalletBalances = usdc("10");
+    const view = renderWorkspace();
+    mocks.positionsEmpty = true;
+    view.rerender(workspaceElement());
+
+    // A movement of the second wallet settles, and reads that wallet alone.
+    mocks.secondWalletBalances = usdc("20");
+    view.rerender(workspaceElement());
+    expect(screen.queryByText(/outside SDP/)).toBeNull();
+    expect(devnetStrategyRow("Steakhouse USDC")?.textContent).not.toContain("Outside SDP");
+
+    // The first wallet's own read can answer from a cache older than the withdrawal.
+    mocks.walletBalances = mocks.walletBalances?.map((balance) => ({ ...balance }));
+    view.rerender(workspaceElement());
+    expect(screen.queryByLabelText("Excludes shares deposited outside SDP.")).toBeNull();
+    expect(screen.queryByText(/outside SDP/)).toBeNull();
   });
 
   it("keeps what SDP recorded while another wallet holds shares deposited outside SDP", () => {
