@@ -24,6 +24,7 @@ import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version"
 import { compareDecimalAmounts, formatDecimalAmount } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { address, type Signature, signature as transactionSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -66,6 +67,8 @@ const PENDING_REQUEST_MAX_POLL_MS = 15 * 60_000;
 const CLOSING_HISTORY_PAGE_SIZE = 1_000;
 const CLOSING_HISTORY_MAX_PAGES = 10;
 const CLOSING_HISTORY_LOOKUP_CONCURRENCY = 8;
+/** Clock skew allowed between SDP and the chain. A closed redemption address rests longer. */
+const CREATION_CLOCK_SKEW_SECONDS = 60;
 /** How long one redemption history check may take, every read it makes included. */
 const REDEMPTION_CYCLE_TIMEOUT_MS = 2_000;
 /** The signatures one check reads. Past them the answer stays unknown. */
@@ -1545,6 +1548,28 @@ const STATUS_EQUIVALENT: Record<string, string> = {
   expired_cancelable: "expiredCancelable",
 };
 
+/**
+ * A page of the request address's finalized history, newest first, cut at the creation.
+ *
+ * The cut is made here and not with `until`: nodes refuse a bound they have no record of
+ * (`-32020`), which is every creation that never landed, so that request could never be closed.
+ */
+async function historySinceCreation(
+  rpc: HistoryRpc,
+  request: Pick<EarnVaultWithdrawalRequestRow, "request_address" | "creation_signature">,
+  before: Signature | undefined
+) {
+  const history = await rpc
+    .getSignaturesForAddress(address(request.request_address), {
+      commitment: "finalized",
+      limit: CLOSING_HISTORY_PAGE_SIZE,
+      before,
+    })
+    .send();
+  const creation = history.findIndex(({ signature }) => signature === request.creation_signature);
+  return creation === -1 ? history : history.slice(0, creation);
+}
+
 /** A partial history can prove a close but cannot rule one out. */
 export async function findClosingEvent(
   env: Env,
@@ -1574,14 +1599,7 @@ export async function findClosingEvent(
   let before: Signature | undefined;
   for (let page = 0; page < CLOSING_HISTORY_MAX_PAGES; page += 1) {
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- pagination follows newest-first history to the known request-creation boundary.
-    const history = await rpc
-      .getSignaturesForAddress(address(request.request_address), {
-        commitment: "finalized",
-        limit: CLOSING_HISTORY_PAGE_SIZE,
-        ...(before ? { before } : {}),
-        ...(request.creation_signature ? { until: request.creation_signature as Signature } : {}),
-      })
-      .send();
+    const history = await historySinceCreation(rpc, request, before);
     const closing = await observeHistoryNewestFirst(history, observe, (failure) => {
       firstFailure ??= failure;
     });
@@ -1784,20 +1802,20 @@ export async function findClosingParEventInHistoryPage(
 async function findClosingParEvent(
   env: Env,
   rpc: HistoryRpc,
-  request: ParLifecycleContext,
+  request: ParLifecycleContext & Pick<EarnVaultWithdrawalRequestRow, "created_at">,
   client: EarnVaultParRedemptionProvider
 ): Promise<ClosingParEventObservation | null> {
+  // The address is reused, and only time says which cycle a close belongs to when this request's
+  // own creation is missing from the history.
+  const createdAtFloor =
+    Math.floor(parseStoredTimestamp(request.created_at) / 1_000) - CREATION_CLOCK_SKEW_SECONDS;
   let before: Signature | undefined;
   for (let page = 0; page < CLOSING_HISTORY_MAX_PAGES; page += 1) {
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- pagination follows newest-first history to the known request-creation boundary.
-    const history = await rpc
-      .getSignaturesForAddress(address(request.request_address), {
-        commitment: "finalized",
-        limit: CLOSING_HISTORY_PAGE_SIZE,
-        ...(before ? { before } : {}),
-        ...(request.creation_signature ? { until: request.creation_signature as Signature } : {}),
-      })
-      .send();
+    const sinceCreation = await historySinceCreation(rpc, request, before);
+    const history = sinceCreation.filter(
+      ({ blockTime }) => blockTime === null || Number(blockTime) >= createdAtFloor
+    );
     const closing = await findClosingParEventInHistoryPage(env, rpc, request, client, history);
     if (closing) return closing;
     if (history.length < CLOSING_HISTORY_PAGE_SIZE) return null;

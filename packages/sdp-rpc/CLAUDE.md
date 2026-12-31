@@ -12,6 +12,15 @@ change the v0 transactions SDP builds or broadcasts. `pnpm
 check:transaction-reads` runs in CI and requires the shared option on production
 transaction reads. It rejects an omitted option or an explicit v0-only cap.
 
+## Signature history bounds
+
+`before` and `until` on `getSignaturesForAddress` must name a signature the
+chain holds. Nodes answer `-32020` for any other (seen on Agave 4.5.2, mainnet
+and devnet), and the pool returns that error without trying another provider. A
+signature SDP signed but never saw land is no bound: read the page without it
+and cut the page there, as `historySinceCreation` does for Earn's delayed
+withdrawals.
+
 ## Parsed transaction receipts
 
 `getTransaction` returns `FetchedTransaction`: token-balance arrays always exist,
