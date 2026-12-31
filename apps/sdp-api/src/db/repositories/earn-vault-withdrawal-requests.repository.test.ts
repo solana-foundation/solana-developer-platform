@@ -3211,14 +3211,19 @@ describe("Earn queued withdrawal repository", () => {
       organizationId: ORG,
       toStatus: "submitted",
     });
-    const claim = () => repository.claimOpenRequests({ environment: "sandbox", limit: 1 });
+    const due = () => repository.listDueRequestIds({ environment: "sandbox", limit: 1 });
+    // A worker claims the ids it listed, however long ago it listed them.
+    const claim = (requestIds?: string[]) =>
+      repository.claimOpenRequests({ environment: "sandbox", limit: 1, requestIds });
     const claimDueIn = async (wait: string) => {
       await getDb(env).execute(
         `UPDATE earn_vault_withdrawal_requests
             SET next_check_at = sdp_format_timestamp(now() + ?::interval) WHERE id = ?`,
         [wait, request.id]
       );
-      return claim();
+      expect(await claim(["another-request"])).toEqual([]);
+      expect(await due()).toEqual(wait === "1 second" ? [request.id] : []);
+      return claim([request.id]);
     };
     expect(await claimDueIn("30 seconds")).toEqual([]);
     // As text, a time stored without its offset sorts before every one with it.
@@ -3230,6 +3235,7 @@ describe("Earn queued withdrawal repository", () => {
     );
     expect(await claim()).toEqual([]);
     expect((await claimDueIn("1 second")).map(({ id }) => id)).toEqual([request.id]);
+    expect(await claim([request.id])).toEqual([]);
     expect(await claim()).toEqual([]);
     expect(
       await getDb(env).queryOne(

@@ -511,17 +511,25 @@ async function reconcileClaimedActions(
  * bound each tick.
  */
 export async function visitOpenRequestsJustInTime(
-  ledger: Pick<QueueLedger, "claimOpenRequests">,
+  ledger: Pick<QueueLedger, "claimOpenRequests" | "listDueRequestIds">,
   maxRequests: number,
   visit: (request: EarnVaultWithdrawalRequestRow) => Promise<void>
 ): Promise<number> {
   const { environment } = currentClusterScope();
   const stopAtMs = Date.now() + EARN_MINUTE_SWEEP_BUDGET_MS;
+  // Read once: finding what is due parses the time of every open request.
+  const due = await ledger.listDueRequestIds({ environment, limit: maxRequests });
   let claimed = 0;
-  while (claimed < maxRequests && Date.now() < stopAtMs) {
+  for (const requestId of due) {
+    if (Date.now() >= stopAtMs) break;
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- claiming immediately before serial provider work keeps the durable lease fresh.
-    const [request] = await ledger.claimOpenRequests({ environment, limit: 1 });
-    if (!request) break;
+    const [request] = await ledger.claimOpenRequests({
+      environment,
+      limit: 1,
+      requestIds: [requestId],
+    });
+    // Another worker has it, or has checked it since.
+    if (!request) continue;
     claimed += 1;
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- serial pacing protects provider and RPC capacity.
     await visit(request);

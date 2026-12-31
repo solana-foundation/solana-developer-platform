@@ -134,6 +134,22 @@ function cancelRequestedAtSql(excludeAttempt = false) {
   ) AS cancel_requested_at`;
 }
 
+/** When an open request is due for its next provider read. */
+const REQUEST_CHECK_DUE_AT_SQL =
+  "sdp_try_parse_timestamp(COALESCE(request.next_check_at, request.updated_at))";
+/** One environment's open requests that are due for a provider read. */
+const DUE_OPEN_REQUESTS_SQL = `FROM earn_vault_withdrawal_requests request
+  WHERE request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+    AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+    AND request.environment = ?
+    AND ${REQUEST_CHECK_DUE_AT_SQL} <= ${EARN_MINUTE_CHECK_DUE_BY_SQL}
+    AND EXISTS (
+      SELECT 1 FROM earn_vault_withdrawal_request_actions action
+       WHERE action.withdrawal_request_id = request.id
+         AND action.action = 'request'
+         AND action.status IN (${sqlLiteralList(EARN_LANDED_VAULT_WITHDRAWAL_ACTION_STATUSES)})
+    )`;
+
 /** Competing reviews have different operation ids. Serialize them on the request itself. */
 export async function acceptQueuedWithdrawalWithin(
   tx: DatabaseExecutor,
@@ -579,10 +595,13 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     environment: SdpEnvironment;
     limit: number;
   }): Promise<EarnVaultWithdrawalRequestActionRow[]>;
-  /** One environment's open requests that are due for a provider read. */
+  /** One environment's open requests due for a provider read, longest overdue first. */
+  listDueRequestIds(params: { environment: SdpEnvironment; limit: number }): Promise<string[]>;
+  /** Claim open requests that are due, among `requestIds` when given. */
   claimOpenRequests(params: {
     environment: SdpEnvironment;
     limit: number;
+    requestIds?: readonly string[];
   }): Promise<EarnVaultWithdrawalRequestRow[]>;
   /** Drop one environment's expired, never-broadcast reservations and free PDA leases. */
   cleanupExpiredReservations(params: { environment: SdpEnvironment }): Promise<number>;
@@ -2038,27 +2057,26 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       return result.results.map(mapAction);
     },
 
-    async claimOpenRequests({ environment, limit }) {
+    async listDueRequestIds({ environment, limit }) {
+      const rows = await db.queryMany<{ id: string }>(
+        `SELECT request.id ${DUE_OPEN_REQUESTS_SQL}
+          ORDER BY ${REQUEST_CHECK_DUE_AT_SQL}, request.id
+          LIMIT ?`,
+        [environment, limit]
+      );
+      return rows.map(({ id }) => id);
+    },
+
+    async claimOpenRequests({ environment, limit, requestIds }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
         throw new Error("Queued withdrawal request claim limit must be from 1 to 256");
       }
-      const dueAt = "sdp_try_parse_timestamp(COALESCE(request.next_check_at, request.updated_at))";
       const result = await db
         .prepare(
           `WITH candidates AS MATERIALIZED (
-             SELECT request.id
-               FROM earn_vault_withdrawal_requests request
-              WHERE request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
-                AND request.environment = ?
-                AND ${dueAt} <= ${EARN_MINUTE_CHECK_DUE_BY_SQL}
-                AND EXISTS (
-                  SELECT 1 FROM earn_vault_withdrawal_request_actions action
-                   WHERE action.withdrawal_request_id = request.id
-                     AND action.action = 'request'
-                     AND action.status IN (${sqlLiteralList(EARN_LANDED_VAULT_WITHDRAWAL_ACTION_STATUSES)})
-                )
-              ORDER BY ${dueAt}, request.id
+             SELECT request.id ${DUE_OPEN_REQUESTS_SQL}
+                ${requestIds === undefined ? "" : "AND request.id = ANY(?::text[])"}
+              ORDER BY ${REQUEST_CHECK_DUE_AT_SQL}, request.id
               LIMIT ?
               FOR UPDATE SKIP LOCKED
            )
@@ -2069,7 +2087,12 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             WHERE request.id = candidates.id
             RETURNING request.*`
         )
-        .bind(environment, limit, new Date(Date.now() + 2 * 60_000).toISOString())
+        .bind(
+          environment,
+          ...(requestIds === undefined ? [] : [requestIds]),
+          limit,
+          new Date(Date.now() + 2 * 60_000).toISOString()
+        )
         .all<Record<string, unknown>>();
       return result.results.map(mapRequest);
     },
