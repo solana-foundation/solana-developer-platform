@@ -19,6 +19,7 @@ import {
   DashboardPageTitleContext,
   type DashboardPageTitleOverride,
 } from "@/components/dashboard-page-title-context";
+import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -463,10 +464,9 @@ function detail(label: string): HTMLElement {
   return value;
 }
 
-/** The state band: the first line of the block it shares with the section it opens. */
+/** The state band, or its skeleton: first in the block it shares with the section it opens. */
 function band(): HTMLElement {
-  const body = document.querySelector("[data-strategy-record-body]");
-  const element = body?.firstElementChild?.firstElementChild?.firstElementChild;
+  const element = document.querySelector("[data-strategy-record-band]")?.firstElementChild;
   if (!(element instanceof HTMLElement)) throw new Error("Expected the record band");
   return element;
 }
@@ -518,6 +518,32 @@ describe("EarnStrategyRecord", () => {
     ).toBe("false");
     expect(deposit.closest("[data-earn-section-frame]")?.hasAttribute("inert")).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("hands focus to the state band once SDP accepts the work, its verb still held", async () => {
+    const user = userEvent.setup();
+    const prepared = testEarnOperation({
+      id: "withdrawal-1",
+      kind: "earn.withdraw",
+      status: "prepared",
+      intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+      nextAction: { type: "submit" },
+    });
+    vi.spyOn(earnDashboardClient, "withdraw").mockResolvedValue(prepared);
+    vi.spyOn(earnDashboardClient, "submit").mockResolvedValue({
+      ...prepared,
+      status: "queued",
+      nextAction: { type: "wait", reason: "Queued" },
+    });
+    renderRecord();
+    await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
+    const exit = within(
+      await screen.findByRole("region", { name: "Withdraw from Steakhouse USDC" })
+    );
+    await user.type(exit.getByLabelText("Amount"), "10");
+    await user.click(exit.getByRole("button", { name: "Review" }));
+    await user.click(await exit.findByRole("button", { name: "Confirm withdrawal" }));
+    expect(document.activeElement?.textContent).toBe("Active position");
   });
 
   it("holds the header's verbs while the open section's request is in flight", async () => {
@@ -756,7 +782,9 @@ describe("EarnStrategyRecord", () => {
 
   it("gives each request its own Cancel where several can be cancelled", async () => {
     const user = userEvent.setup();
-    vi.spyOn(earnDashboardClient, "cancel").mockRejectedValue(new Error("Veda can't be read"));
+    vi.spyOn(earnDashboardClient, "cancel").mockRejectedValue(
+      new EarnApiError(409, "CONFLICT", "Veda can't be read")
+    );
     mocks.summary = summary({
       balances: {
         positions: [position({ shares: "0" }), position({ id: "position-2", shares: "0" })],

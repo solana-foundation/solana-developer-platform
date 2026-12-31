@@ -5,6 +5,7 @@ import { DetailList } from "@sdp/ui/detail-list";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { AnimatePresence, PresenceContext, usePresence } from "motion/react";
 import {
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslations } from "@/i18n/provider";
 import { joinSkeletonPulse } from "@/lib/skeleton-pulse";
 
 /** A note's line length in the design: 32em, so a sentence never runs the page's width. */
@@ -28,6 +30,8 @@ const MEASURE = "max-w-[32em]";
  * @param props.headingRef - The heading, which takes focus when the section opens.
  * @param props.fields - The left column: what the action takes.
  * @param props.summary - The right column's rows (`DetailRow`s), what the fields come to.
+ * @param props.summaryRef - The list of those rows, which takes focus when a press brings terms
+ *   (`useEarnTermsFocus`).
  * @param props.slot - Between the columns and the actions: status, route choices, errors.
  * @param props.terms - Provider attribution or withdrawal terms above the action.
  * @param props.actions - The buttons: the action first, then Cancel.
@@ -41,6 +45,7 @@ export function EarnActionSection({
   headingRef,
   fields,
   summary,
+  summaryRef,
   slot,
   terms,
   actions,
@@ -52,18 +57,21 @@ export function EarnActionSection({
   headingRef?: Ref<HTMLHeadingElement>;
   fields: ReactNode;
   summary?: ReactNode;
+  summaryRef: Ref<HTMLDListElement>;
   slot?: ReactNode;
   terms?: ReactNode;
   actions: ReactNode;
   note?: ReactNode;
   framed?: boolean;
 }) {
+  const t = useTranslations();
   const headingId = useId();
   return (
     <section
       aria-labelledby={headingId}
       className={cn("flex flex-col gap-6", framed && "border-y border-border-default py-6")}
       data-earn-action-section={kind}
+      onKeyDown={ignoreHeldEnter}
     >
       <h3
         className="mb-2 break-words text-subheading font-medium text-primary outline-none"
@@ -77,7 +85,12 @@ export function EarnActionSection({
         <div className="grid gap-6 @2xl:grid-cols-2 @2xl:gap-12">
           <div className="flex min-w-0 flex-col gap-6">{fields}</div>
           {summary ? (
-            <DetailList className="flex min-w-0 flex-col self-start tabular-nums [&>div:first-child]:pt-0">
+            <DetailList
+              aria-label={t("DashboardMarkets.strategyRecord.terms")}
+              className="flex min-w-0 flex-col self-start tabular-nums outline-none [&>div:first-child]:pt-0"
+              ref={summaryRef}
+              tabIndex={-1}
+            >
               {summary}
             </DetailList>
           ) : null}
@@ -98,6 +111,14 @@ export function EarnActionSection({
       </div>
     </section>
   );
+}
+
+/**
+ * Takes a held Enter as one press. It repeats while it is down, and each repeat would press
+ * whichever button has focus by then, or send the form again.
+ */
+function ignoreHeldEnter(event: KeyboardEvent): void {
+  if (event.repeat && event.key === "Enter") event.preventDefault();
 }
 
 /**

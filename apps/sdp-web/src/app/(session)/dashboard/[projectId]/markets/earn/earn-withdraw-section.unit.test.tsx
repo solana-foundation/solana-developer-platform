@@ -227,6 +227,10 @@ function row(label: string): string | null {
 /** A withdrawal date as the section words it: in UTC, which v1 states every one in. */
 const utc = (iso: string) => `${formatDateTime("en", "UTC", iso)} UTC`;
 
+/** What a submission says when its answer never comes: pressed again, it replays under its key. */
+const UNCONFIRMED =
+  "That may not have gone through. It’s safe to press again: it won’t be sent twice.";
+
 const review = () => screen.getByRole("button", { name: "Review" });
 const tolerance = () => screen.getByRole("button", { name: /^Slippage tolerance/ });
 const customTolerance = () =>
@@ -694,9 +698,10 @@ describe("Earn withdraw section", () => {
     renderWithdraw({ positions: [position(), reservePosition()], onPendingChange });
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     await act(async () => fireEvent.submit(withdrawForm()));
-    for (const label of ["From the position of", "Amount"]) {
-      expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
-    }
+    expect(screen.getByLabelText("From the position of").hasAttribute("disabled")).toBe(true);
+    // Read-only, not disabled: a browser would take the focus Enter was pressed with.
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").readOnly).toBe(true);
+    expect(screen.getByLabelText("Amount").hasAttribute("disabled")).toBe(false);
     expect(screen.getByRole("button", { name: "Max" }).hasAttribute("disabled")).toBe(true);
     expect(tolerance().hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(true);
@@ -780,6 +785,7 @@ describe("Earn withdraw retries", () => {
     expect(mocks.withdraw.mock.calls[1]?.[1]).not.toBe(mocks.withdraw.mock.calls[0]?.[1]);
     // The queue's terms wait for their own review; nothing is submitted.
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByLabelText("Terms"));
     expect(screen.queryByText(unavailable.message)).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
@@ -861,7 +867,7 @@ describe("Earn withdraw retries", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     await user.click(await screen.findByRole("button", { name: "Confirm withdrawal" }));
-    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    expect(screen.getByText(UNCONFIRMED)).toBeDefined();
     // The next read stops valuing the position: the form still shows the quoted terms.
     rerender(withdraw({ initialPosition: position({ tokenValue: undefined }) }));
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
@@ -888,7 +894,7 @@ describe("Earn withdraw retries", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     await user.click(await screen.findByRole("button", { name: "Confirm withdrawal" }));
-    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    expect(screen.getByText(UNCONFIRMED)).toBeDefined();
     // From must not settle on Treasury by itself: nobody chose it.
     rerender(withdraw({ positions: [position(), ops] }));
     expect(screen.getByRole("combobox", { name: "From the position of" }).textContent).toBe(
@@ -910,6 +916,20 @@ describe("Earn withdraw review", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
   }
+
+  it("never submits a withdrawal on Enter, held on Review or pressed again", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    review().focus();
+    await user.keyboard("{Enter>30/}");
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByLabelText("Terms"));
+    await user.keyboard("{Enter}");
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.withdraw).toHaveBeenCalledOnce();
+  });
 
   it("shows a quoted amount in its unit after a read stops valuing the position, until an edit", async () => {
     const user = userEvent.setup();
@@ -1189,9 +1209,9 @@ describe("Earn withdraw review", () => {
       expect.any(String)
     );
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
-    expect(
-      routes.getByRole("button", { name: /^Request withdrawal/ }).getAttribute("aria-pressed")
-    ).toBe("true");
+    expect(queue.getAttribute("aria-pressed")).toBe("true");
+    // The reader is choosing a route, so the card keeps focus over the terms it brought.
+    expect(document.activeElement).toBe(queue);
     // A queue takes no tolerance: a solver pays the amount quoted, after its discount.
     expect(labels()).toEqual([
       "Estimated proceeds",

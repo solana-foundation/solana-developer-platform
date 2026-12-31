@@ -166,7 +166,8 @@ function routeOrder(option: OperationOption): number {
  * the dot on the right. Each row is a toggle button, not a radio: taking a route re-prepares the
  * withdrawal, so only an explicit press commits one, never an arrow key passing over it. Rows
  * keep the route table's order whichever is prepared (the API lists the prepared one first), so
- * taking another only moves the dot.
+ * taking another only moves the dot. While a request runs they are held but never natively
+ * disabled, so the row pressed keeps focus.
  */
 function EarnWithdrawalRouteOptions({
   options,
@@ -186,7 +187,7 @@ function EarnWithdrawalRouteOptions({
   const t = useTranslations();
   const locale = useLocale();
   return (
-    <fieldset className="min-w-0" disabled={busy} aria-busy={busy || undefined}>
+    <fieldset className="min-w-0" aria-busy={busy || undefined}>
       <legend className="sr-only">{t("DashboardEarn.core.otherRoutes")}</legend>
       <div className="flex flex-col divide-y divide-border-default overflow-hidden rounded-lg border border-border-default">
         {options
@@ -203,10 +204,11 @@ function EarnWithdrawalRouteOptions({
               <button
                 key={option.id}
                 type="button"
+                aria-disabled={busy || undefined}
                 aria-pressed={checked}
                 onClick={() => {
                   // Pressing the route already prepared has nothing to re-prepare.
-                  if (!checked) onChoose(option.id);
+                  if (!busy && !checked) onChoose(option.id);
                 }}
                 className={cn(
                   "group/route flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong",

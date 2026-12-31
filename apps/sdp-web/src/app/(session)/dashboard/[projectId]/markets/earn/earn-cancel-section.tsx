@@ -134,6 +134,7 @@ export function EarnCancelSection({
           {operation || failure ? null : <EarnOperationCostsPending />}
         </>
       }
+      summaryRef={section.summaryRef}
       title={title}
     />
   );

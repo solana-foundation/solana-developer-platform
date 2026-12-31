@@ -2,6 +2,7 @@ import { type Operation, type OperationIntent, operationIntentSchema } from "@sd
 import { z } from "zod";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { createIdempotencyKeyStore } from "@/lib/idempotency-key-store";
+import { EarnRequestNotSentError } from "./earn-request-failure";
 
 /**
  * The retry keys every Earn request is sent under, persisted before it goes out: a lost response
@@ -20,10 +21,9 @@ export const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1
  */
 export function durableKey(fingerprint: string, mint?: () => string): string {
   const claim = operationKeys.claim(fingerprint, mint);
-  if (!claim.persisted)
-    throw new Error(
-      "Save access is required to safely retry this action. Enable browser storage and try again."
-    );
+  if (!claim.persisted) {
+    throw new EarnRequestNotSentError("DashboardEarn.intentStorageUnavailable");
+  }
   return claim.key;
 }
 
@@ -36,9 +36,7 @@ function restorePreparation(kept: string) {
   try {
     return preparationClaimSchema.parse(JSON.parse(kept));
   } catch {
-    throw new Error(
-      "The saved preparation is unavailable. Check activity before starting another request."
-    );
+    throw new EarnRequestNotSentError("DashboardEarn.core.savedRequestUnavailable");
   }
 }
 

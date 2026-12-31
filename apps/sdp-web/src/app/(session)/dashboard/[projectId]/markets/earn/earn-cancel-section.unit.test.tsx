@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import { formatDateTime } from "@/lib/date-format";
+import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -19,6 +20,7 @@ import {
 } from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { EarnCancelSection } from "./earn-cancel-section";
+import { focusEarnSectionHeading } from "./earn-section-focus";
 import { earnSubmissionsForTest, resetEarnSubmissionsForTest } from "./earn-submissions";
 
 const mocks = vi.hoisted(() => ({
@@ -77,6 +79,7 @@ function cancelSection(
         position={position}
         strategy={{ name: "Prime USDC", provider, shareMint: TEST_SHARE_MINT }}
         walletName={() => wallet}
+        headingRef={focusEarnSectionHeading}
         onClose={mocks.onClose}
         onPendingChange={mocks.onPendingChange}
       />
@@ -157,6 +160,8 @@ describe("Earn cancel section", () => {
     expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith("withdrawal-1", expect.any(String));
 
     await act(async () => preparation.resolve(prepared(withdrawal)));
+    // The section prepared by itself, so the reader stays on the heading they are reading.
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Cancel withdrawal" }));
     expect(rows()["You get back"]).toBe("95.00 shares");
     expect(rows()["Solana network fee"]).toContain("0.000005 SOL");
     expect(screen.getByText("Paid by Treasury")).toBeTruthy();
@@ -198,7 +203,9 @@ describe("Earn cancel section", () => {
   it("says why SDP refused, and tries again under the same key", async () => {
     const user = userEvent.setup();
     const withdrawal = testUnpaidWithdrawal();
-    mocks.cancel.mockRejectedValueOnce(new Error("The request is already closed."));
+    mocks.cancel.mockRejectedValueOnce(
+      new EarnApiError(409, "CONFLICT", "The request is already closed.")
+    );
     renderCancel(withdrawal);
     expect(await screen.findByText("The request is already closed.")).toBeDefined();
     expect(rows()).not.toHaveProperty("You get back");
@@ -211,6 +218,22 @@ describe("Earn cancel section", () => {
     expect(mocks.cancel).toHaveBeenCalledTimes(2);
     expect(mocks.cancel.mock.calls[1]).toEqual(mocks.cancel.mock.calls[0]);
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("never cancels on Enter held on Try again", async () => {
+    const user = userEvent.setup();
+    const withdrawal = testUnpaidWithdrawal();
+    mocks.cancel.mockRejectedValueOnce(
+      new EarnApiError(409, "CONFLICT", "The request is already closed.")
+    );
+    mocks.cancel.mockResolvedValueOnce(prepared(withdrawal));
+    renderCancel(withdrawal);
+    (await screen.findByRole("button", { name: "Try again" })).focus();
+    await user.keyboard("{Enter>30/}");
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(cancelButton()).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByLabelText("Terms"));
+    expect(mocks.cancel).toHaveBeenCalledTimes(2);
   });
 
   it("closes once its provider pays the withdrawal, never while SDP is answering", async () => {

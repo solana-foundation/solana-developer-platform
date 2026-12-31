@@ -175,6 +175,7 @@ export function EarnWithdrawSection({
             walletName={walletName}
           />
         }
+        summaryRef={section.summaryRef}
         terms={step === "review" ? reviewTerms(operation) : undefined}
         title={withdrawTitle(strategy, source, position, t)}
       />
@@ -223,7 +224,7 @@ function EarnWithdrawFields({
       />
       {operation ? (
         <EarnWithdrawalRoutePicker
-          busy={section.pending}
+          busy={section.review.wait !== "none"}
           onChoose={(optionId) => void section.review.chooseRoute(optionId)}
           operation={operation}
           shareMint={strategy.shareMint}

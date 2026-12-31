@@ -132,6 +132,7 @@ export function EarnDepositSection({
           </>
         }
         summary={<EarnDepositSummary form={form} section={section} strategy={strategy} />}
+        summaryRef={section.summaryRef}
         terms={
           asking
             ? t("DashboardEarn.core.strategyProvider", {
