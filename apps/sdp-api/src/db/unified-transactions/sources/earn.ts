@@ -24,7 +24,6 @@ export const earnUnifiedTransactionSource = {
   em.project_id,
   em.custody_wallet_id,
   CASE
-    WHEN em.denomination = 'usd' THEN em.payout_token
     WHEN em.token_amount_settled IS NOT NULL AND ep.token_mint IS NOT NULL THEN ep.token_mint
     ELSE em.denomination
   END AS token,

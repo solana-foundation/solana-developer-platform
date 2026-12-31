@@ -571,7 +571,7 @@ export interface EarnVaultWithdrawal {
   providerReference: string;
   /** The wallet that owns the redeemed position — the identity a cancellation acts for. */
   ownerAddress: string | null;
-  status: EarnVaultDirectMovementStatus;
+  status: EarnMovementStatus;
   signature: string;
   /** Total shares requested by the caller, decimal string, share units. */
   shares: string;
@@ -674,7 +674,6 @@ export const EARN_MOVEMENT_STATUSES = {
   vault_direct: ["requested", "submitted", "confirmed", "finalized", "failed"],
 } as const satisfies Record<EarnExecutionModel, readonly string[]>;
 
-export type EarnVaultDirectMovementStatus = (typeof EARN_MOVEMENT_STATUSES)["vault_direct"][number];
 export type EarnMovementStatus = (typeof EARN_MOVEMENT_STATUSES)[EarnExecutionModel][number];
 
 /** Statuses a movement never moves on from, per execution model. */
@@ -900,7 +899,7 @@ export const EARN_VAULT_WITHDRAWAL_REQUEST_TRANSITIONS = {
  * vault-direct movement lifecycle: the same statuses and transitions.
  */
 export const EARN_VAULT_WITHDRAWAL_ACTION_STATUSES = EARN_MOVEMENT_STATUSES.vault_direct;
-export type EarnVaultWithdrawalActionStatus = EarnVaultDirectMovementStatus;
+export type EarnVaultWithdrawalActionStatus = EarnMovementStatus;
 
 /** Actions whose transaction may still land. */
 export const EARN_IN_FLIGHT_VAULT_WITHDRAWAL_ACTION_STATUSES = [
