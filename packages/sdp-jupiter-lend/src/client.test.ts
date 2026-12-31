@@ -85,18 +85,23 @@ describe("JupiterLendVaultDirectClient", () => {
   }
 
   /**
-   * A market whose shares are worth `sharePrice` at the slot read. Every borrower
-   * pays interest and none of it is kept, so `borrowRate` is what suppliers earn.
+   * A market whose shares were worth `sharePrice` at its last update, read
+   * `secondsLater`. Every borrower pays interest and none of it is kept, so
+   * `borrowRate` is what suppliers earn.
    */
-  function mockMarket(sharePrice: bigint, changes: Partial<LendingMarketState["reserve"]> = {}) {
-    const timestamp = 1_798_675_200n;
+  function mockMarket(
+    sharePrice: bigint,
+    changes: Partial<LendingMarketState["reserve"]> = {},
+    secondsLater = 0n
+  ) {
+    const updatedAt = 1_798_675_200n;
     const reserve = {
       supplyExchangePrice: 1_000_000_000_000n,
       borrowExchangePrice: 1_000_000_000_000n,
       borrowRate: 0n,
       feeOnInterest: 0n,
       lastUtilization: 10_000n,
-      lastUpdateTimestamp: timestamp,
+      lastUpdateTimestamp: updatedAt,
       totalSupplyWithInterest: 1n,
       totalSupplyInterestFree: 0n,
       totalBorrowWithInterest: 1n,
@@ -104,12 +109,12 @@ describe("JupiterLendVaultDirectClient", () => {
       ...changes,
     };
     vi.spyOn(marketState, "readMarketState").mockResolvedValue({
-      timestamp,
+      timestamp: updatedAt + secondsLater,
       shareSupply: 1_000_000n,
       lending: {
         liquidityExchangePrice: reserve.supplyExchangePrice,
         tokenExchangePrice: sharePrice,
-        lastUpdateTimestamp: timestamp,
+        lastUpdateTimestamp: updatedAt,
       },
       reserve,
       rewards: {
@@ -344,33 +349,51 @@ describe("JupiterLendVaultDirectClient", () => {
       ).resolves.toMatchObject([{ withdrawableShares: "0.00001" }]);
     });
 
-    it("requires liquidity for the highest possible payout and quotes Max consistently", async () => {
-      // Twelve percent a year takes the price from 1.052631 to 1.05263136 by
+    it("requires liquidity for the highest possible payout", async () => {
+      // Twelve percent a year takes the price from 1.052631 to 1.05263156 by
       // the last second the exit can land, so 4.5 shares quoted at 4.736839
-      // can pay 4.736841.
+      // can pay 4.736842.
       mockMarket(1_052_631_000_000n, { borrowRate: 1_200n });
-      const quote = (shares: string) =>
-        client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares });
-      mockJupiterLiquidity("4736840");
-      await expect(quote("4.5")).resolves.toMatchObject({
+      const quote = () =>
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares: "4.5",
+        });
+      mockJupiterLiquidity("4736841");
+      await expect(quote()).resolves.toMatchObject({
         assetsOut: "4.736839",
         blockingIssues: [
           {
             code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
             message:
-              "Interest could push the payout above the available 4.73684 USDT. Try a smaller amount.",
+              "Interest could push the payout above the available 4.736841 USDT. Try a smaller amount.",
           },
         ],
       });
-      await expect(
-        client().readVaultPositions(runtime, {
-          owner: owner.toBase58(),
-          providerReferences: [market.assetMint],
-        })
-      ).resolves.toMatchObject([{ withdrawableShares: "4.499999" }]);
-      await expect(quote("4.499999")).resolves.toMatchObject({ blockingIssues: [] });
-      mockJupiterLiquidity("4736841");
-      await expect(quote("4.5")).resolves.toMatchObject({ blockingIssues: [] });
+      mockJupiterLiquidity("4736842");
+      await expect(quote()).resolves.toMatchObject({ blockingIssues: [] });
+    });
+
+    it("keeps Max quotable for ten minutes after it is read", async () => {
+      const marketAfter = (seconds: bigint) =>
+        mockMarket(1_052_631_000_000n, { borrowRate: 1_200n }, seconds);
+      mockJupiterLiquidity("4736840");
+      marketAfter(0n);
+      const [position] = await client().readVaultPositions(runtime, {
+        owner: owner.toBase58(),
+        providerReferences: [market.assetMint],
+      });
+      expect(position?.withdrawableShares).toBe("4.499988");
+      for (const seconds of [0n, 1n, 600n]) {
+        marketAfter(seconds);
+        await expect(
+          client().quoteVaultWithdrawal(runtime, {
+            providerReference: market.assetMint,
+            shares: "4.499988",
+          }),
+          `${seconds} s after Max was read`
+        ).resolves.toMatchObject({ blockingIssues: [] });
+      }
     });
 
     it("quotes the payout at the exact price, never a rounded rate", async () => {

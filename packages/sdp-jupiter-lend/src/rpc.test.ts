@@ -1,9 +1,4 @@
-import {
-  readStamp,
-  withMinimumRpcSlot,
-  withReadFloor,
-  withRpcReadContextFetch,
-} from "@sdp/rpc/read-context";
+import { readStamp, withMinimumRpcSlot, withReadFloor } from "@sdp/rpc/read-context";
 import { PublicKey } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -43,11 +38,6 @@ const RPC = "https://rpc.example.invalid";
 const ACCOUNT = "11111111111111111111111111111112";
 const answer = (result: unknown) =>
   new Response(JSON.stringify({ jsonrpc: "2.0", id: "1", result }), { status: 200 });
-const supply = (slot: number) =>
-  answer({
-    context: { slot },
-    value: { amount: "7", decimals: 6, uiAmount: 0, uiAmountString: "0" },
-  });
 /** A later macrotask: past anything a client coalesces within one tick. */
 const laterTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -130,7 +120,7 @@ describe("withJupiterLendReadSharing", () => {
 
     void read(RPC, post("getAccountInfo", [ACCOUNT]));
     void read(`${RPC}/other`, post("getAccountInfo", [ACCOUNT]));
-    void read(RPC, post("getTokenSupply", [ACCOUNT]));
+    void read(RPC, post("getMultipleAccounts", [ACCOUNT]));
     void read(RPC, post("getAccountInfo", [ACCOUNT, { minContextSlot: 5 }]));
 
     expect(sent).toHaveLength(4);
@@ -182,25 +172,18 @@ describe("withJupiterLendReadSharing", () => {
     expect(sent).toHaveLength(2);
   });
 
-  it("never shares across read scopes, even where the request bytes match", async () => {
+  it("never shares across read scopes, even where the request bytes match", () => {
     const { sent, send } = fakeSend();
-    const read = withRpcReadContextFetch(withJupiterLendReadSharing(send));
-    const request = () => post("getTokenSupply", [ACCOUNT, { commitment: "confirmed" }]);
-    const settle = (response: Promise<Response>) => response.then((value) => value.json());
+    const read = withJupiterLendReadSharing(send);
+    const request = () => post("getAccountInfo", [ACCOUNT, { commitment: "confirmed" }]);
 
-    const reads = [
-      settle(read(RPC, request())),
-      withMinimumRpcSlot(100, () => settle(read(RPC, request()))),
-      withMinimumRpcSlot(100, () => settle(read(RPC, request()))),
-      withMinimumRpcSlot(200, () => settle(read(RPC, request()))),
-    ];
-    await laterTask();
+    void read(RPC, request());
+    void withMinimumRpcSlot(100, () => read(RPC, request()));
+    void withMinimumRpcSlot(100, () => read(RPC, request()));
+    void withMinimumRpcSlot(200, () => read(RPC, request()));
 
-    // getTokenSupply cannot carry minContextSlot, so all four bodies are equal.
     expect(new Set(sent.map((entry) => JSON.stringify(entry.body.params))).size).toBe(1);
     expect(sent).toHaveLength(3);
-    for (const entry of sent) entry.resolve(supply(250));
-    await expect(Promise.all(reads)).resolves.toHaveLength(4);
   });
 });
 

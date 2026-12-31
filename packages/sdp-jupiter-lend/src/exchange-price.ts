@@ -22,11 +22,17 @@ const MAX_REWARDS_RATE = 50n * PRICE_SCALE;
 
 /**
  * How long after its quote a transaction can still land: up to 20 s to prepare
- * it, then the 150 blocks its blockhash lives. Those took 31 to 34 s on mainnet
- * in December 2026, and this allows twice that. A deposit that lands later
- * still fails its own minimum and moves nothing.
+ * it, then the 150 blocks its blockhash lives, at up to 800 ms each. They took
+ * about 220 ms on mainnet in December 2026. A deposit that lands even later
+ * fails its own minimum and moves nothing.
  */
-export const LANDING_SECONDS = 90n;
+export const LANDING_SECONDS = 140n;
+
+/**
+ * How long after it is read Max can still be quoted. People read a Max, then
+ * take minutes to send it, while the price keeps growing.
+ */
+export const MAX_READ_SECONDS = 600n;
 
 /** What a market's exchange prices depend on, read at one slot. */
 export interface LendingMarketState {
@@ -68,7 +74,7 @@ export interface ExchangePrices {
   readonly share: bigint;
 }
 
-function ceilDiv(numerator: bigint, denominator: bigint): bigint {
+export function ceilDiv(numerator: bigint, denominator: bigint): bigint {
   return (numerator + denominator - 1n) / denominator;
 }
 

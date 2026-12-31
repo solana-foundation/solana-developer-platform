@@ -43,7 +43,8 @@ lending account, liquidity reserve, rewards model, share mint, Earn's supply
 position and the Clock sysvar. Keep them in one request: a price needs every
 one of them, and the cluster's clock, at the same slot.
 
-- Each account is checked for its program, discriminator, mints and decimals. A
+- Each program account is checked for its program, discriminator, mints and
+  decimals. The share mint and the clock are only checked for existence. A
   mismatch is `PROGRAM_MISMATCH`.
 - Only a deposit checks the supply position it is credited to. A redemption
   never uses it, so nothing in it can close an exit.
@@ -93,19 +94,23 @@ rounds both rates to six digits. About half its quotes were above what the
 programs mint or pay.
 
 The share price grows every second and never falls. A transaction SDP sends can
-land for up to `LANDING_SECONDS` (90 s) after its quote: 20 s to prepare it,
-then its blockhash's 150 blocks, at twice the 31 to 34 s they took on mainnet
-in December 2026. Over that window:
+land for up to `LANDING_SECONDS` (140 s) after its quote: 20 s to prepare it,
+then its blockhash's 150 blocks at up to 800 ms each. They took about 220 ms on
+mainnet in December 2026. Over that window:
 
 - A deposit mints the fewest shares at the end. Quote that, less the most its
   two floors can take: Jupiter floors the deposit to raw supply units, then
   floors those back to credited assets. The quote is the caller's minimum at 0%
-  tolerance, so it must never exceed the mint. This costs about 0.001 bps. Never
+  tolerance, so it must never exceed the mint. This costs about 0.002 bps. Never
   shorten the window or lower the minimum to save it.
-- A redemption pays the least at the start. Quote that. The payout minimum, the
-  liquidity check and Max use the end, the most it can pay, which can leave a
-  small amount of liquidity unused. `minimumRemainingShares` uses the start and
-  rounds up.
+- A redemption pays the least at the start. Quote that. The payout minimum and
+  the liquidity check use the end, the most it can pay, which can leave a small
+  amount of liquidity unused. `minimumRemainingShares` uses the start and rounds
+  up.
+- Max is read long before it is quoted, so it looks `MAX_READ_SECONDS` (10
+  minutes) further ahead. Priced at the window's end, it would be refused a
+  second later whenever liquidity is what limits it. The extra time costs about
+  0.01 bps of that liquidity.
 
 A rise in the market's rate during the window, or a custody provider that
 executes after it, can still make a deposit mint less than quoted. The on-chain

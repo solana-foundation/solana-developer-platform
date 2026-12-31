@@ -9,13 +9,7 @@ import { fetchWithReadSocketRetry } from "@sdp/rpc/socket-retry";
 import { Connection } from "@solana/web3.js";
 
 /** Reads whose identical in-flight requests may share one response. */
-const SHARED_READ_METHODS = new Set([
-  "getAccountInfo",
-  "getMultipleAccounts",
-  "getProgramAccounts",
-  "getTokenAccountBalance",
-  "getTokenSupply",
-]);
+const SHARED_READ_METHODS = new Set(["getAccountInfo", "getMultipleAccounts"]);
 
 /**
  * How long after its send a shared read may still be joined. Identical reads in

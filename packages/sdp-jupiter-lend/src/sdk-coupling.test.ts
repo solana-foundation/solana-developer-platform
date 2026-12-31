@@ -555,7 +555,8 @@ describe.each(mainnet.moments)(
     const { assetMint: providerReference, lending, reserve, supply, rewards, share } = admitted;
 
     const atoms = (value: string) => toAtoms("recorded amount", value);
-    const least = (values: string[]) => values.map(atoms).reduce((a, b) => BN.min(a, b));
+    // biome-ignore lint/complexity/useMathMinMax: Math.min rejects bigint operands.
+    const least = (values: string[]) => values.map(atoms).reduce((a, b) => (a < b ? a : b));
 
     beforeEach(() => {
       for (const [address, owner, data] of [
@@ -584,9 +585,9 @@ describe.each(mainnet.moments)(
           providerReference,
           amount,
         });
-        const spare = least(minted).sub(atoms(sharesOut)).toNumber();
-        expect(spare, amount).toBeGreaterThanOrEqual(0);
-        expect(spare, amount).toBeLessThanOrEqual(2);
+        const spare = least(minted) - atoms(sharesOut);
+        expect(spare, amount).toBeGreaterThanOrEqual(0n);
+        expect(spare, amount).toBeLessThanOrEqual(2n);
       }
     });
 
@@ -596,7 +597,7 @@ describe.each(mainnet.moments)(
           providerReference,
           shares: amount,
         });
-        expect(atoms(assetsOut).toString(), amount).toBe(least(paid).toString());
+        expect(atoms(assetsOut), amount).toBe(least(paid));
       }
     });
   }

@@ -10,8 +10,8 @@ import {
 import { DEPLOYED_PRICES } from "./exchange-price.fixtures";
 
 const RUNS = 5_000;
-/** The part of the landing window the blockhash itself allows. */
-const BLOCKHASH_SECONDS = 60n;
+/** The part of the landing window the blockhash itself allows: 150 blocks at 800 ms. */
+const BLOCKHASH_SECONDS = 120n;
 
 type RandomInteger = (lowest: bigint, highest: bigint) => bigint;
 
@@ -61,8 +61,8 @@ function randomMarket(between: RandomInteger): LendingMarketState {
   };
 }
 
-/** Anyone else's movement at `timestamp`: the programs store both prices and accrue from there. */
-function movedAt(state: LendingMarketState, timestamp: bigint): LendingMarketState {
+/** Anyone else's update at `timestamp`: the programs store both prices and accrue from there. */
+function updatedAt(state: LendingMarketState, timestamp: bigint): LendingMarketState {
   const { liquidity, share } = exchangePricesAt(state, timestamp);
   return {
     ...state,
@@ -75,8 +75,8 @@ function movedAt(state: LendingMarketState, timestamp: bigint): LendingMarketSta
   };
 }
 
-/** The prices a transaction meets after up to three movements by others. */
-function pricesAfterOthers(
+/** The prices a transaction meets after up to three updates by others, at an unchanged rate. */
+function pricesAfterUpdates(
   state: LendingMarketState,
   landing: bigint,
   between: RandomInteger
@@ -85,7 +85,7 @@ function pricesAfterOthers(
   let last = state.timestamp;
   for (let left = between(0n, 3n); left > 0n; left -= 1n) {
     last = between(last, landing);
-    market = movedAt(market, last);
+    market = updatedAt(market, last);
   }
   return exchangePricesAt(market, landing);
 }
@@ -102,11 +102,11 @@ describe("exchangePricesAt", () => {
     expect(exchangePricesAt(state, state.timestamp)).toEqual(prices);
   });
 
-  it("never prices a share lower later, whoever moves the market in between", () => {
+  it("never prices a share lower later, whoever updates the market in between", () => {
     const between = randomIntegers(1n);
     for (let run = 0; run < RUNS; run += 1) {
       const state = randomMarket(between);
-      const later = pricesAfterOthers(state, state.timestamp + between(0n, 86_400n), between);
+      const later = pricesAfterUpdates(state, state.timestamp + between(0n, 86_400n), between);
       expect(later.share, `run ${run}`).toBeGreaterThanOrEqual(
         exchangePricesAt(state, state.timestamp).share
       );
@@ -130,7 +130,7 @@ describe("fewestMintedShares", () => {
     }
   });
 
-  it("holds when others move the market before the deposit lands", () => {
+  it("holds when others update the market before the deposit lands", () => {
     const between = randomIntegers(3n);
     for (let run = 0; run < RUNS; run += 1) {
       const state = randomMarket(between);
@@ -140,7 +140,7 @@ describe("fewestMintedShares", () => {
         exchangePricesAt(state, state.timestamp + LANDING_SECONDS)
       );
       const landing = state.timestamp + between(0n, BLOCKHASH_SECONDS);
-      const minted = mintedShares(amount, pricesAfterOthers(state, landing, between));
+      const minted = mintedShares(amount, pricesAfterUpdates(state, landing, between));
       expect(minted, `run ${run}`).toBeGreaterThanOrEqual(quoted);
     }
   });
