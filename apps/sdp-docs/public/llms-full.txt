@@ -1285,10 +1285,11 @@ transaction accepts, or `null` when there's no floor.
 
 When `nextAction.type` is `sign_transaction`, have the owner's wallet
 [sign](https://solana.com/docs/core/transactions) the v0 transaction in
-`nextAction.transaction` unchanged. It expires after about a minute, once
-`lastValidBlockHeight` passes, so prepare when the owner is ready to sign.
-Send it base64-encoded to `POST /v1/operations/{operationId}/submit` with
-`actionId` and `version`. SDP broadcasts it.
+`nextAction.transaction` unchanged. It expires once the network passes
+`lastValidBlockHeight`, about 30 seconds after you prepare it, so prepare when
+the owner is ready to sign. Send it base64-encoded to
+`POST /v1/operations/{operationId}/submit` with `actionId` and `version`. SDP
+broadcasts it.
 
 ```json title="submission.json"
 {
