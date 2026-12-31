@@ -3,7 +3,9 @@ import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
   JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
 } from "@sdp/types/jupiter-lend-programs";
+import { getSysvarClockDecoder } from "@solana/sysvars";
 import { type AccountInfo, type Connection, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
+import { getMintDecoder } from "@solana-program/token";
 import type BN from "bn.js";
 import { SdpJupiterLendError } from "./errors";
 import type { LendingMarketState } from "./exchange-price";
@@ -13,8 +15,6 @@ const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-bet
 const LIQUIDITY_PROGRAM = new PublicKey(JUPITER_LEND_LIQUIDITY_PROGRAM_IDS["mainnet-beta"]);
 // biome-ignore lint/security/noSecrets: public Solana program address
 const REWARDS_PROGRAM = new PublicKey("jup7TthsMgcR9Y3L277b8Eo9uboVSmu1utkuXHNUKar");
-const MINT_SUPPLY_OFFSET = 36;
-const CLOCK_UNIX_TIMESTAMP_OFFSET = 32;
 
 type LendingProgram = ReturnType<typeof getLendingProgram>;
 type LendingAccounts = LendingProgram["account"];
@@ -98,8 +98,8 @@ export async function readMarketState(
   }
 
   return {
-    timestamp: clock.data.readBigInt64LE(CLOCK_UNIX_TIMESTAMP_OFFSET),
-    shareSupply: shareMint.data.readBigUInt64LE(MINT_SUPPLY_OFFSET),
+    timestamp: getSysvarClockDecoder().decode(clock.data).unixTimestamp,
+    shareSupply: getMintDecoder().decode(shareMint.data).supply,
     lending: {
       liquidityExchangePrice: integer(lending.liquidityExchangePrice),
       tokenExchangePrice: integer(lending.tokenExchangePrice),

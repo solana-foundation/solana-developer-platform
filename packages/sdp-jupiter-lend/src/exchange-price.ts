@@ -22,7 +22,9 @@ const MAX_REWARDS_RATE = 50n * PRICE_SCALE;
 
 /**
  * How long after its quote a transaction can still land: up to 20 s to prepare
- * it, then the 150 blocks its blockhash lives, a minute at 400 ms each.
+ * it, then the 150 blocks its blockhash lives. Those took 31 to 34 s on mainnet
+ * in December 2026, and this allows twice that. A deposit that lands later
+ * still fails its own minimum and moves nothing.
  */
 export const LANDING_SECONDS = 90n;
 

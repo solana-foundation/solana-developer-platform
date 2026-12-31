@@ -94,7 +94,8 @@ programs mint or pay.
 
 The share price grows every second and never falls. A transaction SDP sends can
 land for up to `LANDING_SECONDS` (90 s) after its quote: 20 s to prepare it,
-then its blockhash's 150 blocks. Over that window:
+then its blockhash's 150 blocks, at twice the 31 to 34 s they took on mainnet
+in December 2026. Over that window:
 
 - A deposit mints the fewest shares at the end. Quote that, less the most its
   two floors can take: Jupiter floors the deposit to raw supply units, then
