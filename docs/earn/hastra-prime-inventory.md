@@ -118,7 +118,9 @@ SDP refuses such a parameter instead of advertising protection the programs do
 not enforce. The optional DEX route does support and require `minAmountOut` on
 final USDC. Hastra's current fee article repeats the annual 0.50% model, but also
 contains an editorial `[VERIFY]` marker in a later paragraph; commercial terms
-still need written confirmation before SDP's production launch.
+still need written confirmation before SDP's production launch. Hastra's PRIME
+page gives the same 50 bps without the marker and says the APY it shows is net
+of it. Discovery reports the fee as `managementFeeBps: 50`.
 
 ## Timing, account, and integration gotchas
 

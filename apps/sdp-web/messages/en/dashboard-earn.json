@@ -15,11 +15,11 @@
       "asOf": "Data read {date}",
       "freshness": "Refreshes about every {minutes} minutes.",
       "stale": "Last read {minutes} minutes ago. Refresh is delayed; figures and deadlines may have changed.",
+      "apyAfterFees": "APY is after fees",
       "kamino": {
         "compositionExplanation": "The vault supplies funds to lending pools on Kamino. Borrowers pay interest and pledge assets to secure their loans.",
         "heldInVault": "Held in vault",
-        "heldInVaultNote": "Funds held in the vault are not earning lending interest.",
-        "apyAfterFees": "APY is after fees"
+        "heldInVaultNote": "Funds held in the vault are not earning lending interest."
       },
       "plume": {
         "compositionNote": "Includes pending asset transfers. Liquid assets span the vault's chains and are not a quote for instant withdrawal.",

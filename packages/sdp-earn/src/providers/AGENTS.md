@@ -47,8 +47,10 @@ share of earnings). `earnStrategyFacts` in `provider-access.ts` is the one place
 that maps them, at read time, so stored rows need no resync. Every client stores
 the first two under those keys, TVL as a number. Fees keep the provider's own
 keys, in basis points, and the descriptor's `feeMetadata` says which is which, or
-`null` for a provider that publishes none. Leave out a figure the provider
-doesn't send: 0 is a claim that there is no fee.
+`null` for a provider that publishes none. A fee stated only in the provider's
+docs is a constant in its client, with the page and the date it was read
+(Hastra). Leave out a figure the provider states nowhere: 0 is a claim that
+there is no fee.
 
 Closed category values live in `packages/sdp-types/src/earn.ts`, including
 source kind, APY type, liquidity term and supported deposit-token symbols.

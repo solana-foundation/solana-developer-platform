@@ -78,6 +78,7 @@ function Fees({
 }: Pick<StrategyRecordFacts, "apy" | "fees"> & { copy: StrategyDetailsCopy }) {
   const t = useTranslations();
   const locale = useLocale();
+  const listFormat = useMemo(() => new Intl.ListFormat(locale, { type: "conjunction" }), [locale]);
   if (fees.kind !== "value") return <NotPublished />;
   if (fees.value.length === 0) return t("DashboardMarkets.strategyRecord.noFee");
   const charges = fees.value.map(({ kind, bps }) =>
@@ -85,7 +86,7 @@ function Fees({
   );
   return (
     <>
-      <span>{new Intl.ListFormat(locale, { type: "conjunction" }).format(charges)}</span>
+      <span>{listFormat.format(charges)}</span>
       {copy.apyAfterFees && apy.kind === "value" ? (
         <span className={QUIET}>{t(copy.apyAfterFees)}</span>
       ) : null}

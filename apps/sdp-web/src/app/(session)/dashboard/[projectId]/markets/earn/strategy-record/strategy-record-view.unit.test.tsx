@@ -689,6 +689,10 @@ describe("EarnStrategyRecord", () => {
       fees: { performanceFeeBps: 0, managementFeeBps: 25 },
       reads: "0.25% of the balance a yearAPY is after fees",
     },
+    {
+      fees: { provider: "hastra", performanceFeeBps: null, managementFeeBps: 50 },
+      reads: "0.5% of the balance a yearAPY is after fees",
+    },
     { fees: { performanceFeeBps: 0, managementFeeBps: 0 }, reads: "No fee" },
   ])("says what the strategy charges: $reads", ({ fees, reads }) => {
     mocks.shelves = shelves({ catalogueStrategies: [strategy(fees)] });

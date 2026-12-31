@@ -1817,7 +1817,7 @@ doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integr
 - `performanceFeeBps` is the provider's fee on earnings. `managementFeeBps` is
   its yearly fee on the balance. Both are in basis points, so `1000` is 10%.
   `0` means no fee. `null` means the provider publishes none, so don't show it
-  as free. Kamino's rate is already after these fees.
+  as free. Kamino's and Hastra's rates are already after these fees.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.

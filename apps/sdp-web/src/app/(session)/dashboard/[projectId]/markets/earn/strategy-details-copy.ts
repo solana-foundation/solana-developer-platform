@@ -59,7 +59,13 @@ const PROVIDER_STRATEGY_DETAILS_COPY = {
     // "The vault APY displayed on the interface reflects net yield after fees":
     // docs.kamino.com/products/lending-vaults/risks#fee-drag. Checked on 2026-12-30: apart from
     // rewards paid outside the share price, `apy7d` is a share's own price growth.
-    apyAfterFees: "DashboardMarkets.strategyDetails.kamino.apyAfterFees",
+    apyAfterFees: "DashboardMarkets.strategyDetails.apyAfterFees",
+  },
+  hastra: {
+    ...DEFAULT_STRATEGY_DETAILS_COPY,
+    // The APY in Hastra's feed is "net of the 50 bps Hastra fee":
+    // help.hastra.io/prime/what-is-prime-(staked-wylds), read on 2026-12-31.
+    apyAfterFees: "DashboardMarkets.strategyDetails.apyAfterFees",
   },
   plume: {
     ...DEFAULT_STRATEGY_DETAILS_COPY,

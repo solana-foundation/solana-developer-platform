@@ -156,8 +156,8 @@ export type EarnDepositFloorSupport = "enforceable" | "unsupported";
 export interface EarnFeeMetadataKeys {
   /** A yearly share of the balance, whatever the provider calls it. */
   readonly managementFeeBps: string;
-  /** A share of earnings. */
-  readonly performanceFeeBps: string;
+  /** A share of earnings. `null` when the provider names none. */
+  readonly performanceFeeBps: string | null;
 }
 
 /**
@@ -432,7 +432,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
       geographicallyRestricted: true,
       termsUrl: "https://hastra.io/terms",
     },
-    feeMetadata: null,
+    // A yearly platform fee taken from PRIME's rate. Hastra names no fee on earnings.
+    feeMetadata: { managementFeeBps: "platformFeeBps", performanceFeeBps: null },
     // One owner-signed transaction performs USDC -> wYLDS -> PRIME. Hastra does
     // not expose a deposit address and never takes custody of the signing key.
     depositStyle: "vault_direct",
@@ -601,11 +602,12 @@ export function earnStrategyFacts({
   riskMetadata,
 }: Pick<EarnStrategy, "provider" | "riskMetadata">): EarnStrategyFacts {
   const fees = earnProviderDescriptor(provider)?.feeMetadata;
+  const published = (key: string | null | undefined) => (key ? riskMetadata?.[key] : null);
   return storedStrategyFactsSchema.parse({
     tvlUsd: riskMetadata?.tvlUsd,
     curator: riskMetadata?.curator,
-    managementFeeBps: fees && riskMetadata?.[fees.managementFeeBps],
-    performanceFeeBps: fees && riskMetadata?.[fees.performanceFeeBps],
+    managementFeeBps: published(fees?.managementFeeBps),
+    performanceFeeBps: published(fees?.performanceFeeBps),
   });
 }
 
