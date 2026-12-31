@@ -36,26 +36,20 @@ builds before an error reaches the vault failover runner. Do not set
 `disableRetryOnRateLimit`: on a single-URL deployment one transient 429 would
 fail an exit build outright.
 
-## The getProgramAccounts shim
+## One batched market read (`src/market-state.ts`)
 
-`getLendingTokenDetails` finds the lending account with `getProgramAccounts`
-on the lending program, filtered by memcmp@0 `PiDuNSLmEPr` (the discriminator)
-and memcmp@40 the admitted receipt mint. `JupiterLendConnection` answers exactly
-that query (no other config keys) with one `getAccountInfo` of the market's PDA
-[lending, asset, receipt], checked against owner, discriminator and fTokenMint.
-Any mismatch runs the real scan.
+Quotes and holder reads price a market from one `getMultipleAccounts`: its
+lending account, liquidity reserve, rewards model, share mint, Earn's supply
+position and the Clock sysvar. Keep them in one request: a price needs every
+one of them, and the cluster's clock, at the same slot.
 
-- Premise: only that market's PDA can match. `init_lending` creates every lending
-  account at [lending, mint, f_token_mint], and each receipt mint is itself the PDA
-  [f_token_mint, asset].
+- Each account is checked for its program, discriminator, mints and decimals. A
+  mismatch is `PROGRAM_MISMATCH`.
+- Only a deposit checks the supply position it is credited to. A redemption
+  never uses it, so nothing in it can close an exit.
 - The admitted market identities live in `JUPITER_LEND_MARKETS` in
   `@sdp/types/jupiter-lend-programs`; USDC was checked against Jupiter's
   public `/lend/v1/earn/tokens` catalogue on 2026-12-07.
-- Not yet observed on mainnet. Before launch, run the shim's exact query once,
-  read-only, for every admitted market and confirm each returns exactly its
-  own PDA above.
-- `sdk-coupling.test.ts` pins the SDK's query; an SDK bump that changes it
-  falls back to the scan.
 
 ## Pinned mints
 
@@ -92,25 +86,41 @@ The [Jupiter programs][programs] check at least 10 underlying atoms on deposits
 and redemption payouts. For USDC and USDT this is 0.00001 tokens. A share
 count alone cannot establish that a redemption meets the minimum.
 
-The SDK rounds the exchange price and its reciprocal to the market's token
-precision. Use the highest 12-decimal price consistent with both rates and
-floor the payout as Jupiter does. Reject a payout below the minimum only if
-even that payout falls short. The liquidity check and Max both require room
-for that payout. This can leave a small amount of liquidity unused.
+`src/exchange-price.ts` ports the programs' price math in `bigint`, exact to the
+last digit. Never price from the SDK's `getLendingTokenDetails`: it skips the
+interest since the reserve's last update, counts rewards 100 times too low and
+rounds both rates to six digits. About half its quotes were above what the
+programs mint or pay.
 
-For `minimumRemainingShares`, use the lowest price consistent with both
-rates. Round the shares needed for ten underlying atoms up. This warns
-about a remainder that might fall short while still allowing an exit that
-could succeed. Rates and liquidity can change before execution. The on-chain
-instruction checks the caller's exact minimum against the actual payout.
+The share price grows every second and never falls. A transaction SDP sends can
+land for up to `LANDING_SECONDS` (90 s) after its quote: 20 s to prepare it,
+then its blockhash's 150 blocks. Over that window:
 
-For deposits, `withDepositAccounts` batches the lending, liquidity reserve,
-supply position and rewards accounts for one quote. Both admitted markets
-use interest-bearing supply. Jupiter floors the deposit to raw supply units
-and floors those back to credited assets before minting shares. The reserve
-cap of `2^60 - 1` underlying atoms applies to total scaled supply before
-rounding. Prices continue accruing through execution, so quotes are estimates.
+- A deposit mints the fewest shares at the end. Quote that, less the most its
+  two floors can take: Jupiter floors the deposit to raw supply units, then
+  floors those back to credited assets. The quote is the caller's minimum at 0%
+  tolerance, so it must never exceed the mint. This costs about 0.001 bps. Never
+  shorten the window or lower the minimum to save it.
+- A redemption pays the least at the start. Quote that. The payout minimum, the
+  liquidity check and Max use the end, the most it can pay, which can leave a
+  small amount of liquidity unused. `minimumRemainingShares` uses the start and
+  rounds up.
+
+A rise in the market's rate during the window, or a custody provider that
+executes after it, can still make a deposit mint less than quoted. The on-chain
+instruction then refuses it if that is below the caller's exact minimum.
+
+Both admitted markets use interest-bearing supply. The reserve cap of
+`2^60 - 1` underlying atoms applies to total scaled supply before rounding.
 The exact-amount builders reject Jupiter's `u64::MAX` full-balance sentinel.
+
+Jupiter redeployed the programs on 2026-10-06 without newer public source, and
+the deployed Liquidity program differs from it in one step (`liquidityPriceAt`).
+After another upgrade, check the port again: put live account bytes on a
+Surfpool mainnet fork, simulate a deposit and a redemption, and compare the
+prices they log (`LogUpdateRates`, `LogOperate`) with `exchangePricesAt`.
+`exchange-price.fixtures.ts` and `fixtures/mainnet-markets.json` were recorded
+that way.
 
 [programs]: https://github.com/Instadapp/fluid-solana-programs/tree/626b177f235224bc5d074d39439cd2558f542886/programs
 
@@ -118,13 +128,12 @@ The exact-amount builders reject Jupiter's `u64::MAX` full-balance sentinel.
 
 | Operation                       | Before          | Now            |
 | ------------------------------- | --------------- | -------------- |
-| Holder read                     | 13 RPC + 1 REST | 7 RPC + 1 REST |
-| Three holders read together     | 39 + 3          | 9 + 1          |
-| Deposit quote, withdrawal quote | 6, 6 + 1        | 2, 6 + 1       |
+| Holder read                     | 13 RPC + 1 REST | 2 RPC + 1 REST |
+| Three holders read together     | 39 + 3          | 4 + 1          |
+| Deposit quote, withdrawal quote | 6, 6 + 1        | 1, 1 + 1       |
 | Deposit build, withdrawal build | 3 each          | 1 each         |
 
-Adding USDC preserves the per-market counts and sequential RPC rounds above;
-the SDK lookup-query and PDA-parity pins run against both markets. Full-market
-discovery reads both ATAs in one batched request; concurrent markets share the
-same in-flight REST catalogue response while retaining separate rates, balances
-and liquidity.
+A holder read is the share account, then the batched market read. Full-market
+discovery reads both ATAs in one batched request and adds one request per held
+market; concurrent markets share the same in-flight REST catalogue response
+while retaining separate rates, balances and liquidity.

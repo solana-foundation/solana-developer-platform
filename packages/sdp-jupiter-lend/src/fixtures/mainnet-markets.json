@@ -1,0 +1,317 @@
+{
+  "source": "Account bytes read from public mainnet on 2026-12-30. Each landing is what the deployed programs minted and paid for those bytes that many seconds after the read, simulated on a Surfpool fork.",
+  "moments": [
+    {
+      "symbol": "USDT",
+      "slot": 487980634,
+      "secondsSinceUpdate": 2,
+      "accounts": {
+        "lending": "h8dSEPmDtvHOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZK7pEdvlwDEzMbKbsritwsk+w7TR88jnltk9Ldq1kEobBAAGjKug4O95HMflGJ1KInLI6Q8/a5ep1wZNSdpIWIVmexmQ43tW8wAAAORy9oT3AAAAeJY1awAAAADM1Ubc1DJcKYRR9e/AlTWtAAcIGGmsRgeFl/5h3z7oRvUAW71voUEv2ng3RV3YR2sd03pXd6aDfGsVG6llszvd/g==",
+        "reserve": "FRI7h3gUHwzOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZDDKObuyvrc4m9mLc+mC3kuCpuJzIz8SLNmcOSvgJMcI9AHoAzcheJY1awAAAACQ43tW8wAAAFrHkS/4AAAAECe3DyC9yQwAAAAAAAAAAAAAVTmkUKkKAAAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "supply": "ytuIdj2xFZLRxyaCVVVV92LY+Cgy5ffSveE1jQ11KnXUxFM3fr8fjc4BDmCv7bInF71jGS9UFFo/llozu4LSxwKess4eIIJkAbcPIL3JDAAAyOGXTpcJAAAAAAAAAAAAAOuVNWsAAAAAxAlgVAAAwg0AAACAKKVGBwAAAA==",
+        "rewards": "pkhHg6xKprXOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZADKmjsAAAAAgN4oAAAAAADkHo9pAAAAACl30MaWAAAAAAAAAAAAAAAAAAAAAAAAAP8=",
+        "shareMint": "AQAAAEcn8RD5rZyCj3b2Rq49ZiVsmScRvvn3bU9qhBHACBPVyGePbpIMAAAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "clock": "Wv4VHQAAAADwwDRrAAAAAGkEAAAAAAAAagQAAAAAAAB6ljVrAAAAAA=="
+      },
+      "prices": [
+        {
+          "after": 0,
+          "liquidity": "1045128015224",
+          "share": "1063087668471"
+        },
+        {
+          "after": 30,
+          "liquidity": "1045128053266",
+          "share": "1063087707167"
+        },
+        {
+          "after": 60,
+          "liquidity": "1045128091309",
+          "share": "1063087745864"
+        },
+        {
+          "after": 90,
+          "liquidity": "1045128129351",
+          "share": "1063087784559"
+        }
+      ],
+      "amounts": [
+        {
+          "amount": "0.00001",
+          "minted": ["0.000008", "0.000008", "0.000008", "0.000008"],
+          "paid": ["0.00001", "0.00001", "0.00001", "0.00001"]
+        },
+        {
+          "amount": "1234.567891",
+          "minted": ["1161.303931", "1161.303889", "1161.303847", "1161.303804"],
+          "paid": ["1312.4539", "1312.453948", "1312.453996", "1312.454044"]
+        },
+        {
+          "amount": "1000000",
+          "minted": ["940656.193893", "940656.159653", "940656.125413", "940656.091174"],
+          "paid": ["1063087.668471", "1063087.707167", "1063087.745864", "1063087.784559"]
+        }
+      ]
+    },
+    {
+      "symbol": "USDT",
+      "slot": 487981854,
+      "secondsSinceUpdate": 62,
+      "accounts": {
+        "lending": "h8dSEPmDtvHOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZK7pEdvlwDEzMbKbsritwsk+w7TR88jnltk9Ldq1kEobBAAGjKug4O95HMflGJ1KInLI6Q8/a5ep1wZNSdpIWIVmexlE/4BW8wAAAASl+4T3AAAAgJc1awAAAADM1Ubc1DJcKYRR9e/AlTWtAAcIGGmsRgeFl/5h3z7oRvUAW71voUEv2ng3RV3YR2sd03pXd6aDfGsVG6llszvd/g==",
+        "reserve": "FRI7h3gUHwzOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZDDKObuyvrc4m9mLc+mC3kuCpuJzIz8SLNmcOSvgJMcI9AHoAzchRZc1awAAAAAE239W8wAAALcQly/4AAAAECe3DyC9yQwAAAAAAAAAAAAAVTmkUKkKAAAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "supply": "ytuIdj2xFZLRxyaCVVVV92LY+Cgy5ffSveE1jQ11KnXUxFM3fr8fjc4BDmCv7bInF71jGS9UFFo/llozu4LSxwKess4eIIJkAbcPIL3JDAAAyOGXTpcJAAAAAAAAAAAAAOuVNWsAAAAAxAlgVAAAwg0AAACAKKVGBwAAAA==",
+        "rewards": "pkhHg6xKprXOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZADKmjsAAAAAgN4oAAAAAADkHo9pAAAAACl30MaWAAAAAAAAAAAAAAAAAAAAAAAAAP8=",
+        "shareMint": "AQAAAEcn8RD5rZyCj3b2Rq49ZiVsmScRvvn3bU9qhBHACBPVyGePbpIMAAAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "clock": "HgMWHQAAAADwwDRrAAAAAGkEAAAAAAAAagQAAAAAAACDlzVrAAAAAA=="
+      },
+      "prices": [
+        {
+          "after": 0,
+          "liquidity": "1045128351265",
+          "share": "1063088010274"
+        },
+        {
+          "after": 30,
+          "liquidity": "1045128389307",
+          "share": "1063088048970"
+        },
+        {
+          "after": 60,
+          "liquidity": "1045128427350",
+          "share": "1063088087666"
+        },
+        {
+          "after": 90,
+          "liquidity": "1045128465392",
+          "share": "1063088126362"
+        }
+      ],
+      "amounts": [
+        {
+          "amount": "0.00001",
+          "minted": ["0.000008", "0.000008", "0.000008", "0.000008"],
+          "paid": ["0.00001", "0.00001", "0.00001", "0.00001"]
+        },
+        {
+          "amount": "1234.567891",
+          "minted": ["1161.303559", "1161.303516", "1161.303474", "1161.303432"],
+          "paid": ["1312.454322", "1312.45437", "1312.454418", "1312.454466"]
+        },
+        {
+          "amount": "1000000",
+          "minted": ["940655.891454", "940655.857215", "940655.822975", "940655.788735"],
+          "paid": ["1063088.010274", "1063088.04897", "1063088.087666", "1063088.126362"]
+        }
+      ]
+    },
+    {
+      "symbol": "USDT",
+      "slot": 487981567,
+      "secondsSinceUpdate": 202,
+      "accounts": {
+        "lending": "h8dSEPmDtvHOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZK7pEdvlwDEzMbKbsritwsk+w7TR88jnltk9Ldq1kEobBAAGjKug4O95HMflGJ1KInLI6Q8/a5ep1wZNSdpIWIVmexlMvX9W8wAAAIZd+oT3AAAAP5c1awAAAADM1Ubc1DJcKYRR9e/AlTWtAAcIGGmsRgeFl/5h3z7oRvUAW71voUEv2ng3RV3YR2sd03pXd6aDfGsVG6llszvd/g==",
+        "reserve": "FRI7h3gUHwzOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZDDKObuyvrc4m9mLc+mC3kuCpuJzIz8SLNmcOSvgJMcI9AHoAzcheJY1awAAAACQ43tW8wAAAFrHkS/4AAAAECe3DyC9yQwAAAAAAAAAAAAAVTmkUKkKAAAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "supply": "ytuIdj2xFZLRxyaCVVVV92LY+Cgy5ffSveE1jQ11KnXUxFM3fr8fjc4BDmCv7bInF71jGS9UFFo/llozu4LSxwKess4eIIJkAbcPIL3JDAAAyOGXTpcJAAAAAAAAAAAAAOuVNWsAAAAAxAlgVAAAwg0AAACAKKVGBwAAAA==",
+        "rewards": "pkhHg6xKprXOAQ5gr+2yJxe9YxkvVBRaP5ZaM7uC0scCnrLOHiCCZADKmjsAAAAAgN4oAAAAAADkHo9pAAAAACl30MaWAAAAAAAAAAAAAAAAAAAAAAAAAP8=",
+        "shareMint": "AQAAAEcn8RD5rZyCj3b2Rq49ZiVsmScRvvn3bU9qhBHACBPVyGePbpIMAAAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "clock": "/wEWHQAAAADwwDRrAAAAAGkEAAAAAAAAagQAAAAAAABClzVrAAAAAA=="
+      },
+      "prices": [
+        {
+          "after": 0,
+          "liquidity": "1045128268840",
+          "share": "1063087926435"
+        },
+        {
+          "after": 30,
+          "liquidity": "1045128306883",
+          "share": "1063087965132"
+        },
+        {
+          "after": 60,
+          "liquidity": "1045128344925",
+          "share": "1063088003827"
+        },
+        {
+          "after": 90,
+          "liquidity": "1045128382968",
+          "share": "1063088042524"
+        }
+      ],
+      "amounts": [
+        {
+          "amount": "0.00001",
+          "minted": ["0.000008", "0.000008", "0.000008", "0.000008"],
+          "paid": ["0.00001", "0.00001", "0.00001", "0.00001"]
+        },
+        {
+          "amount": "1234.567891",
+          "minted": ["1161.30365", "1161.303608", "1161.303566", "1161.303523"],
+          "paid": ["1312.454219", "1312.454267", "1312.454314", "1312.454362"]
+        },
+        {
+          "amount": "1000000",
+          "minted": ["940655.965638", "940655.931397", "940655.897159", "940655.862918"],
+          "paid": ["1063087.926435", "1063087.965132", "1063088.003827", "1063088.042524"]
+        }
+      ]
+    },
+    {
+      "symbol": "USDC",
+      "slot": 487981892,
+      "secondsSinceUpdate": 1,
+      "accounts": {
+        "lending": "h8dSEPmDtvHG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYXl8szytbAyAc7IdpMQ3ZAWF7Tn2sEZyyHpR1gWMtyb6AgAGSaJkbJuRq/cvVvsHRwHJwyp3lX50EzExEKvsHW7PCIBSkpFh9QAAAIaH5Uf6AAAAiJc1awAAAAACERPvP3H/BclenozhcxbxUXvL+eHEhCG764X4ME0EGPeA4oganO3BaPj9y3TzLqfiwk9dDCxaIuRcmdJ+MiQS/w==",
+        "reserve": "FRI7h3gUHwzG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYaALlkjBRbj5RZq2YJ3lVzxTNSE/wSxwPUW8LYIlCADW5QHoA1ohipc1awAAAAANnJFh9QAAAKgjXbj5AAAAECeLPTeZmFsBAAAAAAAAAAAA44E+Q6MjAQC1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "supply": "ytuIdj2xFZIcj71J70/rvu0J/yTO1674UGxqeljWsbxMzyBLGGTIhcb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11hAQWr4/tjTAEAgffJMj0hAAAl82NRAAAAAIaXNWsAAAAAKCOEAwAANAkAAACAKKVGBwAAAA==",
+        "rewards": "pkhHg6xKprXG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQDKmjsAAAAAgELxAAAAAAAM09dqAAAAAPMOJqIWAQAAAAAAAAAAAAAAAAAAAAAAAP8=",
+        "shareMint": "AQAAAEcn8RD5rZyCj3b2Rq49ZiVsmScRvvn3bU9qhBHACBPVqWGcu4dHAQAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "clock": "RAMWHQAAAADwwDRrAAAAAGkEAAAAAAAAagQAAAAAAACLlzVrAAAAAA=="
+      },
+      "prices": [
+        {
+          "after": 0,
+          "liquidity": "1053903921386",
+          "share": "1074948052900"
+        },
+        {
+          "after": 30,
+          "liquidity": "1053903958750",
+          "share": "1074948094172"
+        },
+        {
+          "after": 60,
+          "liquidity": "1053903996114",
+          "share": "1074948135443"
+        },
+        {
+          "after": 90,
+          "liquidity": "1053904033479",
+          "share": "1074948176715"
+        }
+      ],
+      "amounts": [
+        {
+          "amount": "0.00001",
+          "minted": ["0.000008", "0.000008", "0.000008", "0.000008"],
+          "paid": ["0.00001", "0.00001", "0.00001", "0.00001"]
+        },
+        {
+          "amount": "1234.567891",
+          "minted": ["1148.490744", "1148.4907", "1148.490656", "1148.490612"],
+          "paid": ["1327.09635", "1327.096401", "1327.096452", "1327.096503"]
+        },
+        {
+          "amount": "1000000",
+          "minted": ["930277.51183", "930277.476113", "930277.440396", "930277.404679"],
+          "paid": ["1074948.0529", "1074948.094172", "1074948.135443", "1074948.176715"]
+        }
+      ]
+    },
+    {
+      "symbol": "USDC",
+      "slot": 487980343,
+      "secondsSinceUpdate": 12,
+      "accounts": {
+        "lending": "h8dSEPmDtvHG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYXl8szytbAyAc7IdpMQ3ZAWF7Tn2sEZyyHpR1gWMtyb6AgAGSaJkbJuRq/cvVvsHRwHJwyp3lX50EzExEKvsHW7PCIAoIYth9QAAAAVq3kf6AAAANZY1awAAAAACERPvP3H/BclenozhcxbxUXvL+eHEhCG764X4ME0EGPeA4oganO3BaPj9y3TzLqfiwk9dDCxaIuRcmdJ+MiQS/w==",
+        "reserve": "FRI7h3gUHwzG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYaALlkjBRbj5RZq2YJ3lVzxTNSE/wSxwPUW8LYIlCADW5QHoA1ohLpY1awAAAAAa/4ph9QAAAE5hVLj5AAAAECc7yYHZlVsBAAAAAAAAAAAAJPdyBaMjAQC1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "supply": "ytuIdj2xFZIcj71J70/rvu0J/yTO1674UGxqeljWsbxMzyBLGGTIhcb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11hAT9rh11jTAEAIPHzIj0hAADgLPZMAAAAACKWNWsAAAAAKCOEAwAAeAkAAACAKKVGBwAAAA==",
+        "rewards": "pkhHg6xKprXG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQDKmjsAAAAAgELxAAAAAAAM09dqAAAAAPMOJqIWAQAAAAAAAAAAAAAAAAAAAAAAAP8=",
+        "shareMint": "AQAAAEcn8RD5rZyCj3b2Rq49ZiVsmScRvvn3bU9qhBHACBPVsMhZIIdHAQAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "clock": "N/0VHQAAAADwwDRrAAAAAGkEAAAAAAAAagQAAAAAAAA6ljVrAAAAAA=="
+      },
+      "prices": [
+        {
+          "after": 0,
+          "liquidity": "1053903501691",
+          "share": "1074947589347"
+        },
+        {
+          "after": 30,
+          "liquidity": "1053903539055",
+          "share": "1074947630618"
+        },
+        {
+          "after": 60,
+          "liquidity": "1053903576420",
+          "share": "1074947671890"
+        },
+        {
+          "after": 90,
+          "liquidity": "1053903613784",
+          "share": "1074947713162"
+        }
+      ],
+      "amounts": [
+        {
+          "amount": "0.00001",
+          "minted": ["0.000008", "0.000008", "0.000008", "0.000008"],
+          "paid": ["0.00001", "0.00001", "0.00001", "0.00001"]
+        },
+        {
+          "amount": "1234.567891",
+          "minted": ["1148.49124", "1148.491196", "1148.491151", "1148.491107"],
+          "paid": ["1327.095778", "1327.095829", "1327.09588", "1327.095931"]
+        },
+        {
+          "amount": "1000000",
+          "minted": ["930277.912997", "930277.87728", "930277.841562", "930277.805845"],
+          "paid": ["1074947.589347", "1074947.630618", "1074947.67189", "1074947.713162"]
+        }
+      ]
+    },
+    {
+      "symbol": "USDC",
+      "slot": 487981605,
+      "secondsSinceUpdate": 33,
+      "accounts": {
+        "lending": "h8dSEPmDtvHG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYXl8szytbAyAc7IdpMQ3ZAWF7Tn2sEZyyHpR1gWMtyb6AgAGSaJkbJuRq/cvVvsHRwHJwyp3lX50EzExEKvsHW7PCIAbVpBh9QAAAEMq5Ef6AAAAR5c1awAAAAACERPvP3H/BclenozhcxbxUXvL+eHEhCG764X4ME0EGPeA4oganO3BaPj9y3TzLqfiwk9dDCxaIuRcmdJ+MiQS/w==",
+        "reserve": "FRI7h3gUHwzG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYaALlkjBRbj5RZq2YJ3lVzxTNSE/wSxwPUW8LYIlCADW5QHoA1ohKpc1awAAAAAFyY9h9QAAABO5Wrj5AAAAECdawDvolVsBAAAAAAAAAAAAJYks+6IjAQC1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "supply": "ytuIdj2xFZIcj71J70/rvu0J/yTO1674UGxqeljWsbxMzyBLGGTIhcb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11hAXDLf25jTAEAJWGmJD0hAAAoLa1IAAAAAN2WNWsAAAAAKCOEAwAA2AgAAACAKKVGBwAAAA==",
+        "rewards": "pkhHg6xKprXG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQDKmjsAAAAAgELxAAAAAAAM09dqAAAAAPMOJqIWAQAAAAAAAAAAAAAAAAAAAAAAAP8=",
+        "shareMint": "AQAAAEcn8RD5rZyCj3b2Rq49ZiVsmScRvvn3bU9qhBHACBPVSBz9MIdHAQAGAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "clock": "JQIWHQAAAADwwDRrAAAAAGkEAAAAAAAAagQAAAAAAABLlzVrAAAAAA=="
+      },
+      "prices": [
+        {
+          "after": 0,
+          "liquidity": "1053903841681",
+          "share": "1074947964865"
+        },
+        {
+          "after": 30,
+          "liquidity": "1053903879045",
+          "share": "1074948006137"
+        },
+        {
+          "after": 60,
+          "liquidity": "1053903916410",
+          "share": "1074948047409"
+        },
+        {
+          "after": 90,
+          "liquidity": "1053903953774",
+          "share": "1074948088680"
+        }
+      ],
+      "amounts": [
+        {
+          "amount": "0.00001",
+          "minted": ["0.000008", "0.000008", "0.000008", "0.000008"],
+          "paid": ["0.00001", "0.00001", "0.00001", "0.00001"]
+        },
+        {
+          "amount": "1234.567891",
+          "minted": ["1148.490838", "1148.490794", "1148.49075", "1148.490706"],
+          "paid": ["1327.096241", "1327.096292", "1327.096343", "1327.096394"]
+        },
+        {
+          "amount": "1000000",
+          "minted": ["930277.588017", "930277.5523", "930277.516582", "930277.480866"],
+          "paid": ["1074947.964865", "1074948.006137", "1074948.047409", "1074948.08868"]
+        }
+      ]
+    }
+  ]
+}

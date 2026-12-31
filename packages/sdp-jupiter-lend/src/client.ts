@@ -1,8 +1,6 @@
 import {
   getDepositContext,
   getLendingProgram,
-  getLendingTokenDetails,
-  getLiquidityProgramId,
   getOrCreateATAInstruction,
   getWithdrawContext,
 } from "@jup-ag/lend/earn";
@@ -48,7 +46,14 @@ import {
 import BN from "bn.js";
 import { fromAtoms, toAtoms } from "./amounts";
 import { SdpJupiterLendError } from "./errors";
+import {
+  exchangePricesAt,
+  fewestMintedShares,
+  LANDING_SECONDS,
+  PRICE_SCALE,
+} from "./exchange-price";
 import { ATA_PROGRAM, assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./guards";
+import { readMarketState } from "./market-state";
 import { type AdmittedMarket, LENDING_MARKETS } from "./markets";
 import { canJoinJupiterLendRead, jupiterLendConnection } from "./rpc";
 
@@ -59,8 +64,8 @@ const U64_MAX = new BN(1).ushln(64).subn(1);
 // atoms. A deposit must also fit the reserve's smaller total supply cap.
 const MIN_OPERATE_AMOUNT = new BN(10);
 const MAX_OPERATE_AMOUNT = U64_MAX.shrn(1);
-const MAX_TOKEN_AMOUNT_CAP = new BN(1).ushln(60).subn(1);
-const EXCHANGE_PRICE_PRECISION = new BN("1000000000000");
+const MAX_TOKEN_AMOUNT_CAP = 2n ** 60n - 1n;
+const EXCHANGE_PRICE_PRECISION = new BN(PRICE_SCALE.toString());
 const TOKEN_ACCOUNT_SIZE = 165;
 /** The admitted asset and receipt mints are classic SPL Token mints; the SDK reads only their owner. */
 const PINNED_MINT: AccountInfo<Buffer> = {
@@ -108,37 +113,6 @@ function associatedTokenAddress(owner: PublicKey, mint: PublicKey): PublicKey {
     [owner.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()],
     new PublicKey(ATA_PROGRAM)
   )[0];
-}
-
-// Jupiter's public quote rounds the exchange rate and omits the raw units
-// credited by liquidity. Batch the deposit accounts once for this quote and
-// let the SDK decode the same reserve in both calculations.
-function withDepositAccounts(connection: Connection, market: AdmittedMarket): Connection {
-  const keys = [market.lending, market.reserve, market.supply, market.rewards];
-  let batch: ReturnType<Connection["getMultipleAccountsInfoAndContext"]> | undefined;
-  return new Proxy(connection, {
-    get(target, property, receiver) {
-      if (property !== "getAccountInfoAndContext") return Reflect.get(target, property, receiver);
-      return async (address: PublicKey, config?: Commitment | GetAccountInfoConfig) => {
-        const index = keys.findIndex((key) => key.equals(address));
-        if (index < 0 || (config !== undefined && config !== connection.commitment))
-          return target.getAccountInfoAndContext(address, config);
-        batch ??= target.getMultipleAccountsInfoAndContext(keys);
-        const { context, value } = await batch;
-        const account = value[index];
-        if (
-          (address.equals(market.reserve) || address.equals(market.supply)) &&
-          !account?.owner.equals(getLiquidityProgramId("main"))
-        ) {
-          throw new SdpJupiterLendError(
-            "PROGRAM_MISMATCH",
-            "Jupiter Lend returned an unexpected liquidity account."
-          );
-        }
-        return { context, value: account ?? null };
-      };
-    },
-  });
 }
 
 /** The SDK's reads of the two pinned mints are answered from constants. Everything else is live. */
@@ -204,7 +178,7 @@ function depositAtoms(value: string, market: AdmittedMarket): BN {
     );
   // Both admitted markets have interest-bearing supply. This also excludes
   // u64::MAX, which would otherwise deposit the wallet's entire balance.
-  if (amount.gt(MAX_TOKEN_AMOUNT_CAP))
+  if (BigInt(amount.toString()) > MAX_TOKEN_AMOUNT_CAP)
     throw new SdpJupiterLendError(
       "DEPOSIT_LIMIT_EXCEEDED",
       "This exceeds Jupiter Lend's deposit limit."
@@ -222,30 +196,6 @@ function redemptionShares(value: string, market: AdmittedMarket): BN {
 
 function ceilDiv(numerator: BN, denominator: BN) {
   return numerator.add(denominator).subn(1).div(denominator);
-}
-
-// The SDK rounds both rates from one 12-decimal price, including the
-// lower half-atom and excluding the upper. Inverting the reciprocal
-// reverses both inequalities. Intersect the two integer price ranges.
-function redemptionPriceBounds(assetsPerShare: BN, sharesPerAsset: BN, scale: BN) {
-  const twiceScale = scale.muln(2);
-  const twiceAssets = assetsPerShare.muln(2);
-  const twiceShares = sharesPerAsset.muln(2);
-  const reciprocal = twiceScale.mul(EXCHANGE_PRICE_PRECISION);
-  const lowest = BN.max(
-    ceilDiv(twiceAssets.subn(1).mul(EXCHANGE_PRICE_PRECISION), twiceScale),
-    reciprocal.div(twiceShares.addn(1)).addn(1)
-  );
-  const highest = BN.min(
-    twiceAssets.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(twiceScale),
-    reciprocal.div(twiceShares.subn(1))
-  );
-  if (lowest.gt(highest))
-    throw new SdpJupiterLendError(
-      "PROGRAM_MISMATCH",
-      "Jupiter Lend returned inconsistent exchange rates."
-    );
-  return { lowest, highest };
 }
 
 export class JupiterLendVaultDirectClient
@@ -302,50 +252,32 @@ export class JupiterLendVaultDirectClient
     }
   }
 
-  private async lendingTokenDetails(connection: Connection, market: AdmittedMarket) {
-    const details = await getLendingTokenDetails({
-      lendingToken: market.share,
-      connection,
-      market: "main",
-    });
-    if (
-      details.address.toBase58() !== market.shareMint ||
-      details.asset.toBase58() !== market.assetMint ||
-      details.decimals !== market.decimals ||
-      details.convertToShares.lten(0) ||
-      details.convertToAssets.lten(0)
-    ) {
-      throw new SdpJupiterLendError(
-        "PROGRAM_MISMATCH",
-        `Jupiter Lend returned accounting outside SDP's admitted ${market.symbol} market`
-      );
-    }
-    return details;
-  }
-
   private async withdrawalAccounting(connection: Connection, market: AdmittedMarket) {
-    const [details, withdrawableAssetsRaw] = await Promise.all([
-      this.lendingTokenDetails(connection, market),
+    const [state, withdrawableAssetsRaw] = await Promise.all([
+      readMarketState(connection, market, "redemption"),
       this.readMarketWithdrawableAssets(market),
     ]);
     const withdrawableAssets = readU64Atoms(
       `${market.symbol} withdrawal liquidity`,
       withdrawableAssetsRaw
     );
-    const scale = new BN(10).pow(new BN(details.decimals));
-    const price = redemptionPriceBounds(details.convertToAssets, details.convertToShares, scale);
-    const highestPayout = (shares: BN) => shares.mul(price.highest).div(EXCHANGE_PRICE_PRECISION);
-    const estimate = (shares: BN) =>
-      BN.min(shares.mul(details.convertToAssets).div(scale), highestPayout(shares));
+    // The share price never falls: a redemption pays at least the estimate, and
+    // at most the highest payout while its transaction can land.
+    const sharePriceAt = (timestamp: bigint) =>
+      new BN(exchangePricesAt(state, timestamp).share.toString());
+    const lowestPrice = sharePriceAt(state.timestamp);
+    const highestPrice = sharePriceAt(state.timestamp + LANDING_SECONDS);
+    const estimate = (shares: BN) => shares.mul(lowestPrice).div(EXCHANGE_PRICE_PRECISION);
+    const highestPayout = (shares: BN) => shares.mul(highestPrice).div(EXCHANGE_PRICE_PRECISION);
     // Max inverts the same floored payout the quote checks against liquidity.
     const capacity = BN.min(withdrawableAssets, MAX_OPERATE_AMOUNT);
     const withdrawableShares = capacity.lt(MIN_OPERATE_AMOUNT)
       ? new BN(0)
-      : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(price.highest);
+      : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(highestPrice);
     return {
       estimate,
       highestPayout,
-      lowestPrice: price.lowest,
+      lowestPrice,
       withdrawableAssets,
       withdrawableShares,
     };
@@ -407,48 +339,29 @@ export class JupiterLendVaultDirectClient
         ctx,
         "Quoting the Jupiter Lend deposit",
         async (connection) => {
-          const sdkConnection = withDepositAccounts(connection, market);
-          const { account } = getLendingProgram({ connection: sdkConnection, market: "main" });
-          const [details, reserve, supply] = await Promise.all([
-            this.lendingTokenDetails(sdkConnection, market),
-            account.tokenReserve.fetch(market.reserve),
-            account.userSupplyPosition.fetch(market.supply),
-          ]);
-          const price = reserve.supplyExchangePrice;
-          if (
-            !reserve.mint.equals(market.asset) ||
-            !supply.mint.equals(market.asset) ||
-            !supply.protocol.equals(market.lending) ||
-            supply.withInterest !== 1 ||
-            price.lten(0)
-          )
-            throw new SdpJupiterLendError(
-              "PROGRAM_MISMATCH",
-              `Jupiter Lend returned unexpected deposit accounting for ${market.symbol}.`
-            );
-          // supply_or_withdraw floors raw supply. execute_deposit floors it
-          // back to assets before minting shares. Both floors matter for dust.
-          const raw = amount.mul(EXCHANGE_PRICE_PRECISION).div(price);
+          const state = await readMarketState(connection, market, "deposit");
+          // Both prices only rise, so a deposit mints the fewest shares in the
+          // last second it can land.
+          const highest = exchangePricesAt(state, state.timestamp + LANDING_SECONDS);
+          const assets = BigInt(amount.toString());
           // calc_utilization checks total supply before rounding to atoms.
-          const scaledSupply = reserve.totalSupplyWithInterest
-            .add(raw)
-            .mul(price)
-            .add(reserve.totalSupplyInterestFree.mul(EXCHANGE_PRICE_PRECISION));
-          if (scaledSupply.gt(MAX_TOKEN_AMOUNT_CAP.mul(EXCHANGE_PRICE_PRECISION))) {
+          const raw = (assets * PRICE_SCALE) / highest.liquidity;
+          const scaledSupply =
+            (state.reserve.totalSupplyWithInterest + raw) * highest.liquidity +
+            state.reserve.totalSupplyInterestFree * PRICE_SCALE;
+          if (scaledSupply > MAX_TOKEN_AMOUNT_CAP * PRICE_SCALE) {
             throw new SdpJupiterLendError(
               "DEPOSIT_LIMIT_EXCEEDED",
               `This deposit would exceed Jupiter Lend's ${market.symbol} supply limit.`
             );
           }
-          const credited = raw.mul(price).div(EXCHANGE_PRICE_PRECISION);
-          const scale = new BN(10).pow(new BN(details.decimals));
-          const sharesOut = credited.mul(details.convertToShares).div(scale);
-          if (sharesOut.isZero()) {
+          const sharesOut = fewestMintedShares(assets, highest);
+          if (sharesOut <= 0n) {
             throw new SdpJupiterLendError("INVALID_AMOUNT", "Deposit more to receive shares.");
           }
           return {
-            sharesOut: fromAtoms(sharesOut, details.decimals),
-            shareDecimals: details.decimals,
+            sharesOut: fromAtoms(sharesOut, market.decimals),
+            shareDecimals: market.decimals,
             // Jupiter Lend rounds credited supply but charges no deposit fee.
             providerFee: "0",
             blockingIssues: [],
@@ -649,7 +562,7 @@ export class JupiterLendVaultDirectClient
           } else if (payout.gt(withdrawableAssets)) {
             const available = display(withdrawableAssets);
             message = estimatedPayout.lte(withdrawableAssets)
-              ? `Rounding could push the payout above the available ${available}. Try a smaller amount.`
+              ? `Interest could push the payout above the available ${available}. Try a smaller amount.`
               : `Jupiter Lend can pay out up to ${available} right now.`;
           }
           const quote = {
@@ -662,8 +575,8 @@ export class JupiterLendVaultDirectClient
               blockingIssues: [{ code: INSUFFICIENT_WITHDRAWAL_LIQUIDITY, message }],
             };
           }
-          // Allow a possible exit, but only call a remainder large enough
-          // when even the lowest compatible price clears Jupiter's minimum.
+          // Only call a remainder large enough when it clears Jupiter's minimum
+          // at the current price, the lowest it can redeem at.
           const minimumShares = ceilDiv(
             MIN_OPERATE_AMOUNT.mul(EXCHANGE_PRICE_PRECISION),
             lowestPrice

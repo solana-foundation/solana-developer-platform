@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 
 /**
  * The admitted Jupiter Lend markets with every key the package derives from
- * them, including the accounts required for one consistent deposit quote.
+ * them, including the accounts one consistent quote reads.
  */
 export const LENDING_MARKETS = JUPITER_LEND_MARKETS.map((market) => {
   const asset = new PublicKey(market.assetMint);

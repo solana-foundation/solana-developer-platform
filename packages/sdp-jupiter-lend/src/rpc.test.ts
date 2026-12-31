@@ -4,7 +4,6 @@ import {
   withReadFloor,
   withRpcReadContextFetch,
 } from "@sdp/rpc/read-context";
-import { JUPITER_LEND_EARN_PROGRAM_IDS, JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
 import { PublicKey } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -206,32 +205,6 @@ describe("withJupiterLendReadSharing", () => {
 });
 
 describe("jupiterLendConnection", () => {
-  const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
-  // The SDK's PDA [lending, USDT, jlUSDT] for the admitted market.
-  const LENDING_PDA = "F7tLdeF2YZZex9MR8HgGggyFiz7UU2UgUube2tmfwNPE";
-  const lookup = {
-    commitment: "confirmed" as const,
-    filters: [
-      { memcmp: { offset: 0, bytes: "PiDuNSLmEPr" } },
-      { memcmp: { bytes: JUPITER_LEND_USDT.shareMint, offset: 40 } },
-    ],
-  };
-
-  function lendingAccount(shareMint: string = JUPITER_LEND_USDT.shareMint) {
-    const data = Buffer.alloc(196);
-    Buffer.from([135, 199, 82, 16, 249, 131, 182, 241]).copy(data, 0);
-    new PublicKey(JUPITER_LEND_USDT.assetMint).toBuffer().copy(data, 8);
-    new PublicKey(shareMint).toBuffer().copy(data, 40);
-    return {
-      data: [data.toString("base64"), "base64"],
-      executable: false,
-      lamports: 2_255_040,
-      owner: LENDING_PROGRAM.toBase58(),
-      rentEpoch: 0,
-      space: 196,
-    };
-  }
-
   function stubRpc(answers: (method: string, params: unknown[]) => unknown) {
     const methods: string[] = [];
     const fetch = vi.fn(async (_input: unknown, init?: RequestInit) => {
@@ -295,45 +268,5 @@ describe("jupiterLendConnection", () => {
       Promise.all([connection.getAccountInfo(account), connection.getAccountInfo(account)])
     ).resolves.toEqual([null, null]);
     expect(fetch).toHaveBeenCalledTimes(2);
-  });
-
-  it("answers the SDK's USDT lending lookup with one read of the lending PDA", async () => {
-    const methods = stubRpc((method, params) =>
-      method === "getAccountInfo" && params[0] === LENDING_PDA
-        ? { context: { slot: 3 }, value: lendingAccount() }
-        : undefined
-    );
-    const accounts = await jupiterLendConnection(`${RPC}/lookup`).getProgramAccounts(
-      LENDING_PROGRAM,
-      lookup
-    );
-    expect(methods).toEqual(["getAccountInfo"]);
-    expect(accounts.map((entry) => entry.pubkey.toBase58())).toEqual([LENDING_PDA]);
-    expect(accounts[0]?.account.owner.equals(LENDING_PROGRAM)).toBe(true);
-  });
-
-  it.each([
-    ["missing", null],
-    ["for another share mint", lendingAccount(ACCOUNT)],
-  ])("runs the real scan when the PDA is %s", async (_case, value) => {
-    const methods = stubRpc((method) =>
-      method === "getAccountInfo" ? { context: { slot: 3 }, value } : []
-    );
-    await expect(
-      jupiterLendConnection(`${RPC}/fallback`).getProgramAccounts(LENDING_PROGRAM, lookup)
-    ).resolves.toEqual([]);
-    expect(methods).toEqual(["getAccountInfo", "getProgramAccounts"]);
-  });
-
-  it("passes every other program-account query straight through", async () => {
-    const methods = stubRpc(() => []);
-    const connection = jupiterLendConnection(`${RPC}/other`);
-    await connection.getProgramAccounts(LENDING_PROGRAM, { filters: lookup.filters.slice(0, 1) });
-    await connection.getProgramAccounts(LENDING_PROGRAM, {
-      ...lookup,
-      dataSlice: { offset: 0, length: 8 },
-    });
-    await connection.getProgramAccounts(new PublicKey(ACCOUNT), lookup);
-    expect(methods).toEqual(["getProgramAccounts", "getProgramAccounts", "getProgramAccounts"]);
   });
 });

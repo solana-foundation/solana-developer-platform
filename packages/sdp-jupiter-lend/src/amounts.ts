@@ -16,7 +16,7 @@ export function toAtoms(field: string, value: string, decimals = 6): BN {
   return new BN(baseUnits.toString());
 }
 
-export function fromAtoms(value: BN, decimals = 6): string {
+export function fromAtoms(value: BN | bigint, decimals = 6): string {
   const digits = value.toString(10).padStart(decimals + 1, "0");
   const whole = digits.slice(0, -decimals);
   const rawFraction = digits.slice(-decimals);
