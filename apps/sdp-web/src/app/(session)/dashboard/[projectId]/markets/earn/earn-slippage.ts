@@ -1,5 +1,7 @@
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
 import { z } from "zod";
+import type { AppLocale } from "@/i18n/config";
+import { readTypedNumber, writeTypedNumber } from "@/lib/typed-number";
 
 /**
  * A slippage tolerance as an Earn section chooses it: one of a few presets, or a custom
@@ -33,44 +35,53 @@ export type EarnSlippageChoice = z.infer<typeof earnSlippageChoiceSchema>;
  *
  * @param bps - The tolerance to start from, in basis points.
  * @param presets - The control's presets, in basis points.
+ * @param locale - The viewer's locale.
  * @returns The opening choice.
  */
-export function earnSlippageChoice(bps: number, presets: readonly number[]): EarnSlippageChoice {
+export function earnSlippageChoice(
+  bps: number,
+  presets: readonly number[],
+  locale: AppLocale
+): EarnSlippageChoice {
   return presets.includes(bps)
     ? { kind: "preset", bps }
-    : { kind: "custom", text: bpsToPercentText(bps) };
+    : { kind: "custom", text: bpsToPercentText(bps, locale) };
 }
 
 /**
- * A tolerance as the custom field writes it: 2 bps is "0.02", 50 is "0.5", 100 is "1".
+ * A tolerance as the custom field writes it: 2 bps is "0.02", 50 is "0.5", 100 is "1", with a
+ * comma where the viewer's language has a decimal comma.
  *
  * @param bps - Whole basis points.
+ * @param locale - The viewer's locale.
  * @returns The percentage, without its sign.
  */
-export function bpsToPercentText(bps: number): string {
+export function bpsToPercentText(bps: number, locale: AppLocale): string {
   const whole = Math.trunc(bps / 100);
   const fraction = bps % 100;
   if (fraction === 0) return String(whole);
-  return `${whole}.${String(fraction).padStart(2, "0").replace(/0$/, "")}`;
+  const percent = `${whole}.${String(fraction).padStart(2, "0").replace(/0$/, "")}`;
+  return writeTypedNumber(percent, locale);
 }
 
-// Up to two decimals: a basis point is the finest tolerance the API takes. Either side of the
-// point may be empty while typing ("0." or ".5"), but not both.
-const PERCENT_TEXT = /^(\d{0,3})(?:\.(\d{0,2}))?$/;
+// Up to two decimals: a basis point is the finest tolerance the API takes.
+const PERCENT = /^(\d{1,3})(?:\.(\d{1,2}))?$/;
 
 /**
- * A typed percentage in basis points: "0.02" is 2, "0.5%" is 50, ".5" and "5." read as written.
- * Anything finer than a basis point, or not a percentage at all, is no tolerance.
+ * A typed percentage in basis points, read as the viewer's language writes it: "0.02" is 2, "0.5%"
+ * is 50, ".5" and "5." read as written. Anything finer than a basis point, or not a percentage at
+ * all, is no tolerance.
  *
  * @param text - The custom field's text.
+ * @param locale - The viewer's locale.
  * @returns Whole basis points, or undefined.
  */
-export function percentTextToBps(text: string): number | undefined {
-  const match = PERCENT_TEXT.exec(text.trim().replace(/%$/, "").trim());
+export function percentTextToBps(text: string, locale: AppLocale): number | undefined {
+  const typed = readTypedNumber(text.trim().replace(/%$/, ""), locale);
+  const match = typed.kind === "number" ? PERCENT.exec(typed.value) : null;
   if (match === null) return undefined;
   const [, whole = "", fraction = ""] = match;
-  if (whole === "" && fraction === "") return undefined;
-  return Number(whole || "0") * 100 + Number(fraction.padEnd(2, "0"));
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
 }
 
 /**
@@ -78,14 +89,16 @@ export function percentTextToBps(text: string): number | undefined {
  *
  * @param choice - The control's choice.
  * @param range - The tolerances allowed.
+ * @param locale - The viewer's locale, which says how a custom text reads.
  * @returns Whole basis points, or undefined for a custom text that is no tolerance or lies
  *   outside the range.
  */
 export function earnSlippageBps(
   choice: EarnSlippageChoice,
-  range: EarnSlippageRange
+  range: EarnSlippageRange,
+  locale: AppLocale
 ): number | undefined {
-  const bps = choice.kind === "preset" ? choice.bps : percentTextToBps(choice.text);
+  const bps = choice.kind === "preset" ? choice.bps : percentTextToBps(choice.text, locale);
   if (bps === undefined || bps < range.min || bps > range.max) return undefined;
   return bps;
 }
@@ -93,10 +106,11 @@ export function earnSlippageBps(
 /** A missing policy takes no tolerance, even if an earlier quote allowed one. */
 export function earnSlippageOf(
   defaultBps: number | undefined,
-  chosen: EarnSlippageChoice | undefined
+  chosen: EarnSlippageChoice | undefined,
+  locale: AppLocale
 ) {
   if (defaultBps === undefined) return { choice: undefined, bps: undefined, invalid: false };
-  const choice = chosen ?? earnSlippageChoice(defaultBps, EARN_SLIPPAGE_PRESETS_BPS);
-  const bps = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS);
+  const choice = chosen ?? earnSlippageChoice(defaultBps, EARN_SLIPPAGE_PRESETS_BPS, locale);
+  const bps = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS, locale);
   return { choice, bps, invalid: bps === undefined };
 }

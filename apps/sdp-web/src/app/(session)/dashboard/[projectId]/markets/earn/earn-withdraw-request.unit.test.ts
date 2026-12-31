@@ -325,7 +325,7 @@ describe("earnWithdrawalRequest", () => {
   });
 
   function bps(choice: EarnSlippageChoice): number {
-    const value = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS);
+    const value = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS, "en");
     if (value === undefined) throw new Error("Not a tolerance the API accepts");
     return value;
   }

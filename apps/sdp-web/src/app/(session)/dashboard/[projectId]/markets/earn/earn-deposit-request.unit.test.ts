@@ -139,7 +139,7 @@ describe("depositSlippageOf", () => {
       expected: { choice: custom("abc"), bps: undefined, invalid: true },
     },
   ])("$name", ({ strategy, chosen, swap, expected }) => {
-    expect(depositSlippageOf(strategy, chosen, swap)).toStrictEqual(expected);
+    expect(depositSlippageOf(strategy, chosen, swap, "en")).toStrictEqual(expected);
   });
 });
 
@@ -182,7 +182,7 @@ describe("earnDepositRequest", () => {
     const sent = (choice: EarnSlippageChoice) =>
       earnDepositRequest(
         "project-1",
-        request(depositSlippageOf(AT_HALF, { choice, swap: false }, false).bps)
+        request(depositSlippageOf(AT_HALF, { choice, swap: false }, false, "en").bps)
       );
     const fromPreset = sent(preset(50));
     expect(sent(custom("0.5"))).toStrictEqual(fromPreset);
@@ -190,7 +190,7 @@ describe("earnDepositRequest", () => {
     expect(sent(custom(".5%"))).toStrictEqual(fromPreset);
     // The strategy's own default opens on the same preset, so it claims the same key too.
     expect(
-      earnDepositRequest("project-1", request(depositSlippageOf(AT_HALF, null, false).bps))
+      earnDepositRequest("project-1", request(depositSlippageOf(AT_HALF, null, false, "en").bps))
     ).toStrictEqual(fromPreset);
     expect(sent(custom("0.51")).fingerprint).not.toBe(fromPreset.fingerprint);
   });

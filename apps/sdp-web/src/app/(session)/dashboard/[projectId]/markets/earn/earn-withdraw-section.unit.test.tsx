@@ -13,12 +13,14 @@ import type { ComponentProps } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { type AppLocale, supportedLocales } from "@/i18n/config";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { formatDateTime } from "@/lib/date-format";
 import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import { formatNumber } from "@/lib/number-format";
 import { stubResizeObserver } from "@/test/resize-observer";
 import {
   type EarnSubmission,
@@ -176,10 +178,13 @@ function queuedWithdrawal(changes: Partial<Operation> = {}): Operation {
   });
 }
 
-function withdraw(props: Partial<ComponentProps<typeof EarnWithdrawSection>> = {}) {
+function withdraw(
+  props: Partial<ComponentProps<typeof EarnWithdrawSection>> = {},
+  locale: AppLocale = "en"
+) {
   const held = props.initialPosition ?? position();
   return (
-    <EnglishTestI18n>
+    <EnglishTestI18n locale={locale}>
       <EarnWithdrawSection
         positions={[held]}
         initialPosition={held}
@@ -194,8 +199,11 @@ function withdraw(props: Partial<ComponentProps<typeof EarnWithdrawSection>> = {
   );
 }
 
-function renderWithdraw(props: Partial<ComponentProps<typeof EarnWithdrawSection>> = {}) {
-  return render(withdraw(props));
+function renderWithdraw(
+  props: Partial<ComponentProps<typeof EarnWithdrawSection>> = {},
+  locale: AppLocale = "en"
+) {
+  return render(withdraw(props, locale));
 }
 
 async function choose(user: ReturnType<typeof userEvent.setup>, field: string, option: string) {
@@ -600,6 +608,73 @@ describe("Earn withdraw section", () => {
       { positionId: "position", amount: { kind: "shares", value: "2.5" }, slippageBps: 50 },
       expect.any(String)
     );
+  });
+
+  describe.each(supportedLocales)("in %s", (locale) => {
+    it.each(["keyboard", "paste"] as const)(
+      "sends and reviews exactly the amount the page writes, entered by %s",
+      async (enter) => {
+        const user = userEvent.setup();
+        const { terms } = withdrawal();
+        mocks.withdraw.mockResolvedValue(
+          withdrawal({ terms: { ...terms, estimate: { mint: USDC, value: "60250.87" } } })
+        );
+        renderWithdraw({ initialPosition: position({ tokenValue: "60250.87" }) }, locale);
+        const written = formatNumber(locale, 60_250.87, 2);
+        expect(amountHint()).toContain(written);
+        const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+        await user.click(amount);
+        await user[enter](written);
+        await user.click(review());
+        expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
+          {
+            positionId: "position",
+            amount: { kind: "token", mint: USDC, value: "60250.87" },
+            slippageBps: 50,
+          },
+          expect.any(String)
+        );
+        expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
+        expect(amount.value).toBe(written);
+        expect(row("Estimated proceeds")).toContain(written);
+      }
+    );
+  });
+
+  it.each(["keyboard", "paste"] as const)(
+    "asks which amount is meant when one entered by %s could be two",
+    async (enter) => {
+      const user = userEvent.setup();
+      mocks.withdraw.mockRejectedValue(new Error("Try again."));
+      renderWithdraw({ initialPosition: position({ tokenValue: "2500" }) }, "es");
+      const amount = screen.getByLabelText("Amount");
+      await user.click(amount);
+      await user[enter]("1.000");
+      await user.click(review());
+      expect(amountHint()).toBe("That could be 1000 or 1. Enter the one you mean.");
+      expect(document.activeElement).toBe(amount);
+      expect(mocks.withdraw).not.toHaveBeenCalled();
+      await user[enter](",50");
+      await user.click(review());
+      expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({
+        amount: { kind: "token", value: "1000.5" },
+      });
+    }
+  );
+
+  it("fills Max with a decimal comma and still asks for the shares it stands for", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockRejectedValue(new Error("Try again."));
+    renderWithdraw(
+      { initialPosition: position({ withdrawableShares: "4", tokenValue: "26" }) },
+      "es"
+    );
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10,4");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({
+      amount: { kind: "shares", value: "4" },
+    });
   });
 
   it("keeps a tolerance outside the API's range open and unsendable", async () => {

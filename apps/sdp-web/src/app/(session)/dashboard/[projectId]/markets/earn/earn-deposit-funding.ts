@@ -74,7 +74,7 @@ export function walletSpendable(
  * Whether an amount asks for more than the wallet holds of its token. An amount that is not yet a
  * positive decimal, or a balance that did not read, blocks nothing.
  *
- * @param amount - The amount as typed.
+ * @param amount - The amount typed, as a decimal string.
  * @param spendable - The wallet's balance of the token (`walletSpendable`).
  * @returns True when the amount is above the balance.
  */
