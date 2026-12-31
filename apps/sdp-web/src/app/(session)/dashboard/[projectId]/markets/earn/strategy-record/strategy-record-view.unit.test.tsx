@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import EarnStrategyRecordPage from "@/app/(session)/dashboard/[projectId]/markets/earn/[strategyId]/page";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
   announceEarnSubmission,
@@ -19,6 +20,7 @@ import {
   DashboardPageTitleContext,
   type DashboardPageTitleOverride,
 } from "@/components/dashboard-page-title-context";
+import * as connectionPage from "@/lib/custody-connection-page.server";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -53,7 +55,11 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
 const USDC = requiredWellKnownMint("USDC", "devnet");
 const SHARE_MINT = "Share1111111111111111111111111111111111111";
 const SIGNATURE = "5igNaTuRe1111111111111111111111111111111111111111111111111111111";
-const PROVIDER_ACCESS = { kamino: { entitled: true, configured: true, enabled: true } };
+/** The Fireblocks gate once it has answered no, as React's server stream hands it over. */
+const NO_FIREBLOCKS_IMPORT = Object.assign(Promise.resolve(false), {
+  status: "fulfilled",
+  value: false,
+});
 
 function strategy(overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
   return {
@@ -408,8 +414,7 @@ function recordElement(strategyId = "strategy-steakhouse") {
     <EnglishTestI18n>
       <Header>
         <EarnStrategyRecord
-          canImportFireblocks={false}
-          providerAccess={PROVIDER_ACCESS}
+          canImportFireblocksPromise={NO_FIREBLOCKS_IMPORT}
           strategyId={strategyId}
         />
       </Header>
@@ -629,6 +634,36 @@ describe("EarnStrategyRecord", () => {
       "Deposits require an approved account and funding wallet with Issuer Connect."
     );
     expect(eligibility).not.toHaveBeenCalled();
+  });
+
+  it("opens a withdrawal while the Fireblocks gate is out, which only Deposit waits for", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    vi.spyOn(connectionPage, "custodyConnectionPageOpens").mockReturnValue(gate.promise);
+    window.history.replaceState(null, "", "/?withdraw=position-1");
+    const page = await EarnStrategyRecordPage({
+      params: Promise.resolve({ strategyId: "strategy-steakhouse" }),
+    });
+    render(
+      <EnglishTestI18n>
+        <Header>{page}</Header>
+      </EnglishTestI18n>
+    );
+    expect(
+      await screen.findByRole("region", { name: "Withdraw from Steakhouse USDC" })
+    ).toBeTruthy();
+
+    // Deposit holds its place under a record that still shows, until the gate answers.
+    const deposit = () => screen.queryByRole("region", { name: "Deposit into Steakhouse USDC" });
+    await act(async () => {
+      fireEvent.click(headerActions().getByRole("button", { name: "Deposit" }));
+    });
+    expect(document.querySelector("[data-earn-action-section-skeleton]")).not.toBeNull();
+    expect(deposit()).toBeNull();
+    expectRecordShown();
+
+    await act(async () => gate.resolve(true));
+    expect(deposit()).not.toBeNull();
+    expect(document.querySelector("[data-earn-action-section-skeleton]")).toBeNull();
   });
 
   it("offers no onboarding prompt for a wallet approved in Deposit", async () => {

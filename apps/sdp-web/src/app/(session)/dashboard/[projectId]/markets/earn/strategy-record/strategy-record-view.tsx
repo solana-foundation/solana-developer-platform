@@ -12,14 +12,22 @@ import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { StatusText } from "@sdp/ui/status-text";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from "react";
 import {
   EarnActionSectionSkeleton,
   EarnSectionReveal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import { isPositiveDecimal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
-  type EarnProviderAccess,
   type EarnVaultDepositAvailability,
   earnVaultDepositAvailability,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
@@ -159,18 +167,15 @@ function StrategyRecordMissingTitle() {
  * route's own, and then the whole record at once; later reads refresh it in place.
  *
  * @param props.strategyId - The strategy the URL names.
- * @param props.canImportFireblocks - Whether the deposit section offers Import wallets from
- *   Fireblocks, which shows only where that connection page opens.
- * @param props.providerAccess - Which providers this deployment can deposit into, or null when
- *   it could not be read.
+ * @param props.canImportFireblocksPromise - Whether the deposit section offers Import wallets
+ *   from Fireblocks, which shows only where that connection page opens. Only the deposit section
+ *   waits for it.
  */
 export function EarnStrategyRecord({
-  canImportFireblocks,
-  providerAccess,
+  canImportFireblocksPromise,
   strategyId,
 }: {
-  canImportFireblocks: boolean;
-  providerAccess: EarnProviderAccess | null;
+  canImportFireblocksPromise: Promise<boolean>;
   strategyId: string;
 }) {
   const t = useTranslations();
@@ -219,13 +224,12 @@ export function EarnStrategyRecord({
       answered = holdings.kind !== "loading" && !feedPending;
       body = (
         <StrategyRecordBody
-          canImportFireblocks={canImportFireblocks}
+          canImportFireblocksPromise={canImportFireblocksPromise}
           ended={ended}
           feedPending={feedPending}
           holdings={holdings}
           onUpdated={onUpdated}
           operations={operations}
-          providerAccess={providerAccess}
           ready={shown || answered}
           strategy={lookup.strategy}
           summary={summary}
@@ -367,13 +371,12 @@ function recordWalletName(
 /** The deposit verdict: Strategies' rule, with a Sandbox project's Mainnet preview view-only. */
 function recordDepositAvailability(
   strategy: HoldingsStrategy,
-  environment: ReturnType<typeof useDashboardWorkspace>["sdpEnvironment"],
-  providerAccess: EarnProviderAccess | null
+  environment: ReturnType<typeof useDashboardWorkspace>["sdpEnvironment"]
 ): EarnVaultDepositAvailability {
   if (environment === "sandbox" && strategy.hostCluster === "mainnet-beta") {
     return "cluster_unavailable";
   }
-  return earnVaultDepositAvailability(strategy, environment, providerAccess);
+  return earnVaultDepositAvailability(strategy, environment);
 }
 
 type EarnOperationsFeed = ReturnType<typeof useEarnOperations>;
@@ -635,18 +638,17 @@ function recordClosedReason(
 }
 
 function StrategyRecordBody({
-  canImportFireblocks,
+  canImportFireblocksPromise,
   ended,
   feedPending,
   holdings,
   onUpdated,
   operations,
-  providerAccess,
   ready,
   strategy,
   summary,
 }: {
-  canImportFireblocks: boolean;
+  canImportFireblocksPromise: Promise<boolean>;
   ended: EarnOperationsFeed["ended"];
   /** Whether the shared feed has yet to answer: no read and no error. */
   feedPending: boolean;
@@ -654,7 +656,6 @@ function StrategyRecordBody({
   holdings: StrategyRecordHoldings;
   onUpdated: (operation: Operation) => void;
   operations: EarnOperationsFeed["operations"];
-  providerAccess: EarnProviderAccess | null;
   /** Whether the record shows: until then it sets only its title, beside the route's skeleton. */
   ready: boolean;
   strategy: HoldingsStrategy;
@@ -687,7 +688,7 @@ function StrategyRecordBody({
     () => strategyRecordRequests(knownOperations, strategy, strategyPositions),
     [knownOperations, strategy, strategyPositions]
   );
-  const availability = recordDepositAvailability(strategy, sdpEnvironment, providerAccess);
+  const availability = recordDepositAvailability(strategy, sdpEnvironment);
   const canDeposit = availability === "available";
   const positionsRead = positions !== undefined || Boolean(positionsError);
   const { section, open, close, toggle } = useRecordSection(exits, cancels);
@@ -803,7 +804,7 @@ function StrategyRecordBody({
             />
             <EarnSectionReveal open={section !== null || linkPending}>
               <RecordSectionSlot
-                canImportFireblocks={canImportFireblocks}
+                canImportFireblocksPromise={canImportFireblocksPromise}
                 exits={exits}
                 onClose={close}
                 onPendingChange={setSectionPending}
@@ -868,8 +869,8 @@ function usePreloadSections(enabled: boolean) {
 
 /**
  * The section's place under the band: the open section, or its footprint while a link that opens
- * one waits on the positions. Another section taking its place fades in, as a flow's next step
- * does, while the frame around it eases to its height.
+ * one waits on the positions, or a deposit on its Fireblocks gate. Another section taking its
+ * place fades in, as a flow's next step does, while the frame around it eases to its height.
  */
 function RecordSectionSlot({
   section,
@@ -884,7 +885,9 @@ function RecordSectionSlot({
       {section === null ? (
         <EarnActionSectionSkeleton />
       ) : (
-        <RecordActionSection {...props} key={key} section={section} />
+        <Suspense fallback={<EarnActionSectionSkeleton />} key={key}>
+          <RecordActionSection {...props} section={section} />
+        </Suspense>
       )}
     </div>
   );
@@ -896,7 +899,7 @@ function RecordSectionSlot({
  * heading takes focus as it opens.
  */
 function RecordActionSection({
-  canImportFireblocks,
+  canImportFireblocksPromise,
   exits,
   onClose,
   onPendingChange,
@@ -906,7 +909,7 @@ function RecordActionSection({
   strategy,
   walletName,
 }: {
-  canImportFireblocks: boolean;
+  canImportFireblocksPromise: Promise<boolean>;
   exits: readonly StrategyRecordExit[];
   onClose: () => void;
   /** Told while the section has a request in flight. */
@@ -920,7 +923,8 @@ function RecordActionSection({
   if (section.kind === "deposit") {
     return (
       <LazyEarnDepositSection
-        canImportFireblocks={canImportFireblocks}
+        // Read here so that only a deposit waits for it.
+        canImportFireblocks={use(canImportFireblocksPromise)}
         headingRef={focusEarnSectionHeading}
         onClose={onClose}
         onPendingChange={onPendingChange}

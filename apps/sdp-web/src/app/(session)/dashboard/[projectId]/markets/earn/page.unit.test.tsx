@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as connectionPage from "@/lib/custody-connection-page.server";
 import { type StubSdpApiClient, stubSdpApiClient } from "@/test/sdp-api-client";
-import * as providerAccess from "./earn-provider-access.server";
 import EarnPage from "./page";
 
 const activeKey = { status: "active", expiresAt: null };
@@ -10,7 +9,6 @@ let client: StubSdpApiClient;
 
 beforeEach(() => {
   client = stubSdpApiClient();
-  vi.spyOn(providerAccess, "loadEarnProviderAccess").mockResolvedValue(null);
   vi.spyOn(connectionPage, "custodyConnectionPageOpens").mockResolvedValue(false);
 });
 

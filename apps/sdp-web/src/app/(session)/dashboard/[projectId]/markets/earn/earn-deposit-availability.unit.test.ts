@@ -27,29 +27,21 @@ const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
 };
 
 describe("earnVaultDepositAvailability", () => {
-  it("requires the strategy, environment, and provider to all allow deposits", () => {
-    expect(
-      earnVaultDepositAvailability(strategy, "sandbox", {
-        kamino: { entitled: true, configured: true, enabled: true },
-      })
-    ).toBe("available");
+  it("requires discovery, the strategy and the environment to all allow deposits", () => {
+    expect(earnVaultDepositAvailability(strategy, "sandbox")).toBe("available");
     // Kamino and Veda deposits open in production too (PRO-1986, PRO-1777);
     // the environment gate now bites a mainnet-only provider, Jupiter Lend,
     // from a sandbox project.
     expect(
-      earnVaultDepositAvailability({ ...strategy, hostCluster: "mainnet-beta" }, "production", {
-        kamino: { entitled: true, configured: true, enabled: true },
-      })
+      earnVaultDepositAvailability({ ...strategy, hostCluster: "mainnet-beta" }, "production")
     ).toBe("available");
     expect(
       earnVaultDepositAvailability(
         { ...strategy, provider: "jupiter_lend", hostCluster: "mainnet-beta" },
-        "sandbox",
-        { jupiter_lend: { entitled: true, configured: true, enabled: true } }
+        "sandbox"
       )
     ).toBe("environment_unavailable");
-    expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
-    // Discovery's own answer: the row takes no deposits.
+    // Discovery's own answer: SDP can't build the deposit, as without the provider's credentials.
     expect(
       earnVaultDepositAvailability(
         {
@@ -58,18 +50,15 @@ describe("earnVaultDepositAvailability", () => {
             deposit: false,
             withdraw: true,
             depositEligibilityOnboarding: null,
-            depositUnavailableReason: "catalogue_only",
+            depositUnavailableReason: "adapter_unavailable",
           },
         },
-        "sandbox",
-        { kamino: { entitled: true, configured: true, enabled: true } }
+        "sandbox"
       )
     ).toBe("strategy_unavailable");
-    expect(
-      earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox", {
-        kamino: { entitled: true, configured: true, enabled: true },
-      })
-    ).toBe("cluster_unavailable");
+    expect(earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox")).toBe(
+      "cluster_unavailable"
+    );
   });
 
   it("names the region when the API reports the jurisdiction refuses the route", () => {
@@ -85,8 +74,7 @@ describe("earnVaultDepositAvailability", () => {
             depositUnavailableReason: "region_unavailable",
           },
         },
-        "production",
-        { kamino: { entitled: true, configured: true, enabled: true } }
+        "production"
       )
     ).toBe("region_unavailable");
   });
@@ -97,17 +85,14 @@ describe("earnVaultDepositAvailability", () => {
     expect(
       earnVaultDepositAvailability(
         { ...strategy, fundable: false, hostCluster: "mainnet-beta", status: "paused" },
-        "sandbox",
-        { kamino: { entitled: true, configured: true, enabled: true } }
+        "sandbox"
       )
     ).toBe("cluster_unavailable");
     // And it outranks the environment gate too: a non-fundable row in
     // production is cluster-shaped, not environment-shaped.
-    expect(
-      earnVaultDepositAvailability({ ...strategy, fundable: false }, "production", {
-        kamino: { entitled: true, configured: true, enabled: true },
-      })
-    ).toBe("cluster_unavailable");
+    expect(earnVaultDepositAvailability({ ...strategy, fundable: false }, "production")).toBe(
+      "cluster_unavailable"
+    );
   });
 
   it("offers Jupiter Lend on production while its mirrored sandbox row stays browse-only", () => {
@@ -116,17 +101,14 @@ describe("earnVaultDepositAvailability", () => {
       provider: "jupiter_lend",
       hostCluster: "mainnet-beta" as const,
     };
-    const access = {
-      jupiter_lend: { entitled: true, configured: true, enabled: true },
-    };
 
-    expect(earnVaultDepositAvailability(jupiter, "production", access)).toBe("available");
-    expect(earnVaultDepositAvailability({ ...jupiter, fundable: false }, "sandbox", access)).toBe(
+    expect(earnVaultDepositAvailability(jupiter, "production")).toBe("available");
+    expect(earnVaultDepositAvailability({ ...jupiter, fundable: false }, "sandbox")).toBe(
       "cluster_unavailable"
     );
   });
 
-  it("keeps an off-shelf Ondo row unavailable even for an enabled organization", () => {
+  it("keeps an off-shelf Ondo row unavailable", () => {
     const ondo = {
       ...strategy,
       ...earnStrategyParticipation("ondo"),
@@ -143,25 +125,10 @@ describe("earnVaultDepositAvailability", () => {
         depositUnavailableReason: "catalogue_only" as const,
       },
     };
-    const access = {
-      ondo: { entitled: true, configured: true, enabled: true },
-    };
 
-    expect(earnVaultDepositAvailability(ondo, "production", access)).toBe("strategy_unavailable");
-    expect(earnVaultDepositAvailability({ ...ondo, fundable: false }, "sandbox", access)).toBe(
+    expect(earnVaultDepositAvailability(ondo, "production")).toBe("strategy_unavailable");
+    expect(earnVaultDepositAvailability({ ...ondo, fundable: false }, "sandbox")).toBe(
       "cluster_unavailable"
     );
-  });
-
-  it.each([
-    [{ entitled: true, configured: false, enabled: false }, "provider_not_configured"],
-    [{ entitled: true, configured: true, enabled: false }, "provider_disabled"],
-    [{ entitled: true, configured: true, enabled: true }, "available"],
-  ] as const)("names the first provider check %o fails as %s", (entry, availability) => {
-    expect(earnVaultDepositAvailability(strategy, "sandbox", { kamino: entry })).toBe(availability);
-  });
-
-  it("treats a provider the access read omits as unverified", () => {
-    expect(earnVaultDepositAvailability(strategy, "sandbox", {})).toBe("access_unavailable");
   });
 });

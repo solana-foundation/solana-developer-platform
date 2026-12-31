@@ -2,7 +2,6 @@
 
 import { useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { EARN_STRATEGY_PARAM, earnTabHref } from "@/lib/earn-routes";
-import type { EarnProviderAccess } from "./earn-deposit-availability";
 import { EarnIntegrationGuide } from "./earn-integration-guide";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 import { EarnHoldingsWorkspace } from "./holdings/holdings-workspace";
@@ -16,26 +15,22 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
  *
  * @param props - The workspace props.
  * @param props.apiBaseUrl - The public API address the Embed tab's snippets name.
- * @param props.providerAccess - Which providers this deployment can deposit into, or null when
- *   it could not be read.
  * @param props.hasEarnApiKey - Whether this project has an active key with Earn Execute access, or null when unread.
  * @returns The active tab's panel.
  */
 export function EarnWorkspace({
   apiBaseUrl,
   hasEarnApiKey,
-  providerAccess,
 }: {
   apiBaseUrl: string | null;
   hasEarnApiKey: boolean | null;
-  providerAccess: EarnProviderAccess | null;
 }) {
   const activeTab = useActiveEarnTab();
   const strategyId = useDashboardSearchParam(EARN_STRATEGY_PARAM);
   switch (activeTab.id) {
     case "strategies":
     case "movements":
-      return <EarnHoldingsWorkspace providerAccess={providerAccess} view={activeTab.id} />;
+      return <EarnHoldingsWorkspace view={activeTab.id} />;
     case "customers":
       return <EmbeddedYieldDashboard integrationHref={earnTabHref("integration")} />;
     case "integration":
@@ -43,7 +38,6 @@ export function EarnWorkspace({
         <EarnIntegrationGuide
           apiBaseUrl={apiBaseUrl}
           hasEarnApiKey={hasEarnApiKey}
-          providerAccess={providerAccess}
           strategyId={strategyId}
         />
       );

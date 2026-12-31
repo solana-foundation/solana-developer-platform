@@ -39,9 +39,6 @@ export const HOLDINGS_AVAILABILITY_LABELS = {
   strategy_unavailable: "DashboardMarkets.treasury.depositsClosed",
   environment_unavailable: "DashboardMarkets.treasury.productionUnavailable",
   region_unavailable: "DashboardMarkets.treasury.regionUnavailable",
-  access_unavailable: "DashboardMarkets.treasury.accessUnavailable",
-  provider_not_configured: "DashboardMarkets.treasury.providerNotConfigured",
-  provider_disabled: "DashboardMarkets.treasury.depositsClosed",
   production_only: "DashboardMarkets.treasury.sandboxUnavailable",
 } as const satisfies EarnDepositAvailabilityLabels;
 

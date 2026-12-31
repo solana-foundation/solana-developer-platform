@@ -128,17 +128,11 @@ describe("HOLDINGS_AVAILABILITY_LABELS", () => {
       strategy_unavailable: reason("strategy_unavailable"),
       environment_unavailable: reason("environment_unavailable"),
       region_unavailable: reason("region_unavailable"),
-      access_unavailable: reason("access_unavailable"),
-      provider_not_configured: reason("provider_not_configured"),
-      provider_disabled: reason("provider_disabled"),
     }).toEqual({
       cluster_unavailable: "Mainnet only",
       strategy_unavailable: "Not taking deposits",
       environment_unavailable: "Sandbox only",
       region_unavailable: "Not available in your region",
-      access_unavailable: "Couldn't check access",
-      provider_not_configured: "Provider not set up",
-      provider_disabled: "Not taking deposits",
     });
     // A provider that deposits in production only names that side instead.
     expect(t(HOLDINGS_AVAILABILITY_LABELS.production_only)).toBe("Production only");

@@ -3,7 +3,6 @@
 import type { Operation } from "@sdp/types/operations";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useActivityScope } from "@/app/(session)/dashboard/[projectId]/activity/activity-scope";
-import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   EarnMovementReviewDialog,
   useEarnOperationUpdates,
@@ -69,18 +68,10 @@ function useEarnMovementReview(link: EarnActivityLink) {
  * record page, which Strategies' rows link to.
  *
  * @param props - The workspace props.
- * @param props.providerAccess - Which providers this deployment can deposit into, or null when
- *   it could not be read.
  * @param props.view - The tab to draw.
  * @returns The tab's blocks and any open review dialog.
  */
-export function EarnHoldingsWorkspace({
-  providerAccess,
-  view,
-}: {
-  providerAccess: EarnProviderAccess | null;
-  view: EarnHoldingsView;
-}) {
+export function EarnHoldingsWorkspace({ view }: { view: EarnHoldingsView }) {
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
   const {
@@ -179,7 +170,6 @@ export function EarnHoldingsWorkspace({
           positionsFailed={Boolean(positionsError)}
           positionsLoading={positionsLoading || listingUnread}
           balanceOf={balanceOf}
-          providerAccess={providerAccess}
           strategies={catalogueStrategies}
           summaryLoading={readStage === "loading"}
           balancesRefreshing={balancesRefreshing}

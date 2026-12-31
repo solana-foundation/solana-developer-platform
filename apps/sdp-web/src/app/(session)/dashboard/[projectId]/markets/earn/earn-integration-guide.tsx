@@ -34,7 +34,6 @@ import { useCopy } from "@/lib/use-copy";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useEarnStrategies } from "./earn-data";
 import {
-  type EarnProviderAccess,
   type EarnVaultDepositAvailability,
   earnVaultDepositAvailability,
 } from "./earn-deposit-availability";
@@ -100,12 +99,10 @@ type StrategyOption = {
 export function EarnIntegrationGuide({
   apiBaseUrl,
   hasEarnApiKey,
-  providerAccess,
   strategyId,
 }: {
   apiBaseUrl: string | null;
   hasEarnApiKey: boolean | null;
-  providerAccess: EarnProviderAccess | null;
   strategyId: string | null;
 }) {
   const { strategies, error, isLoading } = useEarnStrategies();
@@ -118,7 +115,6 @@ export function EarnIntegrationGuide({
         <EmbedCatalogue
           apiBaseUrl={apiBaseUrl}
           key={strategyId}
-          providerAccess={providerAccess}
           readFailed={Boolean(error && !strategies)}
           strategies={strategies ?? []}
           strategyId={strategyId}
@@ -150,13 +146,11 @@ function ApiKeyNotice() {
 
 function EmbedCatalogue({
   apiBaseUrl,
-  providerAccess,
   readFailed,
   strategies,
   strategyId,
 }: {
   apiBaseUrl: string | null;
-  providerAccess: EarnProviderAccess | null;
   readFailed: boolean;
   strategies: readonly EarnCoreStrategy[];
   strategyId: string | null;
@@ -186,7 +180,7 @@ function EmbedCatalogue({
   const options = strategies
     .map((strategy) => ({
       strategy,
-      availability: earnVaultDepositAvailability(strategy, sdpEnvironment, providerAccess),
+      availability: earnVaultDepositAvailability(strategy, sdpEnvironment),
     }))
     .sort(
       (a, b) =>

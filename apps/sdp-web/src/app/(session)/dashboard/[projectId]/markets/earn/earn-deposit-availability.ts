@@ -1,26 +1,14 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import { earnDepositSwapMints } from "@sdp/types/earn-deposit-eligibility";
-import {
-  type EarnProviderId,
-  earnDepositStyle,
-  isVaultDirectDepositEnabled,
-  type ProviderAvailabilityEntry,
-} from "@sdp/types/provider-access";
-
-export type EarnProviderAccess = Readonly<
-  Partial<Record<EarnProviderId, ProviderAvailabilityEntry>>
->;
+import { earnDepositStyle, isVaultDirectDepositEnabled } from "@sdp/types/provider-access";
 
 export type EarnVaultDepositAvailability =
   | "available"
   | "cluster_unavailable"
   | "strategy_unavailable"
   | "environment_unavailable"
-  | "region_unavailable"
-  | "access_unavailable"
-  | "provider_not_configured"
-  | "provider_disabled";
+  | "region_unavailable";
 
 /** The discovery fields used to derive a strategy's funding choices. */
 export type EarnDepositFundingStrategy = Pick<
@@ -65,14 +53,13 @@ export function earnDepositFundingMints(strategy: EarnDepositFundingStrategy): r
  */
 
 /**
- * Static client-visible gates for opening a vault position. Provider
- * configuration remains API-authoritative because it is request-scoped and
- * must not be guessed in the browser.
+ * Whether a vault position can be opened. Discovery says whether SDP can build
+ * the deposit, the provider's credentials included (`capabilities.deposit`), so
+ * the browser never guesses it.
  */
 export function earnVaultDepositAvailability(
   strategy: EarnStrategyWithCapabilities,
-  environment: SdpEnvironment,
-  providerAccess: EarnProviderAccess | null
+  environment: SdpEnvironment
 ): EarnVaultDepositAvailability {
   // `fundable` is the server's answer to the cluster question and ONLY that
   // question (@sdp/types doc): false is definitive — the instrument does not
@@ -97,21 +84,6 @@ export function earnVaultDepositAvailability(
   if (!isVaultDirectDepositEnabled(environment, strategy.provider)) {
     return "environment_unavailable";
   }
-  if (providerAccess === null) {
-    return "access_unavailable";
-  }
-
-  // SAFETY: `strategy.provider` is an open read-model string.
-  // `isVaultDirectDepositEnabled` above fails an unknown provider closed, so a
-  // value that reaches this cast is a registered provider.
-  const entry = providerAccess[strategy.provider as EarnProviderId];
-  if (entry === undefined) {
-    return "access_unavailable";
-  }
-  // Earn has no organization gate (ADR 0002): only the deployment's credentials
-  // and whether it runs the provider can refuse the deposit here.
-  if (!entry.configured) return "provider_not_configured";
-  if (!entry.enabled) return "provider_disabled";
   return "available";
 }
 

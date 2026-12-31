@@ -16,8 +16,10 @@ workspace starts its RPC-backed reads on Strategies and Activity.
 The Strategies summary totals balances in supported stablecoins. The
 deposit section's From lists Create a wallet to custody managers, and Import
 wallets from Fireblocks only where that connection page opens: the record page
-passes its own gate (`custodyConnectionPageOpens`, `src/lib`) as
-`canImportFireblocks`; the Earn page opens no deposit and reads none.
+passes its own gate (`custodyConnectionPageOpens`, `src/lib`) un-awaited, as
+`canImportFireblocksPromise`, and only the deposit section waits for it. The
+record page never awaits a read only a deposit needs, since Withdraw opens there
+too. The Earn page opens no deposit and reads none.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
@@ -694,11 +696,12 @@ neither shelf. Show returned rows even when deposits are unavailable
 (another cluster or adapter). The Strategies tab's rows carry their reason.
 The Embed picker lists fundable strategies first, then the remaining ones.
 The selected strategy's reason appears below the picker alongside its code.
-Earn has no organization gate (ADR 0002), so a provider's access entry
-refuses a deposit only when the deployment lacks its credentials or doesn't run
-it; `entitled` is never read. The API owns filtering; the dashboard's deposit check
-(`earn-deposit-availability.ts`) follows discovery's `capabilities` and never carries a copy of the shelf. Display APY basis and
-observation time; do not imply stale or unavailable APY is a current quote.
+Earn has no organization gate (ADR 0002). The API owns filtering; the
+dashboard's deposit check (`earn-deposit-availability.ts`) follows discovery's
+`capabilities`, which also close a deposit the deployment lacks the credentials
+for. It reads no provider availability and never carries a copy of the shelf.
+Display APY basis and observation time; do not imply stale or unavailable APY
+is a current quote.
 Provider-unconfigured reads degrade to a quiet notice. Inspect error codes,
 not only HTTP status, when describing unavailable execution.
 
