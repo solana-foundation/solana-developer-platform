@@ -1,19 +1,24 @@
 import {
   KAMINO_DEVNET_KVAULT_PROGRAM_ID,
-  KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT,
   KAMINO_KVAULT_PROGRAM_IDS,
-  KAMINO_SLOT_DURATION_MS,
 } from "@sdp/types/kamino-programs";
 import { describe, expect, it } from "vitest";
 import { foreignKvaultProgramId, kaminoClusterConfig, kaminoProgramAllowlist } from "./programs";
 
+/**
+ * Every figure below is pinned to the on-chain literal recorded in
+ * `@sdp/types/kamino-programs`, never to the table constant the config copies:
+ * a test that compares the copy to the constant it was copied from can only
+ * pass with it. A wrong value in the table AND a faithful copy must fail here,
+ * which is what the literals buy.
+ */
 describe("kaminoClusterConfig", () => {
   it("binds each cluster to its OWN kvault program", () => {
-    expect(String(kaminoClusterConfig("devnet").kvaultProgramId)).toBe(
-      KAMINO_KVAULT_PROGRAM_IDS.devnet
-    );
     expect(String(kaminoClusterConfig("mainnet-beta").kvaultProgramId)).toBe(
-      KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"]
+      "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd"
+    );
+    expect(String(kaminoClusterConfig("devnet").kvaultProgramId)).toBe(
+      "devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY"
     );
   });
 
@@ -25,27 +30,33 @@ describe("kaminoClusterConfig", () => {
 
   it("shares one klend program across clusters (verified deployed on both)", () => {
     expect(String(kaminoClusterConfig("devnet").klendProgramId)).toBe(
-      String(kaminoClusterConfig("mainnet-beta").klendProgramId)
+      "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+    );
+    expect(String(kaminoClusterConfig("mainnet-beta").klendProgramId)).toBe(
+      "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
     );
   });
 
   it("shares one farms program across clusters, so farms is not a second trap", () => {
     expect(String(kaminoClusterConfig("devnet").farmsProgramId)).toBe(
-      String(kaminoClusterConfig("mainnet-beta").farmsProgramId)
+      "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+    );
+    expect(String(kaminoClusterConfig("mainnet-beta").farmsProgramId)).toBe(
+      "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
     );
   });
 
   /**
    * Slot duration scales every accrual figure the SDK computes and fails
    * SILENTLY when wrong. These are measurements (2026-08-15, `getBlockTime` over
-   * a 4,000-slot span), not protocol constants — this test pins that they were
-   * measured per cluster rather than defaulted to one value.
+   * a 4,000-slot span), not protocol constants — this test pins the measured
+   * values themselves rather than echoing the table they were copied into.
    */
   it("carries a MEASURED, per-cluster slot duration that is not the SDK default", () => {
     const devnet = kaminoClusterConfig("devnet").slotDurationMs;
     const mainnet = kaminoClusterConfig("mainnet-beta").slotDurationMs;
-    expect(devnet).toBe(KAMINO_SLOT_DURATION_MS.devnet);
-    expect(mainnet).toBe(KAMINO_SLOT_DURATION_MS["mainnet-beta"]);
+    expect(mainnet).toBe(416);
+    expect(devnet).toBe(265);
     expect(devnet).not.toBe(mainnet);
     // 400 is klend-sdk's DEFAULT_RECENT_SLOT_DURATION_MS; neither cluster is it.
     expect(devnet).not.toBe(400);
@@ -78,15 +89,6 @@ describe("@sdp/types re-export", () => {
 });
 
 describe("depositFloorSupported", () => {
-  it("mirrors the measured per-cluster table", () => {
-    expect(kaminoClusterConfig("mainnet-beta").depositFloorSupported).toBe(
-      KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT["mainnet-beta"]
-    );
-    expect(kaminoClusterConfig("devnet").depositFloorSupported).toBe(
-      KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT.devnet
-    );
-  });
-
   /**
    * Measured 2026-09-18 from the on-chain IDLs: mainnet (2.2.2) implements
    * `deposit_with_min_shares_out`, devnet (2.0.1) does not. A floored deposit
