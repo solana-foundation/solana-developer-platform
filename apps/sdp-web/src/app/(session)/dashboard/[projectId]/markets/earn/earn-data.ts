@@ -206,6 +206,11 @@ interface PositionPage<Position> {
   nextCursor: string | null;
 }
 
+/** A collection has more pages than one read takes. */
+export class EarnPageLimitError extends Error {
+  override name = "EarnPageLimitError";
+}
+
 /**
  * The cursor-paging loop every keyset-paged earn read shares. There is one
  * copy on purpose: the guard ladder here is what stops a bad server from
@@ -250,7 +255,7 @@ export async function fetchAllCursorPages<T>(input: {
   }
 
   // A partial portfolio is worse than an error because it can hide money.
-  throw new Error(`${input.subject} pagination exceeded its safety limit`);
+  throw new EarnPageLimitError(`${input.subject} pagination exceeded its safety limit`);
 }
 
 /**

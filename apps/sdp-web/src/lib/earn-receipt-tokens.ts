@@ -8,6 +8,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import {
+  EarnPageLimitError,
   fetchAllCursorPages,
   fetchEarnStrategies,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
@@ -330,39 +331,52 @@ export function withWalletReceiptTokenNames(
 /** Custody wallets asked for together, and the one read that answers them all. */
 interface WalletPositionsBatch {
   walletIds: Set<string>;
-  positions: Promise<EarnCorePosition[]>;
+  /** Undefined when each wallet reads its own instead. */
+  positions: Promise<EarnCorePosition[] | undefined>;
 }
 
 let openBatch: WalletPositionsBatch | undefined;
 
-function openWalletPositionsBatch(): WalletPositionsBatch {
+/** Projects with more positions than one read pages through. */
+const oversizedProjects = new Set<string | null>();
+
+function openWalletPositionsBatch(projectId: string | null): WalletPositionsBatch {
   const walletIds = new Set<string>();
   const read = async () => {
     // A task, not a microtask: back on the page, SWR asks for each card in a callback of its own.
     await new Promise((resolve) => setTimeout(resolve));
     openBatch = undefined;
-    if (walletIds.size > 1) return readProjectWalletPositions();
-    const [walletId] = walletIds;
-    // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
-    return readPositions("Earn wallet holdings", { walletId });
+    if (walletIds.size === 1 || oversizedProjects.has(projectId)) return undefined;
+    try {
+      return await readProjectWalletPositions();
+    } catch (cause) {
+      if (!(cause instanceof EarnPageLimitError)) throw cause;
+      oversizedProjects.add(projectId);
+      return undefined;
+    }
   };
   return { walletIds, positions: read() };
 }
 
 /**
  * One custody wallet's positions. Every card on Wallets asks for its own, and the API counts each
- * request against the person's positions quota, so wallets asked for together share one read.
+ * request against the person's positions quota, so wallets asked for together share one read,
+ * unless the project holds more than that read takes.
  *
  * It answers with plain data: SWR's comparison hashes a `Map` as empty, so a read that returned
  * new holdings in one would compare equal to the old and never reach the page.
  */
-async function readWalletPositions(custodyWalletId: string): Promise<EarnCorePosition[]> {
-  openBatch ??= openWalletPositionsBatch();
+async function readWalletPositions(
+  projectId: string | null,
+  custodyWalletId: string
+): Promise<EarnCorePosition[]> {
+  openBatch ??= openWalletPositionsBatch(projectId);
   openBatch.walletIds.add(custodyWalletId);
-  const positions = await openBatch.positions;
-  return positions.filter(
-    ({ source }) => "walletId" in source && source.walletId === custodyWalletId
-  );
+  const shared = await openBatch.positions;
+  // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
+  if (shared === undefined)
+    return readPositions("Earn wallet holdings", { walletId: custodyWalletId });
+  return shared.filter(({ source }) => "walletId" in source && source.walletId === custodyWalletId);
 }
 
 /** Every position the project's custody wallets hold. */
@@ -477,7 +491,7 @@ export function useWalletEarnHoldings(
   const projectId = useEarnOpenProjectId();
   return useEarnHoldings(
     projectId ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null,
-    () => readWalletPositions(custodyWalletId),
+    () => readWalletPositions(projectId, custodyWalletId),
     receiptHoldingsFromPositions,
     balances
   );
@@ -572,7 +586,7 @@ export function useWalletValuedBalances(
   const unpricedMints = unpricedMintsSignature(balances);
   const { holdings, pending, revalidate } = useEarnHoldingsRead(
     projectId && unpricedMints ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null,
-    () => readWalletPositions(custodyWalletId),
+    () => readWalletPositions(projectId, custodyWalletId),
     receiptHoldingsFromPositions,
     balances
   );

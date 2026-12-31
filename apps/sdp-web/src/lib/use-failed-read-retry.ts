@@ -18,8 +18,8 @@ export function failedReadRetryDelay(failures: number): number {
 
 /**
  * Reads again after a failure, as often as `failedReadRetryDelay` says, until a read answers or
- * the component unmounts. Every failure restarts the wait, so one retry is pending at a time. A
- * retry that falls due in a hidden tab waits for the tab to return.
+ * the component unmounts. Every failure restarts the wait. A retry that falls due in a hidden tab
+ * waits for the tab to return, and one that falls due while the last is still out is skipped.
  *
  * @param error - Why the last read failed; undefined once one answers.
  * @param read - Reads again and resolves when that read settles. A turn that brings no new error,
@@ -37,28 +37,22 @@ export function useFailedReadRetry<Failure>(
       return;
     }
     failures.current += 1;
-    const delay = failedReadRetryDelay(failures.current);
-    let retry: "waiting" | "due" | "reading" | "stopped" = "waiting";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const wait = () => {
-      retry = "waiting";
-      timer = setTimeout(() => {
-        retry = "due";
-        void run();
-      }, delay);
-    };
-    const run = async () => {
-      if (retry !== "due" || document.hidden) return;
-      retry = "reading";
+    let state: "waiting" | "due" | "reading" = "waiting";
+    const readIfDue = async () => {
+      if (state !== "due" || document.hidden) return;
+      state = "reading";
       await readAgain();
-      if (retry === "reading") wait();
+      state = "waiting";
     };
-    wait();
-    document.addEventListener("visibilitychange", run);
+    const turns = setInterval(() => {
+      if (state === "reading") return;
+      state = "due";
+      void readIfDue();
+    }, failedReadRetryDelay(failures.current));
+    document.addEventListener("visibilitychange", readIfDue);
     return () => {
-      retry = "stopped";
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", run);
+      clearInterval(turns);
+      document.removeEventListener("visibilitychange", readIfDue);
     };
   }, [error]);
 }
