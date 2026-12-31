@@ -219,7 +219,7 @@ function historicalTransaction(
 }
 
 /** A successful transaction in an address's history, by default after `request()` was created. */
-function historyEntry(signature: string, blockTime = 1_800_000_200n) {
+function historyEntry(signature: string, blockTime: bigint | null = 1_800_000_200n) {
   return { signature, err: null, blockTime };
 }
 
@@ -1812,35 +1812,75 @@ describe("queued withdrawal reconciliation", () => {
     );
   });
 
-  it("never settles a create that did not land from an earlier redemption's close", async () => {
-    const ledger = fakeLedger(parRequest());
-    const decodeParRedemptionLifecycleEvents = vi.fn();
+  it.each([
+    { entry: "dated", blockTime: 1_700_000_000n, reads: ["request-signature"] },
+    { entry: "undated", blockTime: null, reads: ["earlier-close", "request-signature"] },
+  ])(
+    "never settles a create that did not land from an earlier redemption's $entry close",
+    async ({ blockTime, reads }) => {
+      const ledger = fakeLedger(parRequest());
+      parProvider.client = {
+        readParRedemptionRequest: vi.fn().mockResolvedValue({
+          requestAddress: PAR_REQUEST_ADDRESS,
+          status: "closedOrUnknown",
+          request: null,
+        }),
+        // The same owner and amount, so only its receipt's time tells the two redemptions apart.
+        decodeParRedemptionLifecycleEvents: vi
+          .fn()
+          .mockImplementation(async (_context, receipt: { blockTime: string }) => [
+            {
+              kind: "redemptionFulfilled",
+              requestAddress: PAR_REQUEST_ADDRESS,
+              owner: OWNER,
+              intermediateMint: INTERMEDIATE_MINT,
+              intermediateAmount: "10.25",
+              assetsPaid: "10.25",
+              occurredAt: receipt.blockTime,
+            },
+          ]),
+      };
+      const rpc = {
+        getSignaturesForAddress: vi.fn().mockReturnValue({
+          send: vi.fn().mockResolvedValue([historyEntry("earlier-close", blockTime)]),
+        }),
+        getTransaction: vi.fn().mockImplementation((signature: string) => ({
+          send: async () =>
+            signature === "earlier-close"
+              ? historicalTransaction(1_700_000_000, null, signature)
+              : null,
+        })),
+      };
+
+      await reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n });
+
+      expect(rpc.getTransaction.mock.calls.map(([signature]) => signature)).toEqual(reads);
+      expect(ledger.advanceRequest).not.toHaveBeenCalled();
+      expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ failureCode: "TRANSACTION_EXPIRED" })
+      );
+    }
+  );
+
+  it("leaves a par request whose creation time can't be read unresolved", async () => {
+    const ledger = fakeLedger(parRequest({ created_at: "unreadable" }));
     parProvider.client = {
       readParRedemptionRequest: vi.fn().mockResolvedValue({
         requestAddress: PAR_REQUEST_ADDRESS,
         status: "closedOrUnknown",
         request: null,
       }),
-      decodeParRedemptionLifecycleEvents,
     };
     const rpc = {
-      getSignaturesForAddress: vi.fn().mockReturnValue({
-        send: vi.fn().mockResolvedValue([historyEntry("earlier-close", 1_700_000_000n)]),
-      }),
+      getSignaturesForAddress: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue([]) }),
       getTransaction: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue(null) }),
     };
 
-    await reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n });
-
-    expect(decodeParRedemptionLifecycleEvents).not.toHaveBeenCalled();
-    expect(rpc.getTransaction).toHaveBeenCalledExactlyOnceWith(
-      action().signature,
-      expect.anything()
-    );
+    await expect(
+      reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n })
+    ).rejects.toThrow("unreadable creation time");
     expect(ledger.advanceRequest).not.toHaveBeenCalled();
-    expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ failureCode: "TRANSACTION_EXPIRED" })
-    );
+    expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
   });
 
   it("does not skip truncated logs on a reusable par request", async () => {

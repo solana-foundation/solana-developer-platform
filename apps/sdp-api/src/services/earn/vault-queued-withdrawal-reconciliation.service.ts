@@ -1549,7 +1549,8 @@ const STATUS_EQUIVALENT: Record<string, string> = {
 };
 
 /**
- * A page of the request address's finalized history, newest first, cut at the creation.
+ * A page of the request address's finalized history, newest first, cut at the creation, or at the
+ * first entry from before `notBefore` when the address has been used before.
  *
  * The cut is made here and not with `until`: nodes refuse a bound they have no record of
  * (`-32020`), which is every creation that never landed, so that request could never be closed.
@@ -1557,7 +1558,8 @@ const STATUS_EQUIVALENT: Record<string, string> = {
 async function historySinceCreation(
   rpc: HistoryRpc,
   request: Pick<EarnVaultWithdrawalRequestRow, "request_address" | "creation_signature">,
-  before: Signature | undefined
+  before: Signature | undefined,
+  notBefore = 0
 ) {
   const history = await rpc
     .getSignaturesForAddress(address(request.request_address), {
@@ -1566,8 +1568,12 @@ async function historySinceCreation(
       before,
     })
     .send();
-  const creation = history.findIndex(({ signature }) => signature === request.creation_signature);
-  return creation === -1 ? history : history.slice(0, creation);
+  const end = history.findIndex(
+    ({ signature, blockTime }) =>
+      signature === request.creation_signature ||
+      (blockTime !== null && Number(blockTime) < notBefore)
+  );
+  return end === -1 ? history : history.slice(0, end);
 }
 
 /** A partial history can prove a close but cannot rule one out. */
@@ -1807,17 +1813,17 @@ async function findClosingParEvent(
 ): Promise<ClosingParEventObservation | null> {
   // The address is reused, and only time says which cycle a close belongs to when this request's
   // own creation is missing from the history.
-  const createdAtFloor =
-    Math.floor(parseStoredTimestamp(request.created_at) / 1_000) - CREATION_CLOCK_SKEW_SECONDS;
+  const createdAt = parseStoredTimestamp(request.created_at);
+  if (Number.isNaN(createdAt))
+    throw new Error(`Par redemption ${request.id} has an unreadable creation time`);
+  const notBefore = Math.floor(createdAt / 1_000) - CREATION_CLOCK_SKEW_SECONDS;
   let before: Signature | undefined;
   for (let page = 0; page < CLOSING_HISTORY_MAX_PAGES; page += 1) {
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- pagination follows newest-first history to the known request-creation boundary.
-    const sinceCreation = await historySinceCreation(rpc, request, before);
-    const history = sinceCreation.filter(
-      ({ blockTime }) => blockTime === null || Number(blockTime) >= createdAtFloor
-    );
+    const history = await historySinceCreation(rpc, request, before, notBefore);
     const closing = await findClosingParEventInHistoryPage(env, rpc, request, client, history);
-    if (closing) return closing;
+    // A history entry can lack its time, so the receipt's own decides whose close this is.
+    if (closing) return Number(closing.event.occurredAt) < notBefore ? null : closing;
     if (history.length < CLOSING_HISTORY_PAGE_SIZE) return null;
     const oldest = history.at(-1)?.signature;
     if (!oldest) return null;
