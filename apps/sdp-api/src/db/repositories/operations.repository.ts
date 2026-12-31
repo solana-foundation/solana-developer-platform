@@ -48,7 +48,10 @@ import { OPERATION_WAKE_CHANNEL } from "@/db/operation-notifications";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { watchEarnCustomerRoute } from "@/db/repositories/earn-customer-routes.repository";
 import { releaseCurrentRedemptionReleaseWithin } from "@/db/repositories/earn-redemption-release.repository";
-import { acceptQueuedWithdrawalWithin } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import {
+  acceptQueuedWithdrawalWithin,
+  releaseWalletBuildAddress,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
@@ -507,7 +510,8 @@ function parseRecord(value: unknown): OperationRecord {
         row.resource_ref === null &&
         !row.has_submitted &&
         (row.claim_until === null || Date.parse(row.claim_until) <= Date.now()) &&
-        (("walletId" in row.source && row.next_action?.type === "submit") ||
+        (("walletId" in row.source &&
+          (row.next_action?.type === "submit" || row.next_action?.type === "refresh")) ||
           (row.kind === "earn.withdraw" &&
             row.build_ref?.kind === "earn.withdrawal_options" &&
             row.next_action?.type === "refresh" &&
@@ -567,6 +571,28 @@ function assertCurrentAction(
     throw conflict("Operation action or terms version changed", {
       reason: "stale_operation_action",
     });
+}
+/** Execution was accepted or started, so the attempt is recovered rather than claimed anew. */
+export function isAcceptedAttempt(attempt: OperationAttempt | null): attempt is OperationAttempt {
+  return (
+    attempt !== null &&
+    (attempt.executionRequestedAt !== null || attempt.dispatchStartedAt !== null)
+  );
+}
+/** Refuse an action that has nothing to run, such as a review a newer one superseded. */
+export function assertExecutableAction({ nextAction }: Operation): void {
+  if (nextAction?.type === "submit" || nextAction?.type === "sign_transaction") return;
+  if (nextAction?.type === "refresh")
+    throw conflict("Refresh this operation and review its new terms before submitting it", {
+      reason: "stale_operation_action",
+    });
+  throw conflict("Operation is waiting for its advertised next action");
+}
+/** SDP never signed an unsubmitted custody build, so its address is free once its action ends. */
+async function releaseCustodyBuild(tx: DatabaseExecutor, row: OperationRecord): Promise<void> {
+  const { buildRef } = row.operation;
+  if ("walletId" in row.source && buildRef?.kind === "earn.queued_transaction")
+    await releaseWalletBuildAddress(tx, buildRef.id);
 }
 function sameJson(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
@@ -628,11 +654,12 @@ export function createOperationsRepository(db: DatabaseClient) {
     );
     return row === null ? null : parseAttempt(row);
   }
-  async function assertUnsubmitted(
+  /** Whether a locked operation was submitted, or is being submitted now. */
+  async function submissionOf(
     tx: DatabaseExecutor,
     scope: OperationScope,
     row: OperationRecord
-  ): Promise<void> {
+  ): Promise<"accepted" | "in_progress" | null> {
     // Read after the lock so a preceding acceptance is visible even when our
     // lock statement began before that acceptance committed.
     const accepted = await tx.queryOne(
@@ -640,11 +667,22 @@ export function createOperationsRepository(db: DatabaseClient) {
          AND execution_requested_at IS NOT NULL LIMIT 1`,
       [row.operation.id, ...scopeValues(scope)]
     );
-    if (accepted !== null)
+    if (accepted !== null) return "accepted";
+    return row.claimUntil !== null && Date.parse(row.claimUntil) > Date.now()
+      ? "in_progress"
+      : null;
+  }
+  async function assertUnsubmitted(
+    tx: DatabaseExecutor,
+    scope: OperationScope,
+    row: OperationRecord
+  ): Promise<void> {
+    const submission = await submissionOf(tx, scope, row);
+    if (submission === "accepted")
       throw conflict("Submitted operations cannot be changed; keep tracking the outcome", {
         reason: "operation_already_submitted",
       });
-    if (row.claimUntil !== null && Date.parse(row.claimUntil) > Date.now())
+    if (submission === "in_progress")
       throw conflict("Operation submission is in progress", { reason: "operation_in_progress" });
   }
   async function wakeRecovery(
@@ -1128,12 +1166,9 @@ export function createOperationsRepository(db: DatabaseClient) {
           !signedCancellationRecovery
         )
           throw conflict("Operation cancellation was requested");
+        // A refused submit leaves its attempt behind, and the review can be superseded after it.
+        if (!isAcceptedAttempt(attempt)) assertExecutableAction(row.operation);
         if (attempt === null) {
-          if (
-            row.operation.nextAction?.type !== "submit" &&
-            row.operation.nextAction?.type !== "sign_transaction"
-          )
-            throw conflict("Operation has no executable action");
           const created = await tx.queryOne(
             `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment, action_id, action_version, build_ref, principal)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING ${ATTEMPT_COLUMNS}`,
@@ -1593,6 +1628,38 @@ export function createOperationsRepository(db: DatabaseClient) {
       return db.transaction((tx) => recordCancellationWithin(tx, scope, id));
     },
 
+    /**
+     * Send an unsubmitted custody review back to `refresh`, so a newer one can use the address its
+     * build reserves. Submit takes the same row lock, so an operation accepted or claimed first
+     * keeps its build and this answers false.
+     */
+    async supersedeBuildWithin(
+      tx: DatabaseExecutor,
+      scope: OperationScope,
+      buildId: string
+    ): Promise<boolean> {
+      // Newest first: row security keeps an id stored in JSON off every index, and the review
+      // being replaced is seldom more than a minute old.
+      const found = await tx.queryOne(
+        `SELECT ${OPERATION_COLUMNS} FROM operations
+         WHERE ${scopeSql} AND kind = 'earn.withdraw' AND status = 'prepared'
+           AND build_ref ->> 'kind' = 'earn.queued_transaction' AND build_ref ->> 'id' = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
+        [...scopeValues(scope), buildId]
+      );
+      const row = found === null ? null : parseRecord(found);
+      if (row?.operation.nextAction?.type !== "submit") return false;
+      if ((await submissionOf(tx, scope, row)) !== null) return false;
+      const attempt = await currentAttempt(tx, scope, row.operation);
+      if (attempt?.dispatchStartedAt != null || attempt?.signedTransaction != null) return false;
+      await tx.execute(
+        `UPDATE operations SET next_action = ?::jsonb, claim_token = NULL, claim_until = NULL,
+           updated_at = sdp_iso_now() WHERE id = ? AND ${scopeSql}`,
+        [JSON.stringify({ type: "refresh" }), row.operation.id, ...scopeValues(scope)]
+      );
+      return true;
+    },
+
     /** The operation lock serializes pre-submit cancellation with durable acceptance. */
     async cancelPreparation(scope: OperationScope, id: string): Promise<Operation> {
       return db.transaction(async (tx) => {
@@ -1613,6 +1680,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation has no cancellable preparation", {
             reason: "operation_not_cancellable",
           });
+        await releaseCustodyBuild(tx, row);
         const changed = await tx.queryOne(
           `UPDATE operations SET status = 'cancelled', next_action = NULL,
              cancel_requested_at = COALESCE(cancel_requested_at, sdp_iso_now()),
@@ -1682,6 +1750,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         assertReplacementEvidence(attempt, evidence);
         if (row.operation.version >= 2_147_483_647)
           throw conflict("Operation action version is exhausted");
+        if (evidence.kind === "never_dispatched") await releaseCustodyBuild(tx, row);
         const actionId = `opa_${randomUUID()}`;
         const updated = await tx.queryOne(
           `UPDATE operations SET action_id = ?, action_version = action_version + 1, action_purpose = ?,

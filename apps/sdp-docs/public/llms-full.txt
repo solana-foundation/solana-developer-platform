@@ -2873,6 +2873,10 @@ Refresh returns new terms without signing or sending. Pass `optionId` to
 switch routes. Without it, SDP keeps the current route, or returns `400` if
 that route closed.
 
+A custody wallet can have one unsent delayed withdrawal per strategy. Preparing
+or refreshing another replaces it, and the older operation's `nextAction`
+becomes `refresh`.
+
 [Cancel](#cancellation) while `canCancel` is `true`. If a provider already
 holds a withdrawal, `/cancel` prepares a
 [separate cancellation](/docs/earn/withdrawals#cancel-a-pending-withdrawal).
@@ -2884,7 +2888,7 @@ before trying again.
 | --- | --- |
 | `operation_already_submitted` | Track the accepted submission, even if it later fails. |
 | `wallet_transaction_outcome_unknown` | The owner has a transaction that could still land. Check its status. |
-| `stale_operation_action` | Read the latest action and review it again. |
+| `stale_operation_action` | Read the latest action and review it again. If it's `refresh`, refresh first. |
 | `operation_in_progress` | Keep polling or retry shortly. |
 | `operation_not_cancellable` | There's nothing to cancel right now, or the provider refused. Read the operation again and check `canCancel`. |
 | `deposit_ineligible` | Wait for [wallet eligibility](#provider-eligibility) to change before refreshing. |

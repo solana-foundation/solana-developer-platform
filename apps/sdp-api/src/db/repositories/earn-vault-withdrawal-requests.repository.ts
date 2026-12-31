@@ -417,6 +417,12 @@ interface CreateWalletQueuedTransactionInput {
   reservationExpiresAt?: string;
   createdBy?: string | null;
   initiatedByKeyId?: string | null;
+  /** Sends the custody review holding this address back to `refresh`, or answers false to keep it. */
+  supersede?: (
+    tx: DatabaseExecutor,
+    scope: { organizationId: string; projectId: string; environment: SdpEnvironment },
+    buildId: string
+  ) => Promise<boolean>;
 }
 
 interface FailQueuedWithdrawalActionInput {
@@ -995,6 +1001,52 @@ async function promoteRequestAddressLease(
   if (promoted?.lease_token !== request.id) {
     throw new QueuedWithdrawalLeaseConflictError();
   }
+}
+
+/** Free the address an unsigned build reserves, its reservation first as every writer locks them. */
+export async function releaseWalletBuildAddress(
+  tx: DatabaseExecutor,
+  buildId: string
+): Promise<void> {
+  await tx.execute(
+    `WITH released AS (
+       DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ?
+       RETURNING id, environment, request_address
+     )
+     DELETE FROM earn_vault_withdrawal_request_pda_leases lease USING released
+      WHERE lease.environment = released.environment
+        AND lease.request_address = released.request_address
+        AND lease.lease_token = released.id AND NOT lease.occupied`,
+    [buildId]
+  );
+}
+
+/**
+ * Let a newer custody review have the address an unsubmitted one reserves. Only SDP could have
+ * signed the older build, so it can't land once its review is superseded. An owner-signed build
+ * keeps its address, because those bytes may already be out.
+ */
+async function takeOverWalletBuildAddress(
+  tx: DatabaseExecutor,
+  input: CreateWalletQueuedTransactionInput
+): Promise<void> {
+  if (input.supersede === undefined || !input.custodyWalletId) return;
+  const held = await tx.queryOne<{ id: string }>(
+    `SELECT build.id FROM earn_vault_withdrawal_request_pda_leases lease
+       JOIN earn_wallet_withdrawal_request_transactions build ON build.id = lease.lease_token
+      WHERE lease.environment = ? AND lease.request_address = ?
+        AND NOT lease.occupied AND NOT lease.custody_held
+        AND build.organization_id = ? AND build.project_id = ? AND build.custody_wallet_id = ?`,
+    [
+      input.environment,
+      input.requestAddress,
+      input.organizationId,
+      input.projectId,
+      input.custodyWalletId,
+    ]
+  );
+  if (held !== null && (await input.supersede(tx, input, held.id)))
+    await releaseWalletBuildAddress(tx, held.id);
 }
 
 /**
@@ -2173,6 +2225,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           if (input.currentBlockHeight === undefined) {
             throw new Error("Current block height is required for a queued request build");
           }
+          // The older review's operation is locked before any hold, as dispatch locks them.
+          await takeOverWalletBuildAddress(tx, input);
           await tx
             .prepare(
               `DELETE FROM earn_vault_withdrawal_request_reservations

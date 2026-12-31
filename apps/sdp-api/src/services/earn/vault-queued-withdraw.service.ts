@@ -32,6 +32,7 @@ import {
   generateEarnWalletWithdrawalRequestTransactionId,
   QueuedWithdrawalLeaseConflictError,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { AppError, badRequest, conflict, internalError, notFound } from "@/lib/errors";
 import {
   buildEarnVaultParRedemptionFingerprint,
@@ -554,6 +555,7 @@ export async function buildWalletQueuedWithdrawalRequest(
     reservationExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     createdBy: input.actor.userId ?? null,
     initiatedByKeyId: input.actor.apiKeyId ?? null,
+    supersede: createOperationsRepository(getDb(env)).supersedeBuildWithin,
   });
   return { ...row, lookupTables: unsigned.lookupTables };
 }

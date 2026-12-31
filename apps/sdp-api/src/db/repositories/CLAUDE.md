@@ -108,6 +108,10 @@ nonexecution makes
 the operation terminal `failed`; retrying needs a new request/key. An uncertain
 outcome cannot authorize a replacement or another operation.
 
+An unsent custody build gives up its request address when its operation is
+superseded, cancelled or replaced (`releaseWalletBuildAddress`). Lock the
+operation first, then the reservation, then the lease, as dispatch does.
+
 `canCancel` derives from durable operation state and every prior attempt, then
 from the request row once a provider holds the withdrawal. An exposed owner
 transaction with an unknown outcome keeps it false. Route permissions remain

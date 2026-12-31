@@ -322,6 +322,14 @@ Refresh is preparation-only: reject it after any accepted submit in the
 operation's history. Pre-submit replacement still requires proof it is safe;
 an exposed owner transaction with unknown outcome cannot be refreshed.
 
+A delayed withdrawal's build reserves the wallet's one request address. A newer
+custody review of that address takes it over (`supersedeBuildWithin`): the older
+operation goes back to `refresh`, and submitting it answers `409`
+`stale_operation_action`. Submit takes the same row lock, so an accepted or
+claimed operation keeps its address. Cancelling an unsent review, or refreshing
+it onto another route, frees the address too. An owner-signed build never gives
+it up: its bytes may already be out.
+
 ## Execution and async recovery
 
 The cron service schedules operation workers and financial reconciliation.
