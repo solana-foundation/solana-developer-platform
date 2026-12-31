@@ -7,28 +7,22 @@ import { RPC_READ_TIMEOUT_MS } from "./constants";
 import { SdpHastraError, type SdpHastraErrorCode } from "./errors";
 import type { HastraRuntime } from "./types";
 
-export interface RpcAccount {
-  data: Buffer;
-  executable: boolean;
-  owner: string;
-}
-
 /** A JSON-RPC reply. `result` has its own schema per method. */
 const rpcReplySchema = z.object({ error: z.unknown().optional(), result: z.unknown().optional() });
 
 /** A slot or a lamport amount: a whole number JavaScript holds exactly. */
 export const rpcIntegerSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
-/** A base64 account, or null for an address that has none. */
-const rpcAccountSchema = z
-  .object({
-    data: z
-      .union([z.string(), z.tuple([z.string(), z.string()])])
-      .transform((data) => Buffer.from(typeof data === "string" ? data : data[0], "base64")),
-    executable: z.boolean(),
-    owner: z.string(),
-  })
-  .nullable();
+/** An account as a base64 read sends it, its data decoded. */
+const rpcAccountSchema = z.object({
+  data: z
+    .tuple([z.string(), z.literal("base64")])
+    .transform(([encoded]) => Buffer.from(encoded, "base64")),
+  executable: z.boolean(),
+  owner: z.string(),
+});
+
+export type RpcAccount = z.infer<typeof rpcAccountSchema>;
 
 /** One RPC read. A reply that never comes, or isn't what `resultSchema` says, fails with `code`. */
 export async function rpcRequest<T>(
@@ -74,48 +68,21 @@ export async function rpcRequest<T>(
   return result.data;
 }
 
-export function decodeRpcAccount(value: unknown, address: string): RpcAccount | null {
-  const account = rpcAccountSchema.safeParse(value);
-  if (!account.success) {
-    throw new SdpHastraError(
-      "VAULT_UNREADABLE",
-      `The Solana RPC returned malformed account data for ${address}.`,
-      { cause: account.error }
-    );
-  }
-  return account.data;
-}
-
-export function decodeRpcAccounts(
-  values: readonly unknown[],
-  addresses: readonly string[]
-): (RpcAccount | null)[] {
-  return addresses.map((address, index) => decodeRpcAccount(values[index] ?? null, address));
-}
-
-/** `getMultipleAccounts` left undecoded, so each account is decoded where it is checked. */
-export async function getMultipleAccountWires(
-  runtime: HastraRuntime,
-  addresses: readonly string[],
-  code: SdpHastraErrorCode
-): Promise<unknown[]> {
-  const { value } = await rpcRequest(
-    runtime,
-    "getMultipleAccounts",
-    [addresses, { encoding: "base64", commitment: "confirmed" }],
-    z.object({ value: z.array(z.unknown()).length(addresses.length) }),
-    code,
-    "reading Hastra accounts"
-  );
-  return value;
-}
-
+/** The accounts at `addresses`, in that order. Null where an address has none. */
 export async function getMultipleAccounts(
   runtime: HastraRuntime,
   addresses: readonly string[],
   code: SdpHastraErrorCode
 ): Promise<(RpcAccount | null)[]> {
-  return decodeRpcAccounts(await getMultipleAccountWires(runtime, addresses, code), addresses);
+  const { value } = await rpcRequest(
+    runtime,
+    "getMultipleAccounts",
+    [addresses, { encoding: "base64", commitment: "confirmed" }],
+    z.object({ value: z.array(rpcAccountSchema.nullable()).length(addresses.length) }),
+    code,
+    "reading Hastra accounts"
+  );
+  return value;
 }
 
 export async function getAccount(
@@ -128,7 +95,7 @@ export async function getAccount(
     runtime,
     "getAccountInfo",
     [address, { encoding: "base64", commitment }],
-    z.object({ value: rpcAccountSchema }),
+    z.object({ value: rpcAccountSchema.nullable() }),
     code,
     `reading account ${address}`
   );

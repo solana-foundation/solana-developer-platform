@@ -15,6 +15,7 @@ import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { type Address, address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { deriveHastraAddresses } from "./addresses";
 import { HastraVaultDirectClient } from "./client";
 import {
@@ -1708,14 +1709,15 @@ describe("Hastra RPC budget", () => {
     });
   }
 
-  /** Answers `method` with `result`, and every other method as stubbed. */
-  function answerMethod(method: string, result: unknown): void {
+  /** Answers `method` with `answer`, and every other method as stubbed. */
+  function answerMethod(method: string, answer: () => Response): void {
     const stub = vi.mocked(globalThis.fetch);
     const healthy = stub.getMockImplementation();
     if (!healthy) throw new Error("test premise: stubRpc installs the stub first");
+    const requestSchema = z.object({ method: z.string() });
     stub.mockImplementation(async (url, init) => {
-      const request = JSON.parse(String(init?.body)) as { method: string };
-      return request.method === method ? Response.json({ result }) : healthy(url, init);
+      const request = requestSchema.parse(JSON.parse(String(init?.body)));
+      return request.method === method ? answer() : healthy(url, init);
     });
   }
 
@@ -2020,12 +2022,18 @@ describe("Hastra RPC budget", () => {
     }
   });
 
-  it("reads malformed account data as unreadable, not as a changed program", async () => {
-    const malformed = identity(fixtureState()).map(() => ({ data: "" }));
+  it.each([
+    { sent: "half an account", account: { data: ["", "base64"] } },
+    {
+      sent: "another encoding",
+      account: { data: ["", "base58"], executable: false, owner: OWNER },
+    },
+  ])("reads $sent as unreadable, not as a changed program", async ({ account }) => {
+    const malformed = identity(fixtureState()).map(() => account);
     vi.stubGlobal("fetch", async () => Response.json({ result: { value: malformed } }));
     await expect(makeClient().getParRedemptionOptions(CTX, reference)).rejects.toMatchObject({
       code: "VAULT_UNREADABLE",
-      message: `The Solana RPC returned malformed account data for ${DEPLOYMENT.vaultMintProgramAddress}.`,
+      message: unreadable,
     });
   });
 
@@ -2048,7 +2056,7 @@ describe("Hastra RPC budget", () => {
       makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
     ).resolves.toBeDefined();
     resetHastraReadCaches();
-    answerMethod(method, result);
+    answerMethod(method, () => Response.json({ result }));
     await expect(
       makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
     ).rejects.toMatchObject({

@@ -17,7 +17,7 @@ import {
 } from "./constants";
 import { SdpHastraError } from "./errors";
 import type { RpcAccount } from "./rpc";
-import { decodeRpcAccounts, getMultipleAccountWires, namedVaults } from "./rpc";
+import { getMultipleAccounts, namedVaults } from "./rpc";
 import type { HastraRuntime } from "./types";
 
 function requiredAccount(account: RpcAccount | null, address: string): RpcAccount {
@@ -304,8 +304,7 @@ export async function loadHastraState(
 /**
  * The validated live state in one request when the configs still name the
  * remembered vaults, else two. `extra`, the operation's own accounts, rides
- * the first request (so they fail as `VAULT_UNREADABLE` with it) and comes back
- * undecoded, for the operation to decode where it reads it.
+ * the first request, so it fails as `VAULT_UNREADABLE` with it.
  */
 export async function readHastraState(
   runtime: HastraRuntime,
@@ -313,7 +312,7 @@ export async function readHastraState(
   extra: readonly string[] = [],
   /** Already-derived addresses; with them the identity read is sent before this yields. */
   derived?: HastraAddresses
-): Promise<{ state: HastraState; extra: unknown[] }> {
+): Promise<{ state: HastraState; extra: (RpcAccount | null)[] }> {
   const { deployment } = config;
   const addresses = derived ?? (await deriveHastraAddresses(deployment));
   const firstAddresses = [
@@ -329,12 +328,11 @@ export async function readHastraState(
     deployment.primeMint,
   ] as const;
   const remembered = namedVaults.get(config.cluster) ?? [];
-  const values = await getMultipleAccountWires(
+  const first = await getMultipleAccounts(
     runtime,
     [...firstAddresses, ...remembered, ...extra],
     "VAULT_UNREADABLE"
   );
-  const first = decodeRpcAccounts(values, firstAddresses);
   const [mintProgram, stakeProgram] = first;
   if (
     !mintProgram?.executable ||
@@ -451,18 +449,15 @@ export async function readHastraState(
     mintConfig.redeemVault,
     stakeVaultConfig.vaultTokenAccount,
   ] as const;
-  const held = new Map<string, unknown>(
-    remembered.map((address, index) => [address, values[firstAddresses.length + index] ?? null])
+  const held = new Map<string, RpcAccount | null>(
+    remembered.map((address, index) => [address, first[firstAddresses.length + index] ?? null])
   );
   const unread = vaultAddresses.filter((address) => !held.has(address));
   if (unread.length > 0) {
-    const reread = await getMultipleAccountWires(runtime, unread, "VAULT_UNREADABLE");
+    const reread = await getMultipleAccounts(runtime, unread, "VAULT_UNREADABLE");
     for (const [index, address] of unread.entries()) held.set(address, reread[index] ?? null);
   }
-  const vaultAccounts = decodeRpcAccounts(
-    vaultAddresses.map((address) => held.get(address) ?? null),
-    vaultAddresses
-  );
+  const vaultAccounts = vaultAddresses.map((address) => held.get(address) ?? null);
   const depositVault = decodeTokenAccount(
     requiredAccount(vaultAccounts[0] ?? null, mintVaultConfig.address),
     "Hastra USDC deposit vault",
@@ -499,6 +494,6 @@ export async function readHastraState(
       redeemVaultFrozen: redeemVault.frozen,
       stakeVaultFrozen: stakeVault.frozen,
     },
-    extra: values.slice(firstAddresses.length + remembered.length),
+    extra: first.slice(firstAddresses.length + remembered.length),
   };
 }
