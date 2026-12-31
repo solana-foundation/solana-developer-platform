@@ -3204,6 +3204,35 @@ describe("Earn queued withdrawal repository", () => {
     expect(retried.map(({ id }) => id)).toContain(created.request.id);
   });
 
+  it("claims a request due a moment after the minute tick, once, for two minutes", async () => {
+    const { action, request } = await createRequest();
+    await repository.advanceAction({
+      actionId: action.id,
+      organizationId: ORG,
+      toStatus: "submitted",
+    });
+    const claim = () => repository.claimOpenRequests({ environment: "sandbox", limit: 1 });
+    const claimDueIn = async (wait: string) => {
+      await getDb(env).execute(
+        `UPDATE earn_vault_withdrawal_requests
+            SET next_check_at = sdp_format_timestamp(now() + ?::interval) WHERE id = ?`,
+        [wait, request.id]
+      );
+      return claim();
+    };
+    expect(await claimDueIn("30 seconds")).toEqual([]);
+    expect((await claimDueIn("1 second")).map(({ id }) => id)).toEqual([request.id]);
+    expect(await claim()).toEqual([]);
+    expect(
+      await getDb(env).queryOne(
+        `SELECT sdp_try_parse_timestamp(next_check_at) - now()
+                  BETWEEN interval '115 seconds' AND interval '120 seconds' AS held
+           FROM earn_vault_withdrawal_requests WHERE id = ?`,
+        [request.id]
+      )
+    ).toEqual({ held: true });
+  });
+
   it("preserves the claim lease when a nonterminal advance omits the next check", async () => {
     const created = await createRequest();
     await repository.advanceAction({

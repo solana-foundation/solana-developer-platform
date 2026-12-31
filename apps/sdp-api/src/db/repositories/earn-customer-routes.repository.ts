@@ -9,6 +9,7 @@ import { EARN_PROVIDERS, type EarnProviderId } from "@sdp/types/provider-access"
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import type { EarnPositionRow } from "./earn-movements.repository";
+import { EARN_MINUTE_CHECK_DUE_BY_SQL } from "./earn-observation-claims";
 import { earnOrganizationIdsSql } from "./earn-organizations";
 import { earnTitleListReadSql } from "./earn-title-overrides";
 import type { EarnWalletTransactionRow } from "./earn-wallet-transactions.repository";
@@ -111,7 +112,8 @@ export function claimCustomerRoutes(
           SELECT r.build_id FROM earn_customer_routes r
             JOIN projects p ON p.id = r.project_id AND p.organization_id = r.organization_id
                            AND p.environment = r.environment
-           WHERE r.environment = ? AND (r.next_check_at IS NULL OR r.next_check_at <= now())
+           WHERE r.environment = ?
+             AND (r.next_check_at IS NULL OR r.next_check_at <= ${EARN_MINUTE_CHECK_DUE_BY_SQL})
              AND r.status IN (${sqlLiteralList(EARN_OPEN_CUSTOMER_ROUTE_STATUSES)})
              AND r.provider IN (${sqlLiteralList(EARN_PROVIDERS)})
              AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})

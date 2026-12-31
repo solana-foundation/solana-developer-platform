@@ -63,6 +63,10 @@ Scheduling writes must not change public `updated_at`.
 Fast scans exclude NULL due hints: retire obsolete hints in bounded
 pages without changing financial status, and leave legacy or parked NULL hints
 to minute recovery.
+A claim that runs on the minute cron compares its due time with
+`EARN_MINUTE_CHECK_DUE_BY_SQL`, never `now()`: a next check timed from the last
+claim falls just after the tick meant for it. A sweep that claims one row at a
+time also stops after `EARN_MINUTE_SWEEP_BUDGET_MS`, so it checks no row twice.
 
 `earn_customer_routes` stores only which wallet and instrument to observe for
 Customers. Register a watch in the operation write after admission, never on a

@@ -154,6 +154,45 @@ describe("Earn observation wakeups", () => {
     expect(read).toHaveBeenCalledTimes(5);
   });
 
+  it("keeps the 250ms cadence through wakes that arrive between checks", async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    let dueAt = startedAt;
+    const passes: { atMs: number; scanned: number }[] = [];
+    vi.spyOn(observation, "observeEarnTransactions").mockImplementation(async () => {
+      const scanned = Date.now() < dueAt ? 0 : 1;
+      if (scanned === 1) dueAt = Date.now() + 250;
+      passes.push({ atMs: Date.now() - startedAt, scanned });
+      return { scanned, saturated: false };
+    });
+    const worker = start();
+    worker.wake("sandbox");
+    for (let wake = 0; wake < 5; wake++) {
+      await vi.advanceTimersByTimeAsync(2_100);
+      worker.wake("sandbox");
+    }
+    // Every pass finds the row due: a wake adds none that find nothing.
+    expect(passes).toEqual(
+      Array.from({ length: 43 }, (_, check) => ({ atMs: check * 250, scanned: 1 }))
+    );
+  });
+
+  it("answers a wake at once while waiting out a failed pass", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(cronEvents, "logCronRun").mockImplementation(() => {});
+    const read = vi
+      .spyOn(observation, "observeEarnTransactions")
+      .mockRejectedValueOnce(new Error("RPC unavailable"))
+      .mockResolvedValue({ scanned: 0, saturated: false });
+    const worker = start();
+    worker.wake("sandbox");
+    await vi.advanceTimersByTimeAsync(500);
+    worker.wake("sandbox");
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("reports observation failures and retries without treating the wake as successful work", async () => {
     vi.useFakeTimers();
     const error = new Error("RPC unavailable");

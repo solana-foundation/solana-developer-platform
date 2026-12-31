@@ -4,9 +4,13 @@ import type { BackgroundRunner } from "@/runtime/background";
 import { startEarnWorkerTelemetry } from "./earn-worker-telemetry";
 import type { observeEarnTransactions } from "./observe-earn-transactions";
 
+/** How soon rows still in flight are due again. */
+const CHECK_INTERVAL_MS = 250;
+
 interface EnvironmentLane {
   tasks: Set<Promise<void>>;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** The pass this lane scheduled for itself. */
+  next: { timer: ReturnType<typeof setTimeout>; delayMs: number } | null;
   notified: boolean;
   saturatedRetry: boolean;
 }
@@ -20,7 +24,7 @@ export function startEarnTransactionObserver(
   const lanes = new Map<SdpEnvironment, EnvironmentLane>(
     environments.map((environment) => [
       environment,
-      { tasks: new Set(), timer: null, notified: false, saturatedRetry: false },
+      { tasks: new Set(), next: null, notified: false, saturatedRetry: false },
     ])
   );
   let stopped = false;
@@ -31,9 +35,12 @@ export function startEarnTransactionObserver(
   function wake(environment: SdpEnvironment): void {
     const lane = lanes.get(environment);
     if (stopped || bg.draining || lane === undefined) return;
-    if (lane.timer !== null) {
-      clearTimeout(lane.timer);
-      lane.timer = null;
+    if (lane.next !== null) {
+      // The lane's own next check answers this wake too. Taking its place would find nothing due
+      // yet, and a pass that finds nothing schedules no other. Only a failure's wait is cut short.
+      if (lane.next.delayMs <= CHECK_INTERVAL_MS) return;
+      clearTimeout(lane.next.timer);
+      lane.next = null;
     }
     if (lane.tasks.size >= 2) {
       lane.notified = true;
@@ -48,11 +55,11 @@ export function startEarnTransactionObserver(
         telemetry.completed(environment);
         if (result.scanned > 0 || result.saturated) {
           lane.saturatedRetry = result.saturated;
-          delay = result.saturated ? 0 : 250;
+          delay = result.saturated ? 0 : CHECK_INTERVAL_MS;
         } else if (lane.saturatedRetry) {
           // A drained page can be empty only because its pending rows are due in 250ms.
           lane.saturatedRetry = false;
-          delay = 250;
+          delay = CHECK_INTERVAL_MS;
         }
       } catch (error) {
         telemetry.failed(environment);
@@ -71,9 +78,13 @@ export function startEarnTransactionObserver(
       lane.tasks.delete(task);
       const nextDelay = lane.notified ? 0 : delay;
       if (!stopped && !bg.draining && nextDelay !== null) {
-        if (lane.timer !== null) clearTimeout(lane.timer);
-        lane.timer = setTimeout(() => wake(environment), nextDelay);
-        lane.timer.unref();
+        if (lane.next !== null) clearTimeout(lane.next.timer);
+        const timer = setTimeout(() => {
+          lane.next = null;
+          wake(environment);
+        }, nextDelay);
+        timer.unref();
+        lane.next = { timer, delayMs: nextDelay };
       }
     });
     lane.tasks.add(task);
@@ -85,7 +96,7 @@ export function startEarnTransactionObserver(
     async stop() {
       stopped = true;
       telemetry.stop();
-      for (const lane of lanes.values()) if (lane.timer !== null) clearTimeout(lane.timer);
+      for (const lane of lanes.values()) if (lane.next !== null) clearTimeout(lane.next.timer);
       await Promise.all([...lanes.values()].flatMap((lane) => [...lane.tasks]));
     },
   };

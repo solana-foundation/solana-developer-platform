@@ -27,6 +27,7 @@ import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
 import { address, type Signature, signature as transactionSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
+  EARN_MINUTE_SWEEP_BUDGET_MS,
   EARN_RECOVERY_LEASE_SECONDS,
   earnObservationDelay,
   releaseEarnObservation,
@@ -505,7 +506,8 @@ async function reconcileClaimedActions(
  *
  * Pre-claiming the whole tick lets a fixed lease expire while later rows wait
  * in memory behind action and provider work. One-at-a-time claims keep the
- * lease attached to active work while the max count still bounds each tick.
+ * lease attached to active work while the max count and the sweep budget still
+ * bound each tick.
  */
 export async function visitOpenRequestsJustInTime(
   ledger: Pick<QueueLedger, "claimOpenRequests">,
@@ -513,8 +515,9 @@ export async function visitOpenRequestsJustInTime(
   visit: (request: EarnVaultWithdrawalRequestRow) => Promise<void>
 ): Promise<number> {
   const { environment } = currentClusterScope();
+  const stopAtMs = Date.now() + EARN_MINUTE_SWEEP_BUDGET_MS;
   let claimed = 0;
-  while (claimed < maxRequests) {
+  while (claimed < maxRequests && Date.now() < stopAtMs) {
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- claiming immediately before serial provider work keeps the durable lease fresh.
     const [request] = await ledger.claimOpenRequests({ environment, limit: 1 });
     if (!request) break;

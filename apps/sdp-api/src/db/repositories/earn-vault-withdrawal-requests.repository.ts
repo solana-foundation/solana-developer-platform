@@ -49,6 +49,7 @@ import { AppError, conflict } from "@/lib/errors";
 import { withdrawalNotCancellable } from "@/services/earn/vault-refusals";
 import {
   claimSelectedEarnObservations,
+  EARN_MINUTE_CHECK_DUE_BY_SQL,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
@@ -2045,7 +2046,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
               WHERE request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
                 AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
                 AND request.environment = ?
-                AND COALESCE(request.next_check_at, request.updated_at) <= sdp_iso_now()
+                AND COALESCE(request.next_check_at, request.updated_at)
+                  <= sdp_format_timestamp(${EARN_MINUTE_CHECK_DUE_BY_SQL})
                 AND EXISTS (
                   SELECT 1 FROM earn_vault_withdrawal_request_actions action
                    WHERE action.withdrawal_request_id = request.id

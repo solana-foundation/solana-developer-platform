@@ -786,6 +786,27 @@ describe("queued withdrawal reconciliation", () => {
     ]);
   });
 
+  it("stops claiming after 45 seconds, before a request it checked first is due again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const startedAt = Date.now();
+    const claimedAtMs: number[] = [];
+    const claimOpenRequests = async () => {
+      claimedAtMs.push(Date.now() - startedAt);
+      return [request()];
+    };
+
+    await inSandboxScope(() =>
+      visitOpenRequestsJustInTime({ claimOpenRequests }, 128, async () => {
+        vi.advanceTimersByTime(10_000);
+      })
+    );
+
+    expect(claimedAtMs).toEqual([0, 10_000, 20_000, 30_000, 40_000]);
+  });
+
   function offlineVeda() {
     const unexpected = async (): Promise<never> => {
       throw new Error("Receipt decoding must stay offline");

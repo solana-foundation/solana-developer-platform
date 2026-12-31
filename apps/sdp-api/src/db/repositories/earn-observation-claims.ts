@@ -24,6 +24,19 @@ export const EARN_RECOVERY_LEASE_SECONDS = 60;
 export const EARN_FAST_OBSERVATION_LEASE_SECONDS = 10;
 /** Shared transport failures retry without retiring otherwise healthy rows. */
 export const EARN_OBSERVATION_RETRY_MS = 5_000;
+/**
+ * The latest due time a minute lane may claim. A next check is timed from the claim or the read,
+ * a few milliseconds after the tick that ran it, so a claim that waits for the exact time misses
+ * the next tick and visits the row every second minute. Claiming five seconds early changes no
+ * stored time, and every interval and lease in these lanes is a minute or more.
+ */
+export const EARN_MINUTE_CHECK_DUE_BY_SQL = "now() + interval '5 seconds'";
+/**
+ * How long a sweep that claims one row at a time keeps claiming, under the minute between ticks.
+ * The first row it checked can be claimed again after 55 seconds, so without this a slow provider
+ * has one sweep check the same rows again and again while the ticks behind it are skipped.
+ */
+export const EARN_MINUTE_SWEEP_BUDGET_MS = 45_000;
 /** A provider order whose source is final and whose delivery SDP still waits for. */
 export const EARN_OPEN_PROVIDER_ORDER_SQL = `execution_model = 'vault_direct'
   AND status = 'confirmed' AND chain_finalized_at IS NOT NULL

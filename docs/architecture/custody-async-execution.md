@@ -267,7 +267,7 @@ wallet/vault position for this hold. Proven on-chain failures stop suppressing t
 Position fee-sponsorship projections follow the same custody capability as the fee
 waist: a Fireblocks vault pays its own SOL fees even on an eligible strategy.
 
-The worker re-reads open work about every two seconds for the first two minutes.
+The worker re-reads open work about every four seconds for the first two minutes.
 Unchanged provider approval waits then back off from 15 to 60 seconds. Other
 unchanged waits back off to 300 seconds. Worker availability, backlog and
 provider responses also affect latency. Open work past its deadline emits
