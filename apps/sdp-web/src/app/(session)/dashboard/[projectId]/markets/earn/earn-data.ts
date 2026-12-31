@@ -106,20 +106,26 @@ function latestSettlementMs(
 }
 
 /**
- * Aim the next one or two live polls just past the ledger margin. The
- * API alone decides when the balance and principal are safe to compare.
+ * How long until the next poll: 15 s for each page of positions, since the API counts every page
+ * against the person's minute. After a settlement the next one or two polls aim just past the
+ * ledger margin. The API alone decides when the balance and principal are safe to compare.
+ *
+ * @param read - The newest read; undefined before the first one lands.
+ * @returns The wait in milliseconds.
  */
 export function earnVaultPositionsRefreshInterval(
   read: EarnVaultPositionsRead | undefined
 ): number {
-  if (read?.positions.length === 0) return IDLE_REFRESH_MS;
-  if (read?.lastSettledAtMs === undefined) return LIVE_FEED_REFRESH_MS;
+  if (read === undefined) return LIVE_FEED_REFRESH_MS;
+  if (read.positions.length === 0) return IDLE_REFRESH_MS;
+  const live = LIVE_FEED_REFRESH_MS * Math.ceil(read.positions.length / EARN_PAGE_SIZE);
+  if (read.lastSettledAtMs === undefined) return live;
   const remaining = read.lastSettledAtMs + LIVE_READ_LEDGER_MARGIN_MS - read.landedAt;
-  if (remaining <= 0 || remaining > LIVE_READ_LEDGER_MARGIN_MS) return LIVE_FEED_REFRESH_MS;
+  if (remaining <= 0 || remaining > LIVE_READ_LEDGER_MARGIN_MS) return live;
   // Leave a second for clock skew without delaying a regular poll.
-  const polls = Math.ceil(remaining / LIVE_FEED_REFRESH_MS);
+  const polls = Math.ceil(remaining / live);
   const interval = Math.ceil((remaining + 1_000) / polls);
-  return Math.min(LIVE_FEED_REFRESH_MS, Math.max(MIN_EARNINGS_REFRESH_MS, interval));
+  return Math.min(live, Math.max(MIN_EARNINGS_REFRESH_MS, interval));
 }
 
 /**
@@ -817,18 +823,13 @@ export function useEarnVaultPositions(operations?: readonly Operation[], feedUna
     if (needsRefresh) void mutate();
   }, [needsRefresh, mutate]);
   const newest = overlappingRead ?? data;
-  const [history, setHistory] = useState<readonly EarnVaultPositionsRead[]>([]);
   useEffect(() => {
-    if (newest) {
-      if (latest.current === undefined) latest.current = newest;
-      setHistory((current) => appendVaultPositionsRead(current, newest));
-    }
+    latest.current ??= newest;
   }, [newest]);
-  // The history state lands one render late; fold the newest read in directly.
-  const reads = useMemo(
-    () => (newest ? appendVaultPositionsRead(history, newest) : history),
-    [newest, history]
-  );
+  const [history, setHistory] = useState<readonly EarnVaultPositionsRead[]>([]);
+  // Folded in while rendering, so a read draws the page once.
+  const reads = newest ? appendVaultPositionsRead(history, newest) : history;
+  if (reads !== history) setHistory(reads);
   const refresh = useCallback(
     (movementIds?: readonly string[], positionIds?: ReadonlyMap<string, string>) => {
       if (movementIds && positionIds && movementIds.length > 0) {

@@ -96,11 +96,12 @@ export function receiptDepositMintsFromStrategies(
 function useReceiptStrategies(): readonly EarnCoreStrategy[] | undefined {
   const projectId = useEarnOpenProjectId();
   const key = projectId ? earnQueryKeys.strategies({ cluster: "environment-default" }) : null;
-  // The options match `useEarnStrategies` and leave dedupe at the dashboard default: a longer
-  // window on this shared key would swallow the holdings shelf's five-minute refresh when this
-  // hook mounts first.
+  // A name or a mark keeps the catalogue already read; the Earn pages that show the shelf refresh
+  // it. Dedupe stays at the dashboard default: a longer window on this shared key would swallow
+  // the holdings shelf's five-minute refresh when this hook mounts first.
   const { data } = useSWR(key, () => fetchEarnStrategies(), {
     keepPreviousData: true,
+    revalidateIfStale: false,
     revalidateOnFocus: false,
   });
   // `keepPreviousData` would keep the last catalogue after Earn turns off; drop it with the key.
@@ -326,11 +327,42 @@ export function withWalletReceiptTokenNames(
   return names;
 }
 
-// SWR keeps plain data: its comparison hashes a `Map` as empty, so a read that returned new
-// holdings in one would compare equal to the old and never reach the page.
-async function readWalletPositions(custodyWalletId: string) {
-  // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
-  return readPositions("Earn wallet holdings", { walletId: custodyWalletId });
+/** Custody wallets asked for together, and the one read that answers them all. */
+interface WalletPositionsBatch {
+  walletIds: Set<string>;
+  positions: Promise<EarnCorePosition[]>;
+}
+
+let openBatch: WalletPositionsBatch | undefined;
+
+function openWalletPositionsBatch(): WalletPositionsBatch {
+  const walletIds = new Set<string>();
+  const read = async () => {
+    // A task, not a microtask: back on the page, SWR asks for each card in a callback of its own.
+    await new Promise((resolve) => setTimeout(resolve));
+    openBatch = undefined;
+    if (walletIds.size > 1) return readProjectWalletPositions();
+    const [walletId] = walletIds;
+    // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
+    return readPositions("Earn wallet holdings", { walletId });
+  };
+  return { walletIds, positions: read() };
+}
+
+/**
+ * One custody wallet's positions. Every card on Wallets asks for its own, and the API counts each
+ * request against the person's positions quota, so wallets asked for together share one read.
+ *
+ * It answers with plain data: SWR's comparison hashes a `Map` as empty, so a read that returned
+ * new holdings in one would compare equal to the old and never reach the page.
+ */
+async function readWalletPositions(custodyWalletId: string): Promise<EarnCorePosition[]> {
+  openBatch ??= openWalletPositionsBatch();
+  openBatch.walletIds.add(custodyWalletId);
+  const positions = await openBatch.positions;
+  return positions.filter(
+    ({ source }) => "walletId" in source && source.walletId === custodyWalletId
+  );
 }
 
 /** Every position the project's custody wallets hold. */

@@ -2,9 +2,10 @@
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useEarnVaultPositions } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { useEarnFundingWallets } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
+import { useFailedReadRetry } from "@/lib/use-failed-read-retry";
 import {
   displayedVaultBalance,
   hasUnconfirmedVaultMovement,
@@ -18,11 +19,6 @@ type SubmissionTarget = Pick<
   "provider" | "providerReference" | "custodyWalletId"
 >;
 export type HoldingsPositionBalance = ReturnType<typeof displayedVaultBalance>;
-
-/** Delay before retrying after the given number of consecutive failed refreshes. */
-export function holdingsRefreshRetryDelay(failures: number): number {
-  return Math.min(5_000 * 2 ** Math.max(failures - 1, 0), 60_000);
-}
 
 /**
  * One coordinator for submission, confirmation, and both sides of a balance refresh.
@@ -55,7 +51,6 @@ export function useHoldingsBalances(
     () => new Set()
   );
   const generation = useRef(0);
-  const failures = useRef(0);
   const requested = useRef(new Set<string>());
   const latestRead = vaults.reads.at(-1);
   const operationRefresh = useRef<Promise<void> | undefined>(undefined);
@@ -164,7 +159,6 @@ export function useHoldingsBalances(
         ]);
         if (current === generation.current) {
           const failed = results.some((result) => result.status === "rejected");
-          failures.current = failed ? failures.current + 1 : 0;
           setRefreshError(
             failed ? new Error("Holdings balances could not be refreshed") : undefined
           );
@@ -208,25 +202,7 @@ export function useHoldingsBalances(
     void refresh(confirmed.map(({ movement }) => movement.movementId));
   }, [activities, refresh]);
 
-  const retry = useEffectEvent(() => void refresh());
-  useEffect(() => {
-    if (!refreshError) return;
-    let due = false;
-    const run = () => {
-      if (!due || document.hidden) return;
-      due = false;
-      retry();
-    };
-    const timer = setTimeout(() => {
-      due = true;
-      run();
-    }, holdingsRefreshRetryDelay(failures.current));
-    document.addEventListener("visibilitychange", run);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", run);
-    };
-  }, [refreshError]);
+  useFailedReadRetry(refreshError, refresh);
 
   const balanceOf = useCallback(
     (position: EarnVaultPosition): HoldingsPositionBalance => {

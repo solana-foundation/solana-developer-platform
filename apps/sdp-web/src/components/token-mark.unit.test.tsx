@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { testEarnStrategy } from "@/test/earn-strategies";
@@ -29,6 +29,16 @@ function serveDiscovery() {
 }
 
 describe("TokenMark", () => {
+  it("draws a well-known token without reading Earn's strategies", async () => {
+    const discovery = serveDiscovery();
+    const { container } = render(<TokenMark mint={USDC} symbol="USDC" />, {
+      wrapper: FreshSWRCache,
+    });
+    expect(container.querySelector("img")?.getAttribute("src")).toContain("/token-logos/usdc.svg");
+    await act(async () => {});
+    expect(discovery).not.toHaveBeenCalled();
+  });
+
   it("wears an Earn receipt token's deposit token, over the receipt's own image", async () => {
     serveDiscovery();
     const { container } = render(

@@ -44,6 +44,7 @@ function renderBalance(cached: [string, State<unknown, unknown>][]): string {
           walletId={WALLET_ID}
           custodyWalletId="cwlt_test"
           initialBalances={[usdcBalance(1)]}
+          align="left"
         />
       </SWRConfig>
     </EnglishI18n>
@@ -91,6 +92,7 @@ describe("WalletCardBalanceValue", () => {
             walletId={WALLET_ID}
             custodyWalletId="cwlt_test"
             initialBalances={[usdcBalance(1)]}
+            align="left"
           />
         </FreshSWRCache>
       </EnglishI18n>
@@ -116,6 +118,7 @@ describe("WalletCardBalanceValue", () => {
             walletId={WALLET_ID}
             custodyWalletId="cwlt_test"
             initialBalances={undefined}
+            align="left"
           />
         </FreshSWRCache>
       </EnglishI18n>

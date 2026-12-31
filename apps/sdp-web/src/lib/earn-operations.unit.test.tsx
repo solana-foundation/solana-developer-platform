@@ -10,7 +10,9 @@ import {
   testPendingWithdrawal,
   testWithdrawalBeingCancelled,
 } from "@/test/earn-operations";
+import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
+import { EARN_OPERATION_WATCH_WINDOW_MS } from "./earn-operation-observer";
 import {
   type EarnOperationsFeed,
   observeInEarnFeed,
@@ -19,6 +21,7 @@ import {
   useEarnOperations,
   useLatestEarnMovementHistory,
 } from "./earn-operations";
+import { resetProjectChangesForTests } from "./project-changes";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("./dashboard-fetch", () => ({ dashboardRequest: transport }));
@@ -807,6 +810,78 @@ it("reports a shared observation after its original dialog has closed", async ()
   });
   expect(remaining).toHaveBeenCalledExactlyOnceWith(completed);
   expect(first).not.toHaveBeenCalled();
+});
+
+/** The feed's reads so far; each also asks for its history page. */
+function feedReads(): number {
+  return transport.mock.calls.filter(([path]) => path.includes("status=active")).length;
+}
+
+it("keeps the feed going through a long outage under a toast that outlived the page it came from", async () => {
+  vi.useFakeTimers();
+  let up = true;
+  transport.mockImplementation(async () =>
+    up ? page([queued]) : new Response(null, { status: 503 })
+  );
+  const cache = new Map();
+  const view = (path: string) => (
+    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>
+      <OperationObserver onUpdated={vi.fn()} foreground />
+      <FeedOwner key={path} />
+    </SWRConfig>
+  );
+  const pass = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1)
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+  };
+  const rendered = render(view("strategies"));
+  await pass(20);
+  // The new page's reader subscribes after the toast's, which SWR now sends every retry to.
+  rendered.rerender(view("movements"));
+  up = false;
+  // Past the toast's own watch of the operation, whose answers would clear the feed's error.
+  await pass(EARN_OPERATION_WATCH_WINDOW_MS / 1_000 + 30);
+  up = true;
+  await pass(60);
+  expect(cache.get(earnQueryKeys.operations())?.error).toBeUndefined();
+  const recovered = feedReads();
+  await pass(30);
+  expect(feedReads()).toBe(recovered + 2);
+});
+
+it("reads the feed once after a reconnect, however many readers it has", async () => {
+  setWindowPathname("/dashboard/prj_abc/markets/earn");
+  let resync: (() => void) | undefined;
+  const changes = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const message = new TextEncoder().encode("event: resync\ndata: {}\n\n");
+      resync = () => controller.enqueue(message);
+    },
+  });
+  transport.mockImplementation(async (path: string) =>
+    path === "/api/dashboard/changes" ? new Response(changes) : page([queued])
+  );
+  const cache = new Map();
+  try {
+    render(
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>
+        <FeedOwner />
+        <FeedOwner />
+        <FeedOwner />
+      </SWRConfig>
+    );
+    const answered = () =>
+      waitFor(() => expect(cache.get(earnQueryKeys.operations())?.isValidating).toBe(false));
+    await answered();
+    expect(feedReads()).toBe(1);
+    resync?.();
+    await waitFor(() => expect(feedReads()).toBe(2));
+    await answered();
+    expect(feedReads()).toBe(2);
+  } finally {
+    resetProjectChangesForTests();
+    restoreWindowLocation();
+  }
 });
 
 it("never lets a stale same-version detail cache reopen a terminal parent observation", async () => {

@@ -5,8 +5,9 @@ import type {
   EarnCustodyPosition,
   EarnVaultPositionsRead,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { failedReadRetryDelay } from "@/lib/use-failed-read-retry";
 import type { VaultActivity } from "./holdings-vault-balance";
-import { holdingsRefreshRetryDelay, useHoldingsBalances } from "./use-holdings-balances";
+import { useHoldingsBalances } from "./use-holdings-balances";
 
 interface BalancesMocks {
   reads: EarnVaultPositionsRead[];
@@ -366,7 +367,7 @@ it("retains an unpaired holding after its movement leaves visible activity", asy
   expect(mocks.refreshPositions.mock.lastCall?.[0]).toContain("movement");
   mocks.refreshWallets.mockResolvedValue([]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(holdingsRefreshRetryDelay(2));
+    await vi.advanceTimersByTimeAsync(failedReadRetryDelay(2));
   });
   expect(mocks.refreshWallets).toHaveBeenLastCalledWith(101, ["wallet", "other-wallet"]);
   expect(result.current.balanceOf(position)).toEqual({ value: "10", syncing: false });
@@ -425,7 +426,7 @@ it("recovers more than 100 outstanding pairs through bounded HTTP reads", async 
   expect(mocks.refreshPositions.mock.lastCall?.[0]).toHaveLength(120);
   mocks.refreshWallets.mockResolvedValue([]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(holdingsRefreshRetryDelay(120));
+    await vi.advanceTimersByTimeAsync(failedReadRetryDelay(120));
   });
   expect(batchSizes.every((count) => count <= 100)).toBe(true);
   expect(batchSizes.slice(-2)).toEqual([100, 20]);

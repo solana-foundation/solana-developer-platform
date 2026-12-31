@@ -150,8 +150,7 @@ export function useHomeBalances(
   readAtMs: number | null
 ): HomeBalances & { stale: boolean } {
   // A failed read answers with the last read that landed for this key (or none), marked stale,
-  // straight from SWR's cache, so SWR caches no error: an error would stop its interval reads, and
-  // retries would each run on their own timer.
+  // straight from SWR's cache, so SWR caches no error and the interval reads go on.
   const { cache } = useSWRConfig();
   const key = readAtMs === null ? null : homeQueryKeys.balances({ readAtMs });
   const { data } = useSWR(

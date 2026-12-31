@@ -95,9 +95,6 @@ export function useEarnDepositEligibility(
       // Keep available edits visible without polling over prepared terms.
       isPaused: () => reviewing,
       refreshInterval: EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS,
-      // SWR skips interval polls after an error. Keep its exponential backoff
-      // active so an open picker can recover without a focus event.
-      errorRetryCount: Infinity,
     }
   );
   const failed = Boolean(error);

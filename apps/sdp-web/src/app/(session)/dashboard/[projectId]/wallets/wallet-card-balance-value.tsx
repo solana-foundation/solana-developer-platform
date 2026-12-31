@@ -1,9 +1,11 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { cn } from "@sdp/ui/cn";
 import { useMemo } from "react";
 import useSWR from "swr";
 import { resolveTotalBalance } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { UnpricedHoldingsHint } from "@/app/(session)/dashboard/[projectId]/payments/unpriced-holdings-hint";
 import { UsdTotal } from "@/components/usd-count-up";
 import { useTranslations } from "@/i18n/provider";
 import { marketQuotes, useWalletValuedBalances } from "@/lib/earn-receipt-tokens";
@@ -21,6 +23,8 @@ interface WalletCardBalanceValueProps {
   custodyWalletId: string;
   /** The server's read; undefined when the page rendered without balances (a cold visit). */
   initialBalances: CustodyWalletTokenBalance[] | undefined;
+  /** The edge the total lines up on; its hint goes on the other. */
+  align: "left" | "right";
 }
 
 const NO_QUOTES: ReadonlyMap<string, number> = new Map();
@@ -120,25 +124,39 @@ function useWalletCardRead(
 /**
  * A wallet card's total, with its Earn receipt tokens valued as the wallet's own Overview values
  * them, so the cards add up to the Overview's total. It holds while that valuation reads, then
- * counts up whole.
+ * counts up whole, and says when it leaves a holding out, as after a refused Earn read.
  */
 export function WalletCardBalanceValue({
   walletId,
   custodyWalletId,
   initialBalances,
+  align,
 }: WalletCardBalanceValueProps) {
   const t = useTranslations();
   const { read, quotes, stale, firstReadPending } = useWalletCardRead(walletId, initialBalances);
   const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read, quotes);
+  const pending = valuing || firstReadPending;
 
   return (
-    <span className={`font-medium ${stale ? "text-muted" : "text-primary"}`}>
+    <span
+      className={cn("relative inline-block font-medium", stale ? "text-muted" : "text-primary")}
+    >
       <UsdTotal
         value={resolveTotalBalance(balances)}
-        pending={valuing || firstReadPending}
+        pending={pending}
         pendingLabel={t("Shared.SharedComponents.loading")}
       />
       {stale ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
+      {pending ? null : (
+        <UnpricedHoldingsHint
+          balances={balances}
+          // Out of the digits' way, and above the link that covers the whole card or row.
+          className={cn(
+            "absolute top-1/2 z-10 -translate-y-1/2",
+            align === "left" ? "left-full ml-1.5" : "right-full mr-1.5"
+          )}
+        />
+      )}
     </span>
   );
 }

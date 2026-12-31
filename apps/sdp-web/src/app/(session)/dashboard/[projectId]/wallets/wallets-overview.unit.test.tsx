@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import type { CustodyWalletSummary } from "@sdp/types/custody";
+import type { CustodyWalletSummary, CustodyWalletTokenBalance } from "@sdp/types/custody";
+import type { EarnCorePosition } from "@sdp/types/earn-core";
 import type { OrganizationRole } from "@sdp/types/roles";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
@@ -11,6 +12,7 @@ import { readWalletFavorites, walletFavoritesKey } from "@/lib/wallet-favorites"
 import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
+  dashboardErrorResponse,
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
@@ -196,6 +198,104 @@ describe("wallet cards", () => {
     const [, settlementRow, offRampRow] = screen.getAllByRole("row");
     expect(within(settlementRow).getByText("Transfers · Fireblocks")).not.toBeNull();
     expect(within(offRampRow).getByText("Root wallet · DFNS")).not.toBeNull();
+  });
+});
+
+describe("Earn holdings in the totals", () => {
+  const USDC = {
+    token: "USDC",
+    mint: "UsdcMint",
+    amount: "100000000",
+    uiAmount: "100",
+    decimals: 6,
+    usdPrice: 1,
+    usdValue: 100,
+  } satisfies CustodyWalletTokenBalance;
+  const SHARES = {
+    token: "Vault",
+    mint: "ShareMint",
+    amount: "50000000",
+    uiAmount: "50",
+    decimals: 6,
+  } satisfies CustodyWalletTokenBalance;
+  const WALLETS = [SETTLEMENT, OFF_RAMP].map((wallet) => ({
+    ...wallet,
+    balances: [USDC, SHARES],
+  }));
+  const LEFT_OUT = "Excludes 1 token with no price feed.";
+
+  function holding({ id }: CustodyWalletSummary) {
+    return {
+      id: `position-${id}`,
+      provider: "kamino",
+      providerReference: "vault",
+      label: "Steakhouse USDC",
+      tokenMint: "UsdcMint",
+      shareMint: "ShareMint",
+      createdAt: "2026-12-07T00:00:00.000Z",
+      closedAt: null,
+      feeSponsored: false,
+      shares: "50",
+      tokenValue: "55",
+      source: { walletId: id },
+      costBasisKnown: true,
+      costBasis: "50",
+      earned: "5",
+    } satisfies EarnCorePosition;
+  }
+
+  /** Answers each Earn positions read with `positions`; the wallets and the strategies are fine. */
+  function servePositions(positions: (query: URLSearchParams) => Response) {
+    fetchMock = stubDashboardFetch(({ path }) => {
+      const { pathname, searchParams } = new URL(path, "https://dashboard.test");
+      if (pathname === "/api/dashboard/markets/earn/positions") return positions(searchParams);
+      if (pathname === "/api/dashboard/wallets") {
+        return dashboardDataResponse(200, {
+          wallets: WALLETS.map(({ walletId, balances }) => ({ walletId, balances })),
+        });
+      }
+      return dashboardDataResponse(200, { strategies: [], total: 0, page: 1, pageSize: 100 });
+    });
+  }
+
+  const earnReads = () =>
+    sentDashboardRequests(fetchMock)
+      .map((request) => request.path)
+      .filter((path) => path.includes("/earn/positions"));
+
+  it("values every wallet from one read of the project", async () => {
+    servePositions((query) =>
+      dashboardDataResponse(200, {
+        positions: WALLETS.filter(({ id }) => [null, id].includes(query.get("walletId"))).map(
+          holding
+        ),
+        hasMore: false,
+        nextCursor: null,
+        coverage: "sdp_tracked_positions",
+      })
+    );
+    renderOverview({ wallets: WALLETS });
+    expect(await screen.findAllByText("$155.00")).toHaveLength(2);
+    expect(earnReads()).toEqual([
+      "/api/dashboard/markets/earn/positions?sourceType=wallet&limit=100",
+    ]);
+    expect(screen.queryByRole("button", { name: LEFT_OUT })).toBeNull();
+  });
+
+  it("says beside each card's total what it leaves out when Earn refuses the read", async () => {
+    servePositions(() => dashboardErrorResponse(429, "Too many requests"));
+    renderOverview({ wallets: WALLETS });
+    expect(await screen.findAllByRole("button", { name: LEFT_OUT })).toHaveLength(2);
+    expect(screen.getAllByText("$100.00")).toHaveLength(2);
+  });
+
+  it("says so in the list too", async () => {
+    servePositions(() => dashboardErrorResponse(429, "Too many requests"));
+    openOverview("?view=list");
+    renderOverview({ wallets: WALLETS });
+    const rows = within(screen.getByRole("table"));
+    expect(await rows.findAllByRole("button", { name: LEFT_OUT })).toHaveLength(2);
+    expect(rows.getAllByText("$100.00")).toHaveLength(2);
   });
 });
 

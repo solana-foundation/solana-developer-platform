@@ -641,6 +641,19 @@ describe("earnVaultPositionsRefreshInterval", () => {
   it("keeps the live cadence until a read says otherwise", () => {
     expect(earnVaultPositionsRefreshInterval(undefined)).toBe(15_000);
   });
+
+  it("waits 15 seconds for each page of a hundred, which the API counts one by one", () => {
+    const holding = (count: number) => read(Array.from({ length: count }, () => position));
+    expect(earnVaultPositionsRefreshInterval(holding(100))).toBe(15_000);
+    expect(earnVaultPositionsRefreshInterval(holding(101))).toBe(30_000);
+    expect(earnVaultPositionsRefreshInterval(holding(800))).toBe(120_000);
+  });
+
+  it("reads many pages only once after a settlement, just past the ledger margin", () => {
+    const settled = read(Array.from({ length: 800 }, () => position));
+    // Settled 7 s before the read landed, so the API holds earnings back for 23 s more.
+    expect(earnVaultPositionsRefreshInterval({ ...settled, lastSettledAtMs: -7_000 })).toBe(24_000);
+  });
 });
 
 describe("batched confirmation reads", () => {

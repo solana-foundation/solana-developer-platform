@@ -172,6 +172,7 @@ function StrategyAction({
       <Button asChild size="sm" variant="outline">
         <Link
           href={href(earnStrategyHref(strategy.id, { [EARN_ACTION_PARAMS.deposit]: "1" }))}
+          prefetch={false}
           // Pointing at it loads the deposit's code, so the record opens on the form.
           onFocus={preloadEarnDepositSection}
           onPointerEnter={preloadEarnDepositSection}
