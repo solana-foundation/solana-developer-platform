@@ -101,8 +101,8 @@ mainnet in December 2026. Over that window:
 - A deposit mints the fewest shares at the end. Quote that, less the most its
   two floors can take: Jupiter floors the deposit to raw supply units, then
   floors those back to credited assets. The quote is the caller's minimum at 0%
-  tolerance, so it must never exceed the mint. This costs about 0.002 bps. Never
-  shorten the window or lower the minimum to save it.
+  tolerance, so it must never exceed the mint. This costs 0.002 to 0.004 bps.
+  Never shorten the window or lower the minimum to save it.
 - A redemption pays the least at the start. Quote that. The payout minimum and
   the liquidity check use the end, the most it can pay, which can leave a small
   amount of liquidity unused. `minimumRemainingShares` uses the start and rounds
