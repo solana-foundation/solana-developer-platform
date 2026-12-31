@@ -59,6 +59,11 @@
       "import": "./src/custody-proposals.ts",
       "default": "./src/custody-proposals.ts"
     },
+    "./custody-proposal-machine": {
+      "types": "./src/custody-proposal-machine.ts",
+      "import": "./src/custody-proposal-machine.ts",
+      "default": "./src/custody-proposal-machine.ts"
+    },
     "./dvp": {
       "types": "./src/dvp.ts",
       "import": "./src/dvp.ts",

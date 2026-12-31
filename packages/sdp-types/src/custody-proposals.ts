@@ -1,4 +1,32 @@
 import { z } from "zod";
+import {
+  CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT,
+  stateInvariantViolation,
+  type CustodyProposalAuthorizationState as MachineCustodyProposalAuthorizationState,
+  type CustodyProposalEvent as MachineCustodyProposalEvent,
+  type CustodyProposalKind as MachineCustodyProposalKind,
+  type CustodyProposalProviderPhase as MachineCustodyProposalProviderPhase,
+  type CustodyProposalState as MachineCustodyProposalState,
+} from "./custody-proposal-machine";
+
+// The transition logic (reducer, guards, predicates) lives in
+// ./custody-proposal-machine, isolated as pure logic for formal verification
+// with LemmaScript/Dafny — see docs/verification/custody-proposal-machine.md.
+// This module owns the durable schemas and the literal tables (their literal
+// types are public API) and re-exports the machine's verified functions.
+export {
+  CUSTODY_PROPOSAL_ABSENCE_HORIZON_MS,
+  CUSTODY_PROPOSAL_CANCELLATION_RETRY_INTERVAL_MS,
+  CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT,
+  canCancelCustodySigningProposal,
+  canCancelCustodyTransferProposal,
+  canRequestCustodyProposalCancellation,
+  createCustodyProposalState,
+  hasUnalertedCustodyProposalRefusal,
+  isCancellableCustodyProposalPhase,
+  isTerminalCustodyProposalPhase,
+  transitionCustodyProposal,
+} from "./custody-proposal-machine";
 
 export const CUSTODY_PROPOSAL_KINDS = ["transfer", "sign_only"] as const;
 export type CustodyProposalKind = (typeof CUSTODY_PROPOSAL_KINDS)[number];
@@ -101,9 +129,6 @@ export const CUSTODY_PROPOSAL_CANCELLATION_IN_FLIGHT_AUTHORIZATION_STATES = [
 export const CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES = [
   "committed_after_refusal",
 ] as const satisfies readonly CustodyProposalAuthorizationState[];
-
-/** PostgreSQL INTEGER bound; cancellation claims reject before overflowing it. */
-export const CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT = 2_147_483_647;
 
 /** Normalized provider observations accepted by the transition function. */
 export const CUSTODY_PROPOSAL_OBSERVED_PHASES = [
@@ -234,31 +259,6 @@ export type CustodyProposalEffect = z.infer<typeof custodyProposalEffectSchema>;
 export type CustodyProposalTransition =
   | { next: CustodyProposalState; effects: readonly CustodyProposalEffect[] }
   | { rejected: string };
-
-/** Absence is conclusive only after repeated reads and without an accepted provider ID. */
-export const CUSTODY_PROPOSAL_ABSENCE_HORIZON_MS = 24 * 60 * 60 * 1000;
-
-/** Declined or ambiguous cancellations retry at most once per five minutes. */
-export const CUSTODY_PROPOSAL_CANCELLATION_RETRY_INTERVAL_MS = 5 * 60 * 1000;
-
-/** Starts an unclaimed proposal without assuming a provider accepted anything. */
-export function createCustodyProposalState(): CustodyProposalState {
-  return {
-    providerPhase: "unsent",
-    authorizationState: "authorized",
-    providerTransactionId: null,
-    providerStatus: null,
-    providerSubStatus: null,
-    submissionStartedAt: null,
-    firstMissingAt: null,
-    refusal: null,
-    cancelAttempt: 0,
-    cancelRequestedAt: null,
-    cancelDeclinedAt: null,
-    cancelAcknowledgedAt: null,
-    alertedAt: null,
-  };
-}
 
 type EventType = CustodyProposalEvent["type"];
 type AuthorizationTransitions = Readonly<
@@ -499,73 +499,11 @@ export const CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES = {
   { terminal: boolean; cancellable: boolean; identity: "absent" | "required" | "retained" }
 >;
 
-function stateInvariantViolation(state: CustodyProposalState): string | undefined {
-  const valid: readonly CustodyProposalAuthorizationState[] =
-    CUSTODY_PROPOSAL_VALID_AUTHORIZATION_STATES_BY_PHASE[state.providerPhase];
-  if (!valid.includes(state.authorizationState)) return "Invalid provider/authorization state";
-  if ((state.authorizationState === "authorized") !== (state.refusal === null))
-    return "Refusal data must match the authorization state";
-  if ((state.authorizationState === "refusal_alerted") !== (state.alertedAt !== null))
-    return "Alert data must match the authorization state";
-  if ((state.cancelAttempt === 0) !== (state.cancelRequestedAt === null))
-    return "Cancellation attempts need their recorded request time";
-  if (state.cancelDeclinedAt !== null && state.cancelAttempt === 0)
-    return "A decline requires a cancellation attempt";
-  if (state.cancelAcknowledgedAt !== null && state.cancelAttempt === 0)
-    return "An acknowledgment requires a cancellation attempt";
-  switch (state.authorizationState) {
-    case "authorized":
-    case "refused":
-      // Legacy acknowledgments record provider evidence without creating authority refusal.
-      break;
-    case "cancel_requested":
-    case "cancel_ambiguous":
-      if (state.cancelAttempt === 0 || state.cancelDeclinedAt !== null)
-        return "Initial cancellation progress cannot contain a previous decline";
-      break;
-    case "cancel_declined":
-    case "cancel_retry_requested":
-    case "cancel_retry_ambiguous":
-      if (state.cancelAttempt === 0 || state.cancelDeclinedAt === null)
-        return "Declined progress must retain its first definitive decline";
-      break;
-    case "cancel_acknowledged":
-      if (state.cancelAcknowledgedAt === null)
-        return "Acknowledged progress needs its acknowledgment time";
-      break;
-    case "committed_after_refusal":
-    case "refusal_alerted":
-      break;
-    default: {
-      const exhaustive: never = state.authorizationState;
-      return exhaustive;
-    }
-  }
-  if (state.providerPhase === "absent" && state.firstMissingAt === null)
-    return "An absent proposal needs its first missing observation time";
-  const identity = CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[state.providerPhase].identity;
-  if (identity === "required" && state.providerTransactionId === null)
-    return "An accepted proposal needs its provider transaction identity";
-  if (identity === "absent" && state.providerTransactionId !== null)
-    return "An unaccepted proposal cannot hold an accepted transaction identity";
-  return undefined;
-}
-
-/** Reports whether further observations cannot change the provider outcome. */
-export function isTerminalCustodyProposalPhase(phase: CustodyProposalProviderPhase): boolean {
-  return CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[phase].terminal;
-}
-
 /** Reports whether a proposal records an authenticated missing-provider observation. */
 export function isMissingCustodyProposalPhase(
   phase: CustodyProposalProviderPhase
 ): phase is (typeof CUSTODY_PROPOSAL_MISSING_PHASES)[number] {
   return CUSTODY_PROPOSAL_MISSING_PHASES.some((candidate) => candidate === phase);
-}
-
-/** Reports whether an adapter explicitly proved cancellation is still possible. */
-export function isCancellableCustodyProposalPhase(phase: CustodyProposalProviderPhase): boolean {
-  return CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[phase].cancellable;
 }
 
 /** A late definitive result is still valid for the same unresolved attempt. */
@@ -590,339 +528,18 @@ export function isCustodyProposalCancellationInFlight(state: CustodyProposalStat
   }
 }
 
-/** The first cancellation is immediate; later claims retain the five-minute cooldown. */
-export function canRequestCustodyProposalCancellation(
-  state: CustodyProposalState,
-  at: string
-): state is CustodyProposalState & {
-  authorizationState: CustodyProposalCancellationReadyAuthorizationState;
-} {
-  if (
-    !isCancellableCustodyProposalPhase(state.providerPhase) ||
-    state.cancelAttempt >= CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT
-  )
-    return false;
-  switch (state.authorizationState) {
-    case "refused":
-      if (state.cancelAttempt === 0) return true;
-      break;
-    case "cancel_requested":
-    case "cancel_ambiguous":
-    case "cancel_declined":
-    case "cancel_retry_requested":
-    case "cancel_retry_ambiguous":
-      break;
-    case "authorized":
-    case "cancel_acknowledged":
-    case "committed_after_refusal":
-    case "refusal_alerted":
-      return false;
-    default: {
-      const exhaustive: never = state.authorizationState;
-      return exhaustive;
-    }
-  }
-  if (state.cancelRequestedAt === null) throw new Error("Cancellation attempt has no timestamp");
-  return (
-    Date.parse(at) - Date.parse(state.cancelRequestedAt) >=
-    CUSTODY_PROPOSAL_CANCELLATION_RETRY_INTERVAL_MS
-  );
-}
-
-/** Alert delivery changes the state; its timestamp records only when delivery happened. */
-export function hasUnalertedCustodyProposalRefusal(state: CustodyProposalState): boolean {
-  return state.authorizationState === "committed_after_refusal";
-}
-
-function rejected(reason: string): CustodyProposalTransition {
-  return { rejected: reason };
-}
-
-function observed(
-  state: CustodyProposalState,
-  event: Extract<CustodyProposalEvent, { type: "observed" }>
-): CustodyProposalTransition {
-  if (
-    state.providerTransactionId !== null &&
-    state.providerTransactionId !== event.providerTransactionId
-  ) {
-    return rejected("Provider transaction identity changed");
-  }
-  if (isTerminalCustodyProposalPhase(state.providerPhase)) {
-    return state.providerPhase === event.phase
-      ? { next: state, effects: [] }
-      : rejected("Terminal provider outcomes cannot change");
-  }
-  const next: CustodyProposalState = {
-    ...state,
-    providerPhase: event.phase,
-    providerTransactionId: event.providerTransactionId,
-    providerStatus: event.providerStatus,
-    providerSubStatus: event.providerSubStatus,
-    firstMissingAt: null,
-  };
-  switch (event.phase) {
-    case "signed":
-      return { next, effects: [] };
-    case "pending":
-    case "executing":
-      return { next, effects: [{ type: "payment_status", status: "processing" }] };
-    case "completed": {
-      const effects: CustodyProposalEffect[] = [
-        { type: "payment_status", status: "confirmed" },
-        { type: "close_audit_intent", outcome: "success" },
-      ];
-      if (state.authorizationState !== "authorized")
-        next.authorizationState = "committed_after_refusal";
-      return { next, effects };
-    }
-    case "failed":
-    case "cancelled":
-      return {
-        next,
-        effects: [
-          { type: "payment_status", status: "failed" },
-          { type: "close_audit_intent", outcome: "failure" },
-        ],
-      };
-    default: {
-      const exhaustive: never = event.phase;
-      return exhaustive;
-    }
-  }
-}
-
-function cancellation(
-  state: CustodyProposalState,
-  event: Extract<
-    CustodyProposalEvent,
-    { type: "cancel_requested" | "cancel_accepted" | "cancel_declined" | "cancel_ambiguous" }
-  >
-): CustodyProposalTransition {
-  switch (event.type) {
-    case "cancel_requested": {
-      if (!canRequestCustodyProposalCancellation(state, event.at))
-        return rejected("Cancellation requires a pending refusal and an elapsed retry cooldown");
-      const authorizationState =
-        CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS[state.authorizationState].cancel_requested[0];
-      return {
-        next: {
-          ...state,
-          authorizationState,
-          cancelAttempt: state.cancelAttempt + 1,
-          cancelRequestedAt: event.at,
-        },
-        effects:
-          state.authorizationState === "refused"
-            ? [{ type: "audit", event: "proposal_cancellation_requested" }]
-            : [],
-      };
-    }
-    case "cancel_accepted":
-      if (state.authorizationState === "cancel_acknowledged") return { next: state, effects: [] };
-      return {
-        next: {
-          ...state,
-          authorizationState: "cancel_acknowledged",
-          cancelAcknowledgedAt: event.at,
-        },
-        effects: [{ type: "audit", event: "proposal_cancellation_accepted" }],
-      };
-    case "cancel_ambiguous":
-      switch (state.authorizationState) {
-        case "cancel_requested":
-          return { next: { ...state, authorizationState: "cancel_ambiguous" }, effects: [] };
-        case "cancel_retry_requested":
-          return { next: { ...state, authorizationState: "cancel_retry_ambiguous" }, effects: [] };
-        case "cancel_ambiguous":
-        case "cancel_retry_ambiguous":
-          return { next: state, effects: [] };
-        case "authorized":
-        case "refused":
-        case "cancel_declined":
-        case "cancel_acknowledged":
-        case "committed_after_refusal":
-        case "refusal_alerted":
-          return rejected("Cancellation must be staged before an ambiguous result");
-        default: {
-          const exhaustive: never = state.authorizationState;
-          return exhaustive;
-        }
-      }
-    case "cancel_declined":
-      switch (state.authorizationState) {
-        case "cancel_requested":
-        case "cancel_ambiguous":
-          return {
-            next: { ...state, authorizationState: "cancel_declined", cancelDeclinedAt: event.at },
-            effects: [{ type: "audit", event: "proposal_cancellation_declined" }],
-          };
-        case "cancel_retry_requested":
-        case "cancel_retry_ambiguous":
-          return { next: { ...state, authorizationState: "cancel_declined" }, effects: [] };
-        case "cancel_declined":
-          return { next: state, effects: [] };
-        case "authorized":
-        case "refused":
-        case "cancel_acknowledged":
-        case "committed_after_refusal":
-        case "refusal_alerted":
-          return rejected("Cancellation must be staged before a decline");
-        default: {
-          const exhaustive: never = state.authorizationState;
-          return exhaustive;
-        }
-      }
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
-  }
-}
-
 /**
- * Determines the only legal state change for a normalized event. Callers persist
- * state, payment projections and audit effects in the same versioned transaction.
- * Provider requests and alert delivery run only after that transaction commits.
+ * Compile-time alignment between the durable schemas and literal tables above
+ * (the source of truth) and the verified machine model's hand-written types:
+ * every pair must be mutually assignable, so the re-exported machine functions
+ * and these schemas always describe the same state and events.
  */
-function reduceCustodyProposal(
-  state: CustodyProposalState,
-  event: CustodyProposalEvent
-): CustodyProposalTransition {
-  switch (event.type) {
-    case "submission_claimed":
-      return {
-        next: { ...state, providerPhase: "submitting", submissionStartedAt: event.at },
-        effects: [],
-      };
-    case "submission_refused":
-      return {
-        next: { ...state, providerPhase: "not_sent" },
-        effects: [
-          { type: "payment_status", status: "failed" },
-          { type: "close_audit_intent", outcome: "failure" },
-        ],
-      };
-    case "observed":
-      return observed(state, event);
-    case "observed_absent": {
-      if (CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[state.providerPhase].identity !== "absent")
-        return { next: state, effects: [] };
-      const firstMissingAt = state.providerPhase === "absent" ? state.firstMissingAt : event.at;
-      if (firstMissingAt === null) throw new Error("Absent proposal has no first observation");
-      const expired =
-        state.providerPhase === "absent" &&
-        Date.parse(event.at) - Date.parse(firstMissingAt) >= CUSTODY_PROPOSAL_ABSENCE_HORIZON_MS;
-      return {
-        next: {
-          ...state,
-          providerPhase: expired ? "never_accepted" : "absent",
-          firstMissingAt,
-        },
-        effects: expired
-          ? [
-              { type: "payment_status", status: "failed" },
-              { type: "close_audit_intent", outcome: "failure" },
-            ]
-          : [],
-      };
-    }
-    case "admission_refused":
-      if (state.authorizationState !== "authorized") return { next: state, effects: [] };
-      return {
-        next: {
-          ...state,
-          authorizationState: "refused",
-          refusal: { at: event.at, reason: event.reason, message: event.message },
-        },
-        effects: [{ type: "audit", event: "proposal_refused" }],
-      };
-    case "signature_withheld":
-      return {
-        next: {
-          ...state,
-          authorizationState: "refused",
-          refusal: {
-            at: event.at,
-            reason: "request_ended",
-            message: "The signing request ended before its signature was returned",
-          },
-        },
-        effects: [{ type: "audit", event: "proposal_refused" }],
-      };
-    case "cancel_requested":
-    case "cancel_accepted":
-    case "cancel_declined":
-    case "cancel_ambiguous":
-      return cancellation(state, event);
-    case "alert_delivered":
-      if (state.authorizationState === "refusal_alerted") return { next: state, effects: [] };
-      return {
-        next: { ...state, authorizationState: "refusal_alerted", alertedAt: event.at },
-        effects: [{ type: "audit", event: "proposal_refusal_alerted" }],
-      };
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
-  }
-}
-
-/** Enforces the complete state tables before and after reducing an event. */
-export function transitionCustodyProposal(
-  kind: CustodyProposalKind,
-  state: CustodyProposalState,
-  event: CustodyProposalEvent
-): CustodyProposalTransition {
-  const providerTransitions: Partial<
-    Record<CustodyProposalProviderPhase, ProviderPhaseTransitions>
-  > = CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND[kind];
-  const authorizationTransitions: AuthorizationTransitions =
-    CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS;
-  // Each kind owns one terminal provider outcome; the other kind's cannot be stored.
-  const providerRow = providerTransitions[state.providerPhase];
-  if (providerRow === undefined)
-    return rejected("The stored outcome does not belong to this proposal kind");
-  // Checked before the reducer: a foreign outcome is a caller error, not a table violation.
-  if (
-    event.type === "observed" &&
-    !CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND[kind].some((candidate) => candidate === event.phase)
-  )
-    return rejected("The provider outcome does not belong to this proposal kind");
-  const providerTargets = providerRow[event.type];
-  const authorizationTargets = authorizationTransitions[state.authorizationState][event.type];
-  if (providerTargets === undefined || authorizationTargets === undefined)
-    return rejected("The event is not allowed from this proposal state");
-  const result = reduceCustodyProposal(state, event);
-  if ("rejected" in result) return result;
-  if (
-    !providerTargets.includes(result.next.providerPhase) ||
-    !authorizationTargets.includes(result.next.authorizationState)
-  )
-    throw new Error("The custody proposal reducer violated its transition table");
-  return kind === "sign_only"
-    ? {
-        next: result.next,
-        // Sign-only never owns a payment or its audit intent. Operator requests retain
-        // the existing route-level cancellation audit; the proposal records its refusal.
-        effects: [],
-      }
-    : result;
-}
-
-/** Eligibility comes from durable stages, never provider status text. */
-export function canCancelCustodySigningProposal(state: CustodyProposalState): boolean {
-  return (
-    !isTerminalCustodyProposalPhase(state.providerPhase) &&
-    state.authorizationState === "authorized" &&
-    (CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[state.providerPhase].identity === "absent" ||
-      isCancellableCustodyProposalPhase(state.providerPhase))
-  );
-}
-
-/** A transfer can be stopped while its submission is in flight or awaiting execution. */
-export function canCancelCustodyTransferProposal(state: CustodyProposalState): boolean {
-  return (
-    state.providerPhase === "submitting" || isCancellableCustodyProposalPhase(state.providerPhase)
-  );
-}
+type Aligned<A, B> = A extends B ? (B extends A ? true : false) : false;
+const _machineAlignment: [
+  Aligned<CustodyProposalKind, MachineCustodyProposalKind>,
+  Aligned<CustodyProposalProviderPhase, MachineCustodyProposalProviderPhase>,
+  Aligned<CustodyProposalAuthorizationState, MachineCustodyProposalAuthorizationState>,
+  Aligned<CustodyProposalState, MachineCustodyProposalState>,
+  Aligned<CustodyProposalEvent, MachineCustodyProposalEvent>,
+] = [true, true, true, true, true];
+void _machineAlignment;
