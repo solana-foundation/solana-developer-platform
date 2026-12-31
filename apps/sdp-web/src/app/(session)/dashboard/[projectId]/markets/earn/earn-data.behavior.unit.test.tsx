@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
@@ -14,6 +15,12 @@ import {
 } from "@/test/earn-operations";
 import { useEarnVaultPositions } from "./earn-data";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
+
+/**
+ * A holding a test answers a positions read with: a custody holding, plus the ledger figures
+ * when the scenario names them (the API always carries both, null while it can't state them).
+ */
+type TestHolding = EarnVaultPosition & Partial<Pick<EarnCorePosition, "costBasis" | "earned">>;
 
 const position: EarnVaultPosition = {
   id: "position",
@@ -57,7 +64,7 @@ const summary = {
 function stubPositionReads() {
   const requests: {
     url: string;
-    answer: (status?: number, holdings?: readonly EarnVaultPosition[]) => void;
+    answer: (status?: number, holdings?: readonly TestHolding[]) => void;
   }[] = [];
   const fetchMock = vi.fn(
     (input: RequestInfo | URL) =>
@@ -73,6 +80,8 @@ function stubPositionReads() {
                 ...holding,
                 source: { walletId: holding.custodyWalletId },
                 costBasisKnown: true,
+                costBasis: holding.costBasis ?? null,
+                earned: holding.earned ?? null,
               })),
               hasMore: false,
               nextCursor: null,
