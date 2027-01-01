@@ -63,6 +63,15 @@ describe("toMosaicAmount", () => {
   it("survives amounts whose float form uses scientific notation", () => {
     assert.equal(toMosaicAmount("0.0000001", 9), 0.0000001);
   });
+
+  it("accepts base units up to the largest exact integer, and refuses beyond it", () => {
+    const largestExact = BigInt(Number.MAX_SAFE_INTEGER);
+    assert.equal(toMosaicAmount(largestExact.toString(), 0), Number.MAX_SAFE_INTEGER);
+    assert.throws(
+      () => toMosaicAmount((largestExact + 1n).toString(), 0),
+      (error: unknown) => error instanceof AmountError && /too large for Mosaic/.test(String(error))
+    );
+  });
 });
 
 describe("kit-backed amount helpers", () => {
