@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AppError } from "@/lib/errors";
 import {
   buildEarnVaultParRedemptionFingerprint,
+  deriveProviderRequestId,
   normalizeForFingerprint,
   resolveIdempotencyReplay,
 } from "./idempotency";
@@ -35,6 +36,23 @@ describe("resolveIdempotencyReplay", () => {
     await expect(resolveIdempotencyReplay(async () => row, "fp")).rejects.toSatisfy(
       (error: unknown) => error instanceof AppError && error.code === "CONFLICT"
     );
+  });
+});
+
+describe("deriveProviderRequestId", () => {
+  it("keeps deriving the ids stored before the encoding moved into length-prefix.ts", () => {
+    // Stored record keys and provider request ids replay against these values;
+    // the derivation is frozen, not free to re-format.
+    expect(
+      deriveProviderRequestId(["idempotency_record", "org_123", "proj_abc", "cred_xyz"], "key-1")
+    ).toBe("b23da591-518e-47a3-9995-d219e97ca06a");
+    expect(
+      deriveProviderRequestId(["transfer_batch_run", "org_1", "proj_1", "wallet_1"], "batch_42")
+    ).toBe("48d1e110-2da7-4dba-97cb-4871b182dde4");
+  });
+
+  it("never derives the same id for scopes a bare join would conflate", () => {
+    expect(deriveProviderRequestId(["a|b"], "c")).not.toBe(deriveProviderRequestId(["a"], "b|c"));
   });
 });
 
