@@ -854,6 +854,63 @@ export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
 export type PaymentSubscriptionPreparedTransactionStatus =
   (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
 
+/** The subscription statuses each subscriber operation proceeds from. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_OPERATION_SOURCE_STATUSES = {
+  authorize: ["pending_authorization"],
+  cancel: ["active", "paused"],
+  resume: ["canceling"],
+} as const satisfies Record<
+  PaymentSubscriptionPreparedTransactionOperation,
+  readonly PaymentSubscriptionStatus[]
+>;
+
+/** Whether a subscriber operation may proceed from the subscription's status. */
+export function isPaymentSubscriptionPreparedOperationAllowed(
+  operation: PaymentSubscriptionPreparedTransactionOperation,
+  status: PaymentSubscriptionStatus
+): boolean {
+  const sources: readonly PaymentSubscriptionStatus[] =
+    PAYMENT_SUBSCRIPTION_PREPARED_OPERATION_SOURCE_STATUSES[operation];
+  return sources.includes(status);
+}
+
+/**
+ * The statuses of a running direct subscription whose delegation can change on chain, so the
+ * reconciler reads it. One awaiting its delegation is read too once its build saved the
+ * delegation's address; see {@link PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES}.
+ */
+export const PAYMENT_SUBSCRIPTION_RUNNING_STATUSES = [
+  "active",
+  "paused",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/**
+ * A direct subscription in these has no delegation SDP has read yet: pending its subscriber's
+ * authorization, or `authorizing` while the one submitted through SDP settles. The delegation
+ * on chain settles it.
+ */
+export const PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES = [
+  "pending_authorization",
+  "authorizing",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+export function isAwaitingDelegationPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES)[number] {
+  return PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES.some(
+    (candidate) => candidate === status
+  );
+}
+
+export function isRunningPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_RUNNING_STATUSES)[number] {
+  return (PAYMENT_SUBSCRIPTION_RUNNING_STATUSES as readonly PaymentSubscriptionStatus[]).includes(
+    status
+  );
+}
+
 /** The statuses a lifecycle's table lets a row move to `target` from, in tuple order. */
 function transitionSources<Status extends string>(
   statuses: readonly Status[],
@@ -886,8 +943,9 @@ export interface SubscriptionInFlightStatusOwner {
  * `activating` while custody signs `createPlan`, and is `activation_sent` once that send is
  * saved. It leaves either for `active` once the plan account reads back with its terms, or goes
  * back to `draft` when the claim is released before a send was saved, the send is proven never
- * to land, or recovery cannot settle it in time. A recurring payment's plan goes from `draft` to
- * `active` in its own activation, which its recurring row claims. Nothing leaves `archived`.
+ * to land, or recovery cannot settle it in time. A draft goes straight to `active` when its plan
+ * account is already on chain, and a recurring payment's plan does so in its own activation,
+ * which its recurring row claims. Nothing leaves `archived`.
  */
 export const PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS = {
   draft: ["activating", "active", "archived"],
@@ -944,16 +1002,6 @@ export function paymentSubscriptionPlanSourcesOf(
     target
   );
 }
-
-/**
- * The plan statuses a caller may name when it creates or edits a plan record: every status but
- * one SDP holds while a job is in flight (`activating`, `activation_sent`).
- */
-export const PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES = [
-  "draft",
-  "active",
-  "archived",
-] as const satisfies readonly PaymentSubscriptionPlanStatus[];
 
 /**
  * The moves a subscriber's prepared transaction makes (PRO-2493). A submit claims a `built` row
@@ -1607,10 +1655,21 @@ export interface PaymentSubscriptionPlan {
   pullerAddress: string | null;
   metadataUri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /**
+   * The address-book entry a direct plan pays into (PRO-2493); null on a plan a recurring
+   * payment created, and on a draft with no destination yet.
+   */
+  destination: PaymentSubscriptionPlanDestination | null;
+  /** When SDP read the plan back from chain and turned it `active`. */
+  activatedAt: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type PaymentSubscriptionPlanDestination =
+  | { type: "counterparty_account"; counterpartyAccountId: string }
+  | { type: "wallet"; walletId: string };
 
 export interface PaymentSubscription {
   id: string;
@@ -1828,50 +1887,49 @@ export interface ListPaymentRequestsResponse {
   pageSize: number;
 }
 
+/**
+ * Where a direct plan pays (PRO-2493): an entry in the project's address book, either an active
+ * counterparty's Solana account or one of the organization's wallets. SDP derives the address.
+ */
+export const paymentSubscriptionPlanDestinationRequestSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("counterparty_account"),
+      counterpartyId: z.string().min(1),
+      counterpartyAccountId: z.string().min(1),
+    })
+    .strict(),
+  z.object({ type: z.literal("wallet"), walletId: z.string().min(1) }).strict(),
+]);
+
+export type PaymentSubscriptionPlanDestinationRequest = z.infer<
+  typeof paymentSubscriptionPlanDestinationRequestSchema
+>;
+
+/** `POST /v1/payments/subscription-plans`: a plan is always created as a `draft`. */
 export interface CreatePaymentSubscriptionPlanRequest {
   ownerWalletId: string;
   token: string;
   amount: string;
   periodHours: number;
-  programPlanId?: string;
-  planPda?: string;
-  destinationAddress?: string;
+  destination?: PaymentSubscriptionPlanDestinationRequest;
   pullerWalletId?: string;
   metadataUri?: string;
-  status?: PaymentSubscriptionPlanStatus;
 }
 
+/** `PATCH /v1/payments/subscription-plans/:planId`: change a draft, or archive a plan. */
 export interface UpdatePaymentSubscriptionPlanRequest {
-  planPda?: string | null;
-  destinationAddress?: string | null;
+  destination?: PaymentSubscriptionPlanDestinationRequest | null;
   pullerWalletId?: string | null;
   metadataUri?: string | null;
-  status?: PaymentSubscriptionPlanStatus;
+  status?: "archived";
 }
 
+/** `POST /v1/payments/subscriptions`: SDP derives every account from the plan and subscriber. */
 export interface CreatePaymentSubscriptionRequest {
   planId: string;
   counterpartyId: string;
   subscriberAddress: string;
-  subscriberTokenAccount?: string;
-  subscriptionPda?: string;
-  subscriptionAuthorityAddress?: string;
-  authorizationSignature?: string;
-  status?: PaymentSubscriptionStatus;
-  currentPeriodStartAt?: string;
-  nextCollectionDueAt?: string;
-}
-
-export interface UpdatePaymentSubscriptionRequest {
-  subscriberTokenAccount?: string | null;
-  subscriptionPda?: string | null;
-  subscriptionAuthorityAddress?: string | null;
-  authorizationSignature?: string | null;
-  status?: PaymentSubscriptionStatus;
-  currentPeriodStartAt?: string | null;
-  nextCollectionDueAt?: string | null;
-  cancelAt?: string | null;
-  canceledAt?: string | null;
 }
 
 export interface CreatePaymentSubscriptionCollectionAttemptRequest {
@@ -1958,12 +2016,6 @@ export interface PaymentSubscriptionPlanResponse {
   subscriptionPlan: PaymentSubscriptionPlan;
 }
 
-export interface PreparePaymentSubscriptionPlanResponse {
-  subscriptionPlan: PaymentSubscriptionPlan;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-  planPda: string;
-}
-
 export interface ListPaymentSubscriptionPlansResponse {
   subscriptionPlans: PaymentSubscriptionPlan[];
   total: number;
@@ -1975,16 +2027,31 @@ export interface PaymentSubscriptionResponse {
   subscription: PaymentSubscription;
 }
 
-export interface PreparePaymentSubscriptionAuthorizationResponse {
-  subscription: PaymentSubscription;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-  subscriptionPda: string;
-  subscriptionAuthorityAddress: string;
+/**
+ * A transaction SDP built for a direct subscription's subscriber to sign (PRO-2493). Sign
+ * `transaction` as it is and submit it: SDP adds the fee-payer signature and broadcasts.
+ */
+export interface PaymentSubscriptionPreparedTransaction {
+  id: string;
+  subscriptionId: string;
+  operation: PaymentSubscriptionPreparedTransactionOperation;
+  status: PaymentSubscriptionPreparedTransactionStatus;
+  /** Base64 wire transaction with empty signature slots. */
+  transaction: string;
+  /** The block height after which the transaction can no longer land. */
+  lastValidBlockHeight: string;
+  /** The subscriber, who signs, and SDP's fee payer, who signs at submit. */
+  requiredSigners: string[];
+  signature: string | null;
+  error: string | null;
+  submittedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
 }
 
-export interface PreparePaymentSubscriptionLifecycleResponse {
+export interface PaymentSubscriptionPreparedTransactionResponse {
   subscription: PaymentSubscription;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
+  preparedTransaction: PaymentSubscriptionPreparedTransaction;
 }
 
 export interface ListPaymentSubscriptionsResponse {

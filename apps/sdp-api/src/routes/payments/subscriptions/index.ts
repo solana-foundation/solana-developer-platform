@@ -1,26 +1,44 @@
 import { Hono } from "hono";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
+import { meteredQuota } from "@/middleware/metered-quota";
 import { requireAction } from "@/middleware/require-action";
-import { validateBody } from "@/middleware/validate";
-import { authorizeSubscriptionCreate } from "@/routes/payments/access";
+import { validateBody, validateParams } from "@/middleware/validate";
+import {
+  authorizeExistingSubscription,
+  authorizeSubscriptionCreate,
+  authorizeSubscriptionPreparedTransaction,
+} from "@/routes/payments/access";
 import type { Env } from "@/types/env";
 import {
+  buildSubscriptionAuthorizationTransaction,
+  buildSubscriptionCancelTransaction,
+  buildSubscriptionResumeTransaction,
+  cancelSubscriptionRoute,
   createSubscription,
   getSubscription,
   listSubscriptionCollectionAttempts,
   listSubscriptions,
-  prepareCancelSubscription,
-  prepareResumeSubscription,
-  prepareSubscriptionAuthorization,
   prepareSubscriptionCollection,
+  submitSubscriptionTransaction,
 } from "./handlers";
 import {
+  buildSubscriptionTransactionSchema,
+  cancelSubscriptionSchema,
   createSubscriptionSchema,
-  prepareSubscriptionAuthorizationSchema,
+  preparedTransactionParamsSchema,
   prepareSubscriptionCollectionSchema,
-  prepareSubscriptionLifecycleSchema,
+  submitSubscriptionTransactionSchema,
+  subscriptionIdParamsSchema,
 } from "./schemas";
+
+/** A subscriber build reads the chain; a submit spends a sponsor signature. */
+const SUBSCRIBER_BUILD_QUOTA = { name: "subscription-subscriber-build", actorMax: 60, orgMax: 200 };
+const SUBSCRIBER_SUBMIT_QUOTA = {
+  name: "subscription-subscriber-submit",
+  actorMax: 60,
+  orgMax: 200,
+};
 
 export const subscriptions = new Hono<{ Bindings: Env }>();
 
@@ -36,20 +54,55 @@ subscriptions.get("/", requireAction("subscriptions.read"), listSubscriptions);
 subscriptions.post(
   "/:subscriptionId/authorize/build-unsigned-transaction",
   requireAction("subscriptions.execute"),
-  validateBody(prepareSubscriptionAuthorizationSchema),
-  prepareSubscriptionAuthorization
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(buildSubscriptionTransactionSchema),
+  authorize(authorizeExistingSubscription),
+  // A live build is answered again, so a 5xx re-runs safely.
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_BUILD_QUOTA),
+  buildSubscriptionAuthorizationTransaction
+);
+subscriptions.post(
+  "/:subscriptionId/prepared-transactions/:transactionId/submit",
+  requireAction("subscriptions.execute"),
+  validateParams(preparedTransactionParamsSchema),
+  validateBody(submitSubscriptionTransactionSchema),
+  authorize(authorizeSubscriptionPreparedTransaction),
+  // It broadcasts, so a retry needs the key. A submitted build answers as it stands for the same
+  // signed bytes, so a 5xx re-runs safely.
+  idempotent({ key: "required", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
+  submitSubscriptionTransaction
 );
 subscriptions.post(
   "/:subscriptionId/cancel/build-unsigned-transaction",
   requireAction("subscriptions.execute"),
-  validateBody(prepareSubscriptionLifecycleSchema),
-  prepareCancelSubscription
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(buildSubscriptionTransactionSchema),
+  authorize(authorizeExistingSubscription),
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_BUILD_QUOTA),
+  buildSubscriptionCancelTransaction
 );
 subscriptions.post(
   "/:subscriptionId/resume/build-unsigned-transaction",
   requireAction("subscriptions.execute"),
-  validateBody(prepareSubscriptionLifecycleSchema),
-  prepareResumeSubscription
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(buildSubscriptionTransactionSchema),
+  authorize(authorizeExistingSubscription),
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_BUILD_QUOTA),
+  buildSubscriptionResumeTransaction
+);
+subscriptions.post(
+  "/:subscriptionId/cancel",
+  requireAction("subscriptions.execute"),
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(cancelSubscriptionSchema),
+  authorize(authorizeExistingSubscription),
+  // A canceled subscription answers as it is, so a 5xx re-runs safely.
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  cancelSubscriptionRoute
 );
 subscriptions.post(
   "/:subscriptionId/collect/build-unsigned-transaction",

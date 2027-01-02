@@ -42,6 +42,10 @@ import {
 } from "@/services/earn/vault-wallet.service";
 import { createMosaicService } from "@/services/issuance/mosaic";
 import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
+import {
+  type ReconcileSubscriptionsResult,
+  reconcileSubscriptions,
+} from "@/services/jobs/reconcile-subscriptions";
 import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import {
   type RevokeIdleSubscriptionAuthoritiesResult,
@@ -108,6 +112,14 @@ export const apiTestSupport = {
         await reconcileOperations(env);
       })
     ),
+  /** One run of the reconcile-subscriptions cron, as the worker runs it, per cluster. */
+  reconcileSubscriptions: async (env: Env) => {
+    const results: ReconcileSubscriptionsResult[] = [];
+    await runInEachClusterScope(async () => {
+      results.push(await reconcileSubscriptions(env));
+    });
+    return results;
+  },
   /** One run of the revoke-subscription-authorities cron, as the worker runs it, per cluster. */
   revokeIdleSubscriptionAuthorities: async (env: Env, now: Date) => {
     const results: RevokeIdleSubscriptionAuthoritiesResult[] = [];
