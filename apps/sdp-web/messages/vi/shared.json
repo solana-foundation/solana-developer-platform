@@ -253,7 +253,8 @@
     "environmentProductionHostedDetail": "Mainnet sign-up · {host}",
     "mainnetAccessAdminOnly": "Chỉ admin mới có thể yêu cầu quyền truy cập mainnet.",
     "requestMainnetAccess": "Yêu cầu quyền truy cập",
-    "organizationSettings": "Cài đặt tổ chức"
+    "organizationSettings": "Cài đặt tổ chức",
+    "onlySearchMatch": "{option} là kết quả phù hợp duy nhất. Nhấn Enter để chọn."
   },
   "dashboardShell": {
     "workspace": "Không gian làm việc",
@@ -1021,5 +1022,16 @@
     "justNow": "Vừa xong",
     "minutesAgo": "{count} phút trước",
     "hoursAgo": "{count} giờ trước"
+  },
+  "termsAcceptance": {
+    "title": "Chấp nhận Điều khoản sử dụng",
+    "body": "Đọc và chấp nhận điều khoản hiện hành cho {organization} để tiếp tục vào Dashboard.",
+    "accept": "Chấp nhận và tiếp tục",
+    "failed": "Không ghi nhận được sự chấp nhận của bạn: {error}",
+    "askAdminTitle": "Admin cần chấp nhận Điều khoản sử dụng",
+    "askAdminBody": "Yêu cầu Admin của {organization} đăng nhập và chấp nhận điều khoản hiện hành. Sau đó bạn có thể dùng Dashboard. API keys vẫn hoạt động.",
+    "readTerms": "Đọc điều khoản",
+    "checkAgain": "Kiểm tra lại",
+    "openingOrganization": "Đang mở tổ chức của bạn"
   }
 }

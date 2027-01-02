@@ -1383,7 +1383,8 @@
       "noRunsTitle": "Nenhuma execução ainda",
       "noRunsPendingBody": "Nada foi tentado. A primeira execução é agendada no momento em que o agendamento é ativado.",
       "noRunsBody": "Nada foi tentado ainda. Cada execução aparece aqui com o resultado dela.",
-      "runHistoryUnavailable": "Não foi possível ler o histórico de execuções: {error}"
+      "runHistoryUnavailable": "Não foi possível ler o histórico de execuções: {error}",
+      "scheduleTerms": "Agendamento de pagamento"
     },
     "transactions": {
       "searchPlaceholder": "Buscar ID, assinatura, endereço, referência ou contraparte (3+ caracteres)",
@@ -1498,7 +1499,9 @@
           "deposit": "Depósito",
           "request_deposit": "Solicitar depósito",
           "onramp": "Onramp",
-          "offramp": "Offramp"
+          "offramp": "Offramp",
+          "external_send": "Envio externo",
+          "internal_transfer": "Transferência interna"
         },
         "earn": {
           "deposit": "Depósito",
@@ -1750,7 +1753,9 @@
       "openSale": {
         "title": "Depósito",
         "depositAmount": "Valor a enviar"
-      }
+      },
+      "titleIn": "{amount} em {party}",
+      "sharesRedeemed": "{shares} resgatadas"
     },
     "requestDetail": {
       "paymentLink": "Link de pagamento",

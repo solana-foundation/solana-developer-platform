@@ -1558,6 +1558,8 @@
     "outboundIps": "Direcciones IP de salida de SDP",
     "privyAllowlist": "Agrega cada dirección a la allowlist de IP de tu app de Privy.",
     "fireblocksAllowlist": "Agrega cada dirección a la allowlist de IP del nuevo usuario de API de Fireblocks.",
-    "outboundIpFailed": "No se pudieron cargar las direcciones IP de salida de SDP."
+    "outboundIpFailed": "No se pudieron cargar las direcciones IP de salida de SDP.",
+    "apiKeyWalletsNone": "Ninguna Wallet",
+    "apiKeyNoWalletsHelper": "Aunque esta key tenga permisos de firma, firma sin ninguna Wallet."
   }
 }
