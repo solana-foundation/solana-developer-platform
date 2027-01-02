@@ -12,7 +12,8 @@ description: Strategies, positions and operations, who signs, and where the fund
 - A **position** is one wallet's holding in one strategy. A deposit creates it.
   To [withdraw](/docs/earn/withdrawals), pass its `positionId`.
 - An **operation** tracks one deposit or withdrawal from preparation to
-  settlement. Every write returns one that you poll for progress.
+  settlement. Every write returns one. SDP sends no webhooks for operations, so
+  poll.
 
 ## Who signs
 
@@ -66,19 +67,19 @@ then, its shares can sit in escrow. SDP keeps no omnibus wallet or pool and only
 records these movements. Any pooling happens at the provider, which can also
 upgrade its program or restrict redemptions.
 
-Before signing, check that the transaction calls the provider's program and
-uses the strategy's `providerReference` vault. SDP runs the same checks every
-time it builds a transaction. For Kamino, the
+Before signing, check that the transaction calls the provider's program. A
+deposit or a withdrawal of shares also includes the strategy's
+`providerReference`: the vault for Kamino and Veda, the deposit token's mint for
+Jupiter Lend and the PRIME mint for Hastra. For Kamino, the
 [program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/kamino-programs.ts)
 lists the program on each cluster.
 
 ## One integration, many wallets
 
-If your app serves multiple people, one API key can cover all their wallets.
-Pass the owner's address as `source.ownerAddress` for deposits. No wallet
-registration is required. Withdrawals use the owner of the position.
-Keep the mapping from each user to their wallets on your backend and filter
-reads by owner.
+One API key can cover every wallet in your app, with no registration. Pass the
+owner's address as `source.ownerAddress` for deposits. Withdrawals use the
+owner of the position. Keep the mapping from each user to their wallets on your
+backend and filter reads by owner.
 
 ```http
 GET /v1/earn/positions?ownerAddress=<wallet-address>
@@ -89,6 +90,19 @@ An owner filter doesn't enforce access. Your key can read other users'
 records in the same project and environment. Keep the key on your backend,
 authenticate each user and verify control of the wallet before forwarding
 a request. A public balance alone doesn't prove control.
+
+The wallets share the key's
+[request limits](/docs/reference/conventions/rate-limits#api-quotas). Polling
+one operation every 3 seconds uses 20 requests a minute, so poll only while its
+owner is waiting. Read every wallet's
+[positions](/docs/earn/balances#totals-and-earnings) in one call and cache them:
+
+```http
+GET /v1/earn/positions?sourceType=address&includeSummary=true&includeOwnerAddresses=true&includePositions=true
+```
+
+Every position with a balance is in `summary.totalsByStrategy[].positions`. The
+top-level `positions` is one page.
 
 ### Customer balances in the dashboard
 

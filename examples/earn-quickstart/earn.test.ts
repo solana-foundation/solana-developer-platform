@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type DepositOptions, deposit, type Operation } from "./earn.ts";
+import { type DepositOptions, deposit, type Operation, withdraw } from "./earn.ts";
 
 const prepared: Operation = {
   id: "op/one",
@@ -9,10 +9,15 @@ const prepared: Operation = {
   version: 1,
   terms: { fees: null },
   nextAction: { type: "sign_transaction", transaction: "unsigned" },
+  result: null,
+  error: null,
 };
 
+/** One answer: the operation's changed fields, or a 429 when `retryAfter` is set. */
+type Answer = Partial<Operation> & { replayed?: boolean; retryAfter?: string };
+
 /** Answers each path from a queue of operations and records every request. */
-function fakeApi(responses: Record<string, Array<Partial<Operation> & { replayed?: boolean }>>) {
+function fakeApi(responses: Record<string, Answer[]>) {
   const requests: Array<{ method: string; path: string; headers: Headers; body: unknown }> = [];
   const send: typeof fetch = async (url, init) => {
     const path = new URL(String(url)).pathname;
@@ -25,7 +30,13 @@ function fakeApi(responses: Record<string, Array<Partial<Operation> & { replayed
     });
     const next = responses[path]?.shift();
     if (next === undefined) return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
-    const { replayed, ...fields } = next;
+    const { replayed, retryAfter, ...fields } = next;
+    if (retryAfter !== undefined) {
+      return Response.json(
+        { error: { code: "RATE_LIMITED" } },
+        { status: 429, headers: { "Retry-After": retryAfter } }
+      );
+    }
     return Response.json(
       { data: { operation: { ...prepared, ...fields } } },
       {
@@ -129,4 +140,62 @@ test("an API error stops the flow and reports the response", async () => {
     /SDP 404 on \/v1\/earn\/deposit: .*NOT_FOUND/
   );
   assert.equal(api.requests.length, 1);
+});
+
+test("withdraws the whole position through the same steps", async () => {
+  const settled = { positionId: "position-one", settledAmount: { mint: "usdc", value: "10.02" } };
+  const api = fakeApi({
+    "/v1/earn/withdraw": [{}],
+    "/v1/operations/op%2Fone/submit": [{ status: "completed", nextAction: null, result: settled }],
+  });
+  const withdrawal = { positionId: "position-one", amount: { kind: "all" as const } };
+  const operation = await withdraw({
+    ...options(api.send, async () => "signed-bytes"),
+    withdrawal,
+  });
+
+  assert.deepEqual(operation.result, settled);
+  const [prepare, submit] = api.requests;
+  assert.deepEqual(prepare?.body, withdrawal);
+  assert.equal(prepare?.headers.get("Idempotency-Key"), "saved-key:prepare");
+  assert.equal(submit?.headers.get("Idempotency-Key"), "saved-key:submit");
+});
+
+test("waits out a 429, then sends the same request again", async () => {
+  const api = fakeApi({
+    "/v1/earn/deposit": [{ retryAfter: "0" }, {}],
+    "/v1/operations/op%2Fone/submit": [{ status: "queued", nextAction: { type: "wait" } }],
+    "/v1/operations/op%2Fone": [{ retryAfter: "0" }, { status: "completed", nextAction: null }],
+  });
+  const operation = await deposit(options(api.send, async () => "signed-bytes"));
+
+  assert.equal(operation.status, "completed");
+  const [refused, prepare] = api.requests;
+  assert.deepEqual(prepare?.body, refused?.body);
+  assert.equal(prepare?.headers.get("Idempotency-Key"), "saved-key:prepare");
+  assert.equal(refused?.headers.get("Idempotency-Key"), "saved-key:prepare");
+});
+
+test("a second 429 in a row stops the flow", async () => {
+  const api = fakeApi({ "/v1/earn/deposit": [{ retryAfter: "0" }, { retryAfter: "0" }] });
+  await assert.rejects(
+    deposit(options(api.send, async () => assert.fail("must not sign"))),
+    /SDP 429 on \/v1\/earn\/deposit: .*RATE_LIMITED/
+  );
+  assert.equal(api.requests.length, 2);
+});
+
+test("returns the pending operation once the polls run out", async () => {
+  const waiting = { status: "submitted", nextAction: { type: "wait" } };
+  const api = fakeApi({
+    "/v1/earn/deposit": [{}],
+    "/v1/operations/op%2Fone/submit": [waiting],
+    "/v1/operations/op%2Fone": [waiting, waiting, waiting],
+  });
+  const operation = await deposit({
+    ...options(api.send, async () => "signed-bytes"),
+    maxPolls: 2,
+  });
+  assert.equal(operation.status, "submitted");
+  assert.equal(api.requests.length, 4);
 });

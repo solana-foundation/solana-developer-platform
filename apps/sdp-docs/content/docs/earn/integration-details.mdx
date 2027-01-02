@@ -84,10 +84,9 @@ operation for the payout.
 ### Cancellation
 
 Send `{}` to `POST /v1/operations/{operationId}/cancel` with `earn.manage` and
-a new `Idempotency-Key` while `canCancel` is `true`. For custody, that's
-before SDP sends the request to the provider and while it awaits your
-approval. Wait for `status: "cancelled"`, because the transaction can still
-land until then.
+a new `Idempotency-Key` while `canCancel` is `true`. For custody, that's until
+you submit, and again while the provider waits for your approval. Wait for
+`status: "cancelled"`, because the transaction can still land until then.
 
 Once a provider holds a withdrawal, cancelling also needs `earn.execute` and
 returns a new operation. See
@@ -134,8 +133,8 @@ While an operation is unfinished, its `error` isn't final, so follow
 `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support
 and don't resubmit. A review can still resume settlement.
 
-Once `status` is `failed`, check `error.code` in the operation detail or list.
-Use a new `Idempotency-Key` for any replacement.
+Once `status` is `failed` or `cancelled`, check any `error.code` in the
+operation detail or list. Use a new `Idempotency-Key` for any replacement.
 
 | Code | What happened | What to do |
 | --- | --- | --- |
@@ -145,7 +144,7 @@ Use a new `Idempotency-Key` for any replacement.
 | `CUSTODY_POLICY_REFUSED` | The custody wallet's signing policy refused it. | Update the policy, then prepare again. |
 | `CUSTODY_NOT_SENT` | The custody provider never received it. | Check `error.message`, then prepare again. |
 | `CUSTODY_APPROVAL_EXPIRED` | The approval window closed. | Prepare again and approve before the deadline. |
-| `DEPOSIT_REFUSED` | The deposit stopped qualifying before SDP sent it. | Check [wallet eligibility](#provider-eligibility) and [vault capacity](/docs/earn/deposits#vault-exposure-cap). |
+| `DEPOSIT_REFUSED` | The deposit stopped qualifying, or the vault reached a limit, before SDP sent it. | Check `error.message`, then [strategy and wallet eligibility](/docs/earn/deposits#strategy-and-wallet-eligibility). |
 | `CUSTODY_EXECUTION_REFUSED` | A review found no effect on the position. | Contact support. Never retry automatically. |
 | `REDEMPTION_SUPERSEDED` | Cancelling a later redemption from the same wallet ended tracking, without proving this one's outcome. | Investigate. Never retry automatically. |
 
@@ -223,10 +222,10 @@ with the same key.
 
 Resume from each operation's `nextAction`.
 `GET /v1/operations?ownerAddress=...&operationIds=op_a,op_b&limit=100` tracks
-up to 100 operations at once. For an external wallet, include `ownerAddress`
-even with known IDs. Filters still apply, and missing or inaccessible
-IDs are omitted. Poll often right after submission and less often during
-settlement. See [activity filters](/docs/earn/balances#activity).
+up to 100 of one owner's operations at once. For an external wallet, include
+`ownerAddress` even with known IDs. Filters still apply, and missing or
+inaccessible IDs are omitted. Poll often right after submission and less often
+during settlement. See [activity filters](/docs/earn/balances#activity).
 
 After you submit, prepare a replacement only once the operation is `failed`,
 and check its [failure code](#failure-codes) first.

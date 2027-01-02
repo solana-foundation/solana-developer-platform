@@ -781,12 +781,15 @@ jobs:
         run: pnpm --filter sdp-docs check:prose
 
       # The Earn docs link this example as runnable without a key, on the
-      # README's Node floor, which this job pins.
+      # README's Node floor, which this job pins. The offline checks run before
+      # the install to prove they need none.
       - name: Earn quickstart example
         working-directory: examples/earn-quickstart
         run: |
           node dry-run.ts
           node --test earn.test.ts
+          pnpm install --frozen-lockfile
+          node --test wallet.test.ts
 
       - name: Check docs links (experimental)
         run: pnpm --filter sdp-docs check:links

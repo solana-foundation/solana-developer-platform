@@ -15,11 +15,12 @@ These examples use `api` and `headers` from the [quickstart](/docs/earn/quicksta
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
+const ownerAddress = "<wallet-address>";
 const response = await fetch(`${api}/v1/earn/positions?ownerAddress=${ownerAddress}`, {
   headers,
 });
 if (!response.ok) throw new Error(`Position list failed (${response.status})`);
-const { positions } = (await response.json()).data;
+const { positions } = ((await response.json()) as { data: { positions: { id: string }[] } }).data;
 ```
 </Tab>
 <Tab value="curl">
@@ -59,11 +60,12 @@ can also include `suggestedPayoutMint`.
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
+const positionId = "<position-id>";
 const response = await fetch(`${api}/v1/earn/positions/${encodeURIComponent(positionId)}`, {
   headers,
 });
 if (!response.ok) throw new Error(`Position read failed (${response.status})`);
-const position = (await response.json()).data;
+const position = ((await response.json()) as { data: { id: string } }).data;
 ```
 </Tab>
 <Tab value="curl">

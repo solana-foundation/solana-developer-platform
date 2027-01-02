@@ -260,7 +260,7 @@ A request must clear every layer that is configured on its key:
 
 | Layer | What it controls |
 | --- | --- |
-| **Grants** | The actions (`module.verb`) the key may perform. Each route needs exactly one; see [Grants by module](/docs/developing-with-sdp/manage-api-keys#grants-by-module) |
+| **Grants** | The actions (`module.verb`) the key may perform. Each route needs one, and some requests need a second. See [Grants by module](/docs/developing-with-sdp/manage-api-keys#grants-by-module) |
 | **Wallet scope** | Which custody wallets SDP may sign with for the key: `all` in its project, or only the `selected` wallets in `walletIds`; see [Wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) |
 | **IP allowlist** | Optional IPv4 or IPv6 addresses and CIDR ranges the key may be used from. An organization-wide list under **Settings** > **API key access** applies to every key on top. Neither restricts signed-in dashboard members |
 
@@ -331,7 +331,7 @@ The format doesn't name an environment: a key reaches the network of the project
 
 ## Grants by module
 
-Every API route performs exactly one **action**, named `module.verb`, and a key may call a route only when it holds that action. A key holds an explicit list of grants: there is no role and no wildcard.
+Every API route needs an **action**, named `module.verb`, and some requests need a second. A key holds an explicit list of grants: there is no role and no wildcard.
 
 | Verb | What it allows |
 | --- | --- |
@@ -360,7 +360,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 
 Some actions are never granted to a key, because keys are credentials, not administrators: key, member, organization, and project administration, and every provider, credential, or connection setup (`configure`). A create or update naming one is refused with `400`. So is a grant on a module this deployment doesn't run; a key that already holds one keeps it when an update sends it back.
 
-A request without the route's action is refused with `403 INSUFFICIENT_PERMISSIONS`, and `error.details.action` names the missing action. Nothing runs or is recorded on refusal. Grants are read on every request, so a change applies to the key's next request.
+A request missing an action is refused with `403 INSUFFICIENT_PERMISSIONS`, and `error.details.action` names it. Nothing runs or is recorded on refusal. Grants are read on every request, so a change applies to the key's next request.
 
 You can grant a key only actions you hold yourself. **Everything** in the dashboard writes out every action available when the key is created; an action added to SDP later isn't granted to existing keys.
 
@@ -1073,8 +1073,8 @@ Solana. SDP never holds the funds.
   Poll the operation until it's done.
 
 Start with the [quickstart](/docs/earn/quickstart), or
-[run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
-locally without an API key, wallet or funds.
+[run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart),
+offline or on devnet.
 
 For an [SDP custody wallet](/docs/earn/integration-details#async-custody-execution),
 submit without a signed transaction and follow any provider approval steps.
@@ -1144,55 +1144,102 @@ Source: https://platform.solana.com/docs/earn/quickstart
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-To see the whole flow offline,
-[run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart).
+[The example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
+runs this deposit and then a withdrawal. Its dry run works offline.
 
-You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
-with the Earn **Execute** permission (`earn.execute`), which includes Read.
-Use your own wallet or one connected to your app. Fund it with the deposit
-token and devnet SOL for fees and account rent.
+You need:
 
-Every `POST` needs an `Idempotency-Key`. If no response arrives, resend
-the same request with the same key. You get the same operation, so nothing
-deposits twice.
+- A [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
+  with the Earn **Execute** permission (`earn.execute`), which includes Read.
+  Export it as `SDP_API_KEY`.
+- Your own wallet or one connected to your app, with devnet SOL
+  ([faucet](https://faucet.solana.com/)) for fees and account rent and devnet
+  USDC ([faucet](https://faucet.circle.com/)) to deposit.
+
+The TypeScript steps run in the example's folder on Node.js 24.22.1 or newer.
+They sign with a key file from the
+[Solana CLI](https://solana.com/docs/intro/installation):
+
+```bash
+git clone https://github.com/solana-foundation/solana-developer-platform.git
+cd solana-developer-platform/examples/earn-quickstart
+pnpm install
+solana-keygen new --outfile wallet.json
+```
+
+Fund that wallet, save the steps below in order as `quickstart.ts`, then run
+`node quickstart.ts`.
+
+Every `POST` needs an `Idempotency-Key`. Save it with the body before sending.
+If no response arrives, resend both unchanged. You get the same operation, so
+nothing deposits twice.
 
 ## 1. Prepare
 
-Send `POST /v1/earn/deposit` with a strategy that accepts deposits from
-[discovery](/docs/earn/strategies), the wallet that will sign and own the
-position, and the amount. `value` is in whole tokens, so `"100"` is 100 USDC:
+Send `POST /v1/earn/deposit` with a
+[strategy that accepts deposits](/docs/earn/strategies#pick-one-that-accepts-deposits),
+the wallet that will sign and own the position, and the amount. `value` is in
+whole tokens, so this deposits 10 devnet USDC:
 
 ```json title="deposit.json"
 {
   "strategyId": "<strategy-id>",
   "source": { "ownerAddress": "<wallet-address>" },
-  "amount": { "mint": "<deposit-mint>", "value": "100" }
+  "amount": { "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "value": "10" }
 }
 ```
 
 **TypeScript**
 
 ```ts
-const api = "https://sdp-api-devnet.solana.com";
-const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+import { openWallet } from "./wallet.ts"; // from the example
 
+type Operation = {
+  id: string;
+  actionId: string;
+  version: number;
+  nextAction:
+    | { type: "sign_transaction"; transaction: string }
+    | { type: "submit" | "wait" }
+    | null;
+};
+
+async function readOperation(response: Response) {
+  if (!response.ok) throw new Error(await response.text());
+  return ((await response.json()) as { data: { operation: Operation } }).data.operation;
+}
+
+const api = "https://sdp-api-devnet.solana.com";
+const headers = {
+  Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+  "Content-Type": "application/json",
+};
+const wallet = await openWallet("wallet.json");
+const deposit = {
+  strategyId: "<strategy-id>",
+  source: { ownerAddress: wallet.address },
+  amount: { mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", value: "10" },
+};
+
+// Reuse this key when you retry this request.
+const prepareKey = crypto.randomUUID();
 const prepared = await fetch(`${api}/v1/earn/deposit`, {
   method: "POST",
   headers: { ...headers, "Idempotency-Key": prepareKey },
   body: JSON.stringify(deposit),
 });
-if (!prepared.ok) throw new Error(await prepared.text());
-let { operation } = (await prepared.json()).data;
+let operation = await readOperation(prepared);
 if (prepared.headers.get("Idempotent-Replayed") === "true") {
   const latest = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
-  if (!latest.ok) throw new Error(await latest.text());
-  ({ operation } = (await latest.json()).data);
+  operation = await readOperation(latest);
 }
 ```
 
 **curl**
 
 ```bash
+# Reuse this key when you retry this request.
+PREPARE_KEY=$(uuidgen)
 curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
@@ -1213,7 +1260,7 @@ response has `Idempotent-Replayed: true`, read
       "actionId": "opa_…",
       "version": 1,
       "terms": {
-        "estimate": { "mint": "<share-mint>", "value": "98.41" },
+        "estimate": { "mint": "<share-mint>", "value": "<estimated-shares>" },
         "minimum": null,
         "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }]
       },
@@ -1230,18 +1277,19 @@ response has `Idempotent-Replayed: true`, read
 
 If preparation returns `400`, see [funding errors](/docs/earn/deposits#funding-errors).
 
-Review `terms` before signing. If someone else owns the wallet, show them
-the terms first. `estimate` is the quoted number of shares. A `null` estimate
-means the quote is unknown. `minimum` is the fewest shares the transaction
-accepts. A `null` minimum means there's no floor.
+Show the owner `terms` before they sign. `estimate` is the quoted number of
+shares, or `null` when there's no quote. `minimum` is the fewest shares the
+transaction accepts, or `null` when there's no floor.
 
 ## 2. Sign and submit
 
 When `nextAction.type` is `sign_transaction`, have the owner's wallet
 [sign](https://solana.com/docs/core/transactions) the v0 transaction in
-`nextAction.transaction` unchanged, before `lastValidBlockHeight` passes.
-Send it base64-encoded to `POST /v1/operations/{operationId}/submit` with
-`actionId` and `version`. SDP broadcasts it.
+`nextAction.transaction` unchanged. It expires once the network passes
+`lastValidBlockHeight`, about 30 seconds after you prepare it, so prepare when
+the owner is ready to sign. Send it base64-encoded to
+`POST /v1/operations/{operationId}/submit` with `actionId` and `version`. SDP
+broadcasts it.
 
 ```json title="submission.json"
 {
@@ -1254,26 +1302,33 @@ Send it base64-encoded to `POST /v1/operations/{operationId}/submit` with
 **TypeScript**
 
 ```ts
-let current = operation;
-const action = operation.nextAction?.type;
-if (action === "sign_transaction" || action === "submit") {
+const action = operation.nextAction;
+if (action?.type === "sign_transaction" || action?.type === "submit") {
+  // A custody wallet submits without signed bytes.
+  const signedTransaction =
+    action.type === "sign_transaction" ? await wallet.sign(action.transaction) : undefined;
+
+  // Reuse this key when you retry this request.
+  const submitKey = crypto.randomUUID();
   const submitted = await fetch(`${api}/v1/operations/${operation.id}/submit`, {
     method: "POST",
     headers: { ...headers, "Idempotency-Key": submitKey },
     body: JSON.stringify({
       actionId: operation.actionId,
       version: operation.version,
-      ...(action === "sign_transaction" && { signedTransaction }),
+      signedTransaction,
     }),
   });
-  if (!submitted.ok) throw new Error(await submitted.text());
-  current = (await submitted.json()).data.operation;
+  operation = await readOperation(submitted);
 }
 ```
 
 **curl**
 
 ```bash
+OPERATION_ID="op_…" # from the response
+# Reuse this key when you retry this request.
+SUBMIT_KEY=$(uuidgen)
 curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
@@ -1281,20 +1336,26 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
   --data-binary @submission.json
 ```
 
-Save the body and key before sending. If no response arrives, resend both
-unchanged. A `202` means SDP accepted it, so poll for the outcome.
+A `202` means SDP accepted it, so poll for the outcome.
 
 ## 3. Poll
 
 **TypeScript**
 
 ```ts
-while (current.nextAction?.type === "wait") {
-  await new Promise((resolve) => setTimeout(resolve, 3000));
+const sleep = (seconds: number) =>
+  new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+// Stop after two minutes. SDP keeps going, so you can read it again later.
+const deadline = Date.now() + 120_000;
+while (operation.nextAction?.type === "wait" && Date.now() < deadline) {
+  await sleep(3);
   const response = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
-  if (!response.ok) throw new Error(await response.text());
-  current = (await response.json()).data.operation;
+  const retryAfter = response.headers.get("Retry-After");
+  if (response.status === 429 && retryAfter) await sleep(Number(retryAfter));
+  else operation = await readOperation(response);
 }
+console.log(operation);
 ```
 
 **curl**
@@ -1345,7 +1406,8 @@ Source: https://platform.solana.com/docs/earn/concepts
 - A **position** is one wallet's holding in one strategy. A deposit creates it.
   To [withdraw](/docs/earn/withdrawals), pass its `positionId`.
 - An **operation** tracks one deposit or withdrawal from preparation to
-  settlement. Every write returns one that you poll for progress.
+  settlement. Every write returns one. SDP sends no webhooks for operations, so
+  poll.
 
 ## Who signs
 
@@ -1395,19 +1457,19 @@ then, its shares can sit in escrow. SDP keeps no omnibus wallet or pool and only
 records these movements. Any pooling happens at the provider, which can also
 upgrade its program or restrict redemptions.
 
-Before signing, check that the transaction calls the provider's program and
-uses the strategy's `providerReference` vault. SDP runs the same checks every
-time it builds a transaction. For Kamino, the
+Before signing, check that the transaction calls the provider's program. A
+deposit or a withdrawal of shares also includes the strategy's
+`providerReference`: the vault for Kamino and Veda, the deposit token's mint for
+Jupiter Lend and the PRIME mint for Hastra. For Kamino, the
 [program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/kamino-programs.ts)
 lists the program on each cluster.
 
 ## One integration, many wallets
 
-If your app serves multiple people, one API key can cover all their wallets.
-Pass the owner's address as `source.ownerAddress` for deposits. No wallet
-registration is required. Withdrawals use the owner of the position.
-Keep the mapping from each user to their wallets on your backend and filter
-reads by owner.
+One API key can cover every wallet in your app, with no registration. Pass the
+owner's address as `source.ownerAddress` for deposits. Withdrawals use the
+owner of the position. Keep the mapping from each user to their wallets on your
+backend and filter reads by owner.
 
 ```http
 GET /v1/earn/positions?ownerAddress=<wallet-address>
@@ -1418,6 +1480,19 @@ An owner filter doesn't enforce access. Your key can read other users'
 records in the same project and environment. Keep the key on your backend,
 authenticate each user and verify control of the wallet before forwarding
 a request. A public balance alone doesn't prove control.
+
+The wallets share the key's
+[request limits](/docs/reference/conventions/rate-limits#api-quotas). Polling
+one operation every 3 seconds uses 20 requests a minute, so poll only while its
+owner is waiting. Read every wallet's
+[positions](/docs/earn/balances#totals-and-earnings) in one call and cache them:
+
+```http
+GET /v1/earn/positions?sourceType=address&includeSummary=true&includeOwnerAddresses=true&includePositions=true
+```
+
+Every position with a balance is in `summary.totalsByStrategy[].positions`. The
+top-level `positions` is one page.
 
 ### Customer balances in the dashboard
 
@@ -1501,9 +1576,11 @@ reasons are the same for every provider. If the reason is absent or new, show
 A `403` with `region_unavailable` means the organization's jurisdiction
 [blocks the deposit](/docs/earn/strategies#pick-one-that-accepts-deposits). A
 `409` with `deposit_ineligible` means the wallet
-[isn't eligible](/docs/earn/integration-details#provider-eligibility). A
-provider outage returns `503` and a sponsor failure returns `500`. Don't ask
-the owner for funds after either.
+[isn't eligible](/docs/earn/integration-details#provider-eligibility).
+
+Don't ask the owner for funds when the provider or fee sponsor fails. An
+outage at either returns `503`, a busy sponsor `429` and a sponsor short of SOL
+`500`.
 
 ## How the calls fit together
 
@@ -1550,7 +1627,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `shareMint` | The receipt token a deposit gives you. |
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every devnet strategy. |
 | `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
-| `capabilities.deposit` | `true` when you can deposit. Preparation still checks status, limits and the exposure cap. |
+| `capabilities.deposit` | `true` when you can deposit. Preparation checks again. |
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
@@ -1644,16 +1721,16 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [deposit terms](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). Check the [`providerFee`](/docs/earn/integration-details#fees-and-rates) and the selected route's [`minimumRemainingShares`](/docs/earn/withdrawals#withdrawal-limits) when available. |
 | `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
-| `canCancel` | Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal) whose route allows it. Never for a transaction an owner still has to sign. `cancelRequestedAt` alone doesn't confirm cancellation. |
+| `canCancel` | Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal) whose route allows it. Never for a transaction an owner still has to sign. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` before showing a payout. |
-| `error` | A `code` and a `message`. Final only when `status` is `failed`. See [failure codes](/docs/earn/integration-details#failure-codes). |
+| `error` | A `code` and a `message`. Final once `status` is `failed` or `cancelled`. See [failure codes](/docs/earn/integration-details#failure-codes). |
 
 | `status` | Meaning |
 | --- | --- |
 | `prepared` | Waiting for a signature or submission. |
 | `queued` | SDP accepted the submission. Signing or broadcast may still be pending. |
-| `awaiting_signature` | Follow `nextAction` for provider approval and keep polling. |
+| `awaiting_signature` | Waiting for provider approval, or for the outcome of a signed transaction SDP stopped sending. Follow `nextAction`. |
 | `submitted` | SDP is checking for confirmation. Keep polling even if the blockhash has expired. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
@@ -1690,18 +1767,19 @@ cluster. The examples use `api` and `headers` from the
 ```ts
 type Strategy = { id: string; capabilities: { deposit: boolean } };
 
+const mint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"; // devnet USDC
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
 if (!response.ok) throw new Error(`Discovery failed (${response.status})`);
-const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
+const { strategies } = ((await response.json()) as { data: { strategies: Strategy[] } }).data;
 const open = strategies.filter((strategy) => strategy.capabilities.deposit);
 ```
 
 **curl**
 
 ```bash
-curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token-mint>&pageSize=100" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU&pageSize=100" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -1712,9 +1790,8 @@ lists every allowed value. For `depositMint`, use the token's base58 Solana
 mint address. Devnet strategies have no rate, so `minApy` and `maxApy`
 match none of them.
 
-`sourceKind` says where the yield comes from, `defi` or `rwa`. On mainnet,
-Veda's USDC PRIME and OUSD PRIME are `rwa` and give exposure to Figure
-PRIME. The devnet Test Vault is `defi`.
+`sourceKind` is `defi` for on-chain lending and vaults, and `rwa` for
+real-world assets.
 
 Add `includeCatalogueOnly=true` to also list active strategies closed to new
 deposits, such as the strategy behind a
@@ -1726,7 +1803,7 @@ Identify a strategy by `id` or `providerReference` and show its `name`.
 
 Deposit only where `capabilities.deposit` is `true`, passing the strategy's
 `id` as `strategyId` to [prepare a deposit](/docs/earn/deposits). Preparation
-still checks provider limits and SDP's exposure caps.
+still checks provider limits.
 
 If `capabilities.deposit` is `false`, check `capabilities.depositUnavailableReason`.
 
@@ -1929,21 +2006,9 @@ SDP checks these at preparation and again before it sends:
 If an accepted deposit stops qualifying, SDP reports `DEPOSIT_REFUSED` and
 keeps tracking anything that could still land.
 
-### Project limits
-
-A project can have a rolling deposit limit per funding mint. It applies to
-API-key deposits with `source.ownerAddress`, shared by all keys. Each
-preparation counts, signed or not, and a same-key retry doesn't count twice.
-
-Over the limit you get `409 PARTNER_DEPOSIT_LIMIT`, so retry with the same
-key and body once there's room. `503` means SDP couldn't check usage.
-Custody-wallet and dashboard deposits and all withdrawals are exempt.
-
-### Vault exposure cap
-
-SDP caps each vault's total deposits across all organizations. Over the cap
-you get `409 VAULT_EXPOSURE_CAP`, so deposit less or wait. SDP checks again
-before sending. Withdrawals are never capped.
+Where SDP has set a limit, a deposit can return `409 VAULT_EXPOSURE_CAP` or
+`409 PARTNER_DEPOSIT_LIMIT`. Deposit less, or retry later with the same key and
+body.
 
 ## Review
 
@@ -2038,11 +2103,12 @@ These examples use `api` and `headers` from the [quickstart](/docs/earn/quicksta
 **TypeScript**
 
 ```ts
+const ownerAddress = "<wallet-address>";
 const response = await fetch(`${api}/v1/earn/positions?ownerAddress=${ownerAddress}`, {
   headers,
 });
 if (!response.ok) throw new Error(`Position list failed (${response.status})`);
-const { positions } = (await response.json()).data;
+const { positions } = ((await response.json()) as { data: { positions: { id: string }[] } }).data;
 ```
 
 **curl**
@@ -2081,11 +2147,12 @@ can also include `suggestedPayoutMint`.
 **TypeScript**
 
 ```ts
+const positionId = "<position-id>";
 const response = await fetch(`${api}/v1/earn/positions/${encodeURIComponent(positionId)}`, {
   headers,
 });
 if (!response.ok) throw new Error(`Position read failed (${response.status})`);
-const position = (await response.json()).data;
+const position = ((await response.json()) as { data: { id: string } }).data;
 ```
 
 **curl**
@@ -2254,7 +2321,8 @@ owner-signed transaction to SDP with the sponsor signature empty.
 the least the withdrawal pays, which the program checks on chain. If you omit
 it, the strategy's `withdrawalSlippage.defaultToleranceBps` applies. Swap
 exits have a default. Vault exits have none, so they can pay less than quoted.
-Kamino vaults ignore `slippageBps` and return `terms.minimum: null`. See
+Kamino vaults and delayed routes ignore `slippageBps` and return
+`terms.minimum: null`. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
 
 | `amount.kind` | Withdraws |
@@ -2452,7 +2520,7 @@ redemption can pay at par or net asset value.
 | Kamino vaults | `direct` | None. |
 | Jupiter Lend USDC and USDT | `direct` | None. |
 | Veda vaults | `direct` through the vault's teller, while the vault allows instant withdrawals. | `solver_queue`, a discounted request a solver fills. |
-| Hastra PRIME | None by default. `direct` through Jupiter where the deployment enables it. | `operator_redemption`: PRIME converts to wYLDS at once, and Hastra's operator pays USDC at par later. |
+| Hastra PRIME | None by default. `direct` through Jupiter where the deployment enables it. | `operator_redemption`: PRIME converts to wYLDS at once, and Hastra's operator pays USDC at par later. Hastra gives no payout time, so `estimatedSeconds` is `null`. Each wallet can have one open redemption. After it closes, wait a few minutes before the next. |
 
 ## Sign, submit and track
 
@@ -2578,9 +2646,9 @@ Source: https://platform.solana.com/docs/guides/embedded-yield
 
 Use your own wallet or let people connect theirs to browse strategies,
 deposit and track balances in your app.
-Run the [offline quickstart example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
-for a single deposit or the [Northstar Bank example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/embedded-yield-bank)
-for devnet deposits and withdrawals in a Next.js app.
+Run the [quickstart example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
+for one devnet deposit and withdrawal, or the [Northstar Bank example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/embedded-yield-bank)
+for a Next.js app that does both.
 
 ## Who does what
 
@@ -2604,8 +2672,6 @@ for devnet deposits and withdrawals in a Next.js app.
   The Terms of Use require this and suggest wording.
 - Check investor eligibility with the issuer. SDP checks the organization's
   declared jurisdiction separately.
-- Confirm any [project limits](/docs/earn/deposits#project-limits) by funding
-  mint and rolling window. All keys in a project share the allowance.
 
 ## Sponsor the network fee
 
@@ -2846,10 +2912,9 @@ operation for the payout.
 ### Cancellation
 
 Send `{}` to `POST /v1/operations/{operationId}/cancel` with `earn.manage` and
-a new `Idempotency-Key` while `canCancel` is `true`. For custody, that's
-before SDP sends the request to the provider and while it awaits your
-approval. Wait for `status: "cancelled"`, because the transaction can still
-land until then.
+a new `Idempotency-Key` while `canCancel` is `true`. For custody, that's until
+you submit, and again while the provider waits for your approval. Wait for
+`status: "cancelled"`, because the transaction can still land until then.
 
 Once a provider holds a withdrawal, cancelling also needs `earn.execute` and
 returns a new operation. See
@@ -2896,8 +2961,8 @@ While an operation is unfinished, its `error` isn't final, so follow
 `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support
 and don't resubmit. A review can still resume settlement.
 
-Once `status` is `failed`, check `error.code` in the operation detail or list.
-Use a new `Idempotency-Key` for any replacement.
+Once `status` is `failed` or `cancelled`, check any `error.code` in the
+operation detail or list. Use a new `Idempotency-Key` for any replacement.
 
 | Code | What happened | What to do |
 | --- | --- | --- |
@@ -2907,7 +2972,7 @@ Use a new `Idempotency-Key` for any replacement.
 | `CUSTODY_POLICY_REFUSED` | The custody wallet's signing policy refused it. | Update the policy, then prepare again. |
 | `CUSTODY_NOT_SENT` | The custody provider never received it. | Check `error.message`, then prepare again. |
 | `CUSTODY_APPROVAL_EXPIRED` | The approval window closed. | Prepare again and approve before the deadline. |
-| `DEPOSIT_REFUSED` | The deposit stopped qualifying before SDP sent it. | Check [wallet eligibility](#provider-eligibility) and [vault capacity](/docs/earn/deposits#vault-exposure-cap). |
+| `DEPOSIT_REFUSED` | The deposit stopped qualifying, or the vault reached a limit, before SDP sent it. | Check `error.message`, then [strategy and wallet eligibility](/docs/earn/deposits#strategy-and-wallet-eligibility). |
 | `CUSTODY_EXECUTION_REFUSED` | A review found no effect on the position. | Contact support. Never retry automatically. |
 | `REDEMPTION_SUPERSEDED` | Cancelling a later redemption from the same wallet ended tracking, without proving this one's outcome. | Investigate. Never retry automatically. |
 
@@ -2985,10 +3050,10 @@ with the same key.
 
 Resume from each operation's `nextAction`.
 `GET /v1/operations?ownerAddress=...&operationIds=op_a,op_b&limit=100` tracks
-up to 100 operations at once. For an external wallet, include `ownerAddress`
-even with known IDs. Filters still apply, and missing or inaccessible
-IDs are omitted. Poll often right after submission and less often during
-settlement. See [activity filters](/docs/earn/balances#activity).
+up to 100 of one owner's operations at once. For an external wallet, include
+`ownerAddress` even with known IDs. Filters still apply, and missing or
+inaccessible IDs are omitted. Poll often right after submission and less often
+during settlement. See [activity filters](/docs/earn/balances#activity).
 
 After you submit, prepare a replacement only once the operation is `failed`,
 and check its [failure code](#failure-codes) first.
@@ -37192,7 +37257,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** One page of strategies. A missing rate means the APY is unknown.
+- **`200`** One page of strategies. A null `rate.value` means the APY is unknown.
 
   - **`data`** · `object` · required
 
@@ -37696,7 +37761,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`walletId`** · `string` · min length 1 · max length 128
 
-  One SDP custody wallet's positions. Can't be combined with ownerAddress.
+  One custody wallet's positions, by its SDP `id`. Can't be combined with ownerAddress.
 
 - **`ownerAddress`** · `string` · min length 32 · max length 44 · pattern `^[1-9A-HJ-NP-Za-km-z]+$` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
@@ -38140,7 +38205,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`503`** Service Unavailable
+- **`503`** SDP couldn't confirm an `afterMovementIds` entry or check your request quota. Retry later.
 
   Same fields as `401`.
 
@@ -38532,7 +38597,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`503`** SDP couldn't confirm an `afterMovementIds` entry, or read a discovered holding's balance. Retry later.
+- **`503`** SDP couldn't confirm an `afterMovementIds` entry, read a discovered holding's balance or check your request quota. Retry later.
 
   Same fields as `401`.
 
@@ -38916,7 +38981,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -39104,7 +39169,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -39112,7 +39177,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -39280,7 +39345,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. If the wallet already has a different `externalId`, omit it or repeat the original one. For `PARTNER_DEPOSIT_LIMIT` in `error.code` (API keys, `source.ownerAddress`), wait for [project capacity](/docs/earn/deposits#project-limits), then retry with the same key and body. For `VAULT_EXPOSURE_CAP` in `error.code`, deposit less or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).
+- **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. If the wallet already has a different `externalId`, omit it or repeat the original one. Where SDP has set a deposit limit, `error.code` can also be `VAULT_EXPOSURE_CAP` or `PARTNER_DEPOSIT_LIMIT`.
 
   Same fields as `401`.
 
@@ -39920,7 +39985,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -40108,7 +40173,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -40116,7 +40181,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -40648,7 +40713,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`walletId`** · `string` · min length 1 · max length 256
 
-  One SDP custody wallet's operations. Can't be combined with ownerAddress.
+  One custody wallet's operations, by its SDP `id`. Can't be combined with ownerAddress.
 
 - **`positionId`** · `string` · min length 1 · max length 1024
 
@@ -40876,7 +40941,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -41064,7 +41129,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -41072,7 +41137,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -41234,7 +41299,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`404`** Not Found
+- **`404`** The custody wallet is missing or inaccessible.
 
   Same fields as `401`.
 
@@ -41719,7 +41784,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -41907,7 +41972,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -41915,7 +41980,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -42506,7 +42571,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -42694,7 +42759,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -42702,7 +42767,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -42886,30 +42951,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`501`** The provider does not support this operation.
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
 - **`503`** Service Unavailable
 
   Same fields as `401`.
@@ -42920,7 +42961,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `202`, `404`, `500`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -43309,7 +43350,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -43497,7 +43538,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -43505,7 +43546,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -43669,7 +43710,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `401`.
 
-- **`409`** Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel). For `deposit_ineligible`, retry only after the wallet becomes eligible. For `VAULT_EXPOSURE_CAP` (in `error.code`), wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap) or prepare a smaller deposit. Without a reason, read the operation before trying again.
+- **`409`** Use the same key or member that prepared the operation. Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel). For `stale_operation_action`, review the latest action. For `operation_in_progress`, keep polling. For `deposit_ineligible`, retry only after the wallet becomes eligible. Where SDP has set a vault limit, `error.code` can also be `VAULT_EXPOSURE_CAP`. Without a reason, read the operation before trying again.
 
   Same fields as `401`.
 
@@ -43924,11 +43965,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
-  Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
+  Ignored unless a provider already holds the withdrawal. Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes.
 
 - **`sponsorFees`** · `boolean`
 
-  For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
+  Ignored unless a provider already holds the withdrawal. For an eligible owner address, set true to request SDP sponsorship of network fees and eligible rent. Omit feePayer. Sign promptly and return the original message with the sponsor signature empty. If unavailable, preparation fails.
 
 ## Responses
 
@@ -44134,7 +44175,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`walletId`** · `string` · required · min length 1 · max length 256
 
-            SDP custody wallet authorizing this action.
+            Custody wallet authorizing this action, by its SDP `id`.
 
           - **`network`** · `string` · required · one of `devnet`, `mainnet-beta`
 
@@ -44322,7 +44363,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`canCancel`** · `boolean` · required
 
-        Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
+        Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid withdrawal whose route allows it. Never for a transaction an owner still has to sign. Requires `earn.manage`, plus `earn.execute` once a provider holds it.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -44330,7 +44371,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`error`** · `object | null` · required
 
-        The latest problem, as `code` and `message`. It's final only when `status` is `failed`, so otherwise follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
+        The latest problem, as `code` and `message`. It's final once `status` is `failed` or `cancelled`. Until then, follow `nextAction`. For `PROVIDER_SETTLEMENT_MISMATCH` or `CUSTODY_EXECUTION_REFUSED`, contact support. See [failure codes](/docs/earn/integration-details#failure-codes).
 
         - **`code`** · `string` · required · min length 1 · max length 256
 

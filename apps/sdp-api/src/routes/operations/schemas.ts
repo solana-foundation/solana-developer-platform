@@ -38,7 +38,9 @@ export const operationsListQuerySchema = z
       .string()
       .min(1)
       .max(256)
-      .describe("One SDP custody wallet's operations. Can't be combined with ownerAddress.")
+      .describe(
+        "One custody wallet's operations, by its SDP `id`. Can't be combined with ownerAddress."
+      )
       .optional(),
     positionId: z
       .string()

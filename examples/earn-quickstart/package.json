@@ -1,5 +1,12 @@
 {
   "name": "earn-quickstart",
   "private": true,
-  "type": "module"
+  "packageManager": "pnpm@10.16.0",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "type": "module",
+  "dependencies": {
+    "@solana/kit": "7.1.1"
+  }
 }

@@ -61,9 +61,11 @@ reasons are the same for every provider. If the reason is absent or new, show
 A `403` with `region_unavailable` means the organization's jurisdiction
 [blocks the deposit](/docs/earn/strategies#pick-one-that-accepts-deposits). A
 `409` with `deposit_ineligible` means the wallet
-[isn't eligible](/docs/earn/integration-details#provider-eligibility). A
-provider outage returns `503` and a sponsor failure returns `500`. Don't ask
-the owner for funds after either.
+[isn't eligible](/docs/earn/integration-details#provider-eligibility).
+
+Don't ask the owner for funds when the provider or fee sponsor fails. An
+outage at either returns `503`, a busy sponsor `429` and a sponsor short of SOL
+`500`.
 
 ## How the calls fit together
 
@@ -110,7 +112,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `shareMint` | The receipt token a deposit gives you. |
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every devnet strategy. |
 | `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
-| `capabilities.deposit` | `true` when you can deposit. Preparation still checks status, limits and the exposure cap. |
+| `capabilities.deposit` | `true` when you can deposit. Preparation checks again. |
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
@@ -204,16 +206,16 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [deposit terms](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). Check the [`providerFee`](/docs/earn/integration-details#fees-and-rates) and the selected route's [`minimumRemainingShares`](/docs/earn/withdrawals#withdrawal-limits) when available. |
 | `terms.transactionSummary` | For custody, [check the programs, accounts and fee payer](/docs/earn/integration-details#review-a-custody-transaction) for this action and version. |
-| `canCancel` | Whether `/cancel` works now. True for a custody operation before dispatch or during approval, and for an unpaid [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal) whose route allows it. Never for a transaction an owner still has to sign. `cancelRequestedAt` alone doesn't confirm cancellation. |
+| `canCancel` | Whether `/cancel` works now. True for a custody operation until you submit it or while its provider waits for approval, and for an unpaid [pending withdrawal](/docs/earn/withdrawals#cancel-a-pending-withdrawal) whose route allows it. Never for a transaction an owner still has to sign. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Check `positionId` and `signature` when available. Queued withdrawals and unresolved redemptions include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` before showing a payout. |
-| `error` | A `code` and a `message`. Final only when `status` is `failed`. See [failure codes](/docs/earn/integration-details#failure-codes). |
+| `error` | A `code` and a `message`. Final once `status` is `failed` or `cancelled`. See [failure codes](/docs/earn/integration-details#failure-codes). |
 
 | `status` | Meaning |
 | --- | --- |
 | `prepared` | Waiting for a signature or submission. |
 | `queued` | SDP accepted the submission. Signing or broadcast may still be pending. |
-| `awaiting_signature` | Follow `nextAction` for provider approval and keep polling. |
+| `awaiting_signature` | Waiting for provider approval, or for the outcome of a signed transaction SDP stopped sending. Follow `nextAction`. |
 | `submitted` | SDP is checking for confirmation. Keep polling even if the blockhash has expired. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |

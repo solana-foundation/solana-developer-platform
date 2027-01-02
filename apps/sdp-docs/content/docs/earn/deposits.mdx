@@ -101,21 +101,9 @@ SDP checks these at preparation and again before it sends:
 If an accepted deposit stops qualifying, SDP reports `DEPOSIT_REFUSED` and
 keeps tracking anything that could still land.
 
-### Project limits
-
-A project can have a rolling deposit limit per funding mint. It applies to
-API-key deposits with `source.ownerAddress`, shared by all keys. Each
-preparation counts, signed or not, and a same-key retry doesn't count twice.
-
-Over the limit you get `409 PARTNER_DEPOSIT_LIMIT`, so retry with the same
-key and body once there's room. `503` means SDP couldn't check usage.
-Custody-wallet and dashboard deposits and all withdrawals are exempt.
-
-### Vault exposure cap
-
-SDP caps each vault's total deposits across all organizations. Over the cap
-you get `409 VAULT_EXPOSURE_CAP`, so deposit less or wait. SDP checks again
-before sending. Withdrawals are never capped.
+Where SDP has set a limit, a deposit can return `409 VAULT_EXPOSURE_CAP` or
+`409 PARTNER_DEPOSIT_LIMIT`. Deposit less, or retry later with the same key and
+body.
 
 ## Review
 

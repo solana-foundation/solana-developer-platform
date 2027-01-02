@@ -13,17 +13,18 @@ cluster. The examples use `api` and `headers` from the
 ```ts
 type Strategy = { id: string; capabilities: { deposit: boolean } };
 
+const mint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"; // devnet USDC
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
 if (!response.ok) throw new Error(`Discovery failed (${response.status})`);
-const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
+const { strategies } = ((await response.json()) as { data: { strategies: Strategy[] } }).data;
 const open = strategies.filter((strategy) => strategy.capabilities.deposit);
 ```
 </Tab>
 <Tab value="curl">
 ```bash
-curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token-mint>&pageSize=100" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU&pageSize=100" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 </Tab>
@@ -36,9 +37,8 @@ lists every allowed value. For `depositMint`, use the token's base58 Solana
 mint address. Devnet strategies have no rate, so `minApy` and `maxApy`
 match none of them.
 
-`sourceKind` says where the yield comes from, `defi` or `rwa`. On mainnet,
-Veda's USDC PRIME and OUSD PRIME are `rwa` and give exposure to Figure
-PRIME. The devnet Test Vault is `defi`.
+`sourceKind` is `defi` for on-chain lending and vaults, and `rwa` for
+real-world assets.
 
 Add `includeCatalogueOnly=true` to also list active strategies closed to new
 deposits, such as the strategy behind a
@@ -50,7 +50,7 @@ Identify a strategy by `id` or `providerReference` and show its `name`.
 
 Deposit only where `capabilities.deposit` is `true`, passing the strategy's
 `id` as `strategyId` to [prepare a deposit](/docs/earn/deposits). Preparation
-still checks provider limits and SDP's exposure caps.
+still checks provider limits.
 
 If `capabilities.deposit` is `false`, check `capabilities.depositUnavailableReason`.
 

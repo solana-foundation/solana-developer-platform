@@ -4,54 +4,101 @@ title: Quickstart
 description: Prepare, sign and track your first devnet deposit.
 ---
 
-To see the whole flow offline,
-[run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart).
+[The example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
+runs this deposit and then a withdrawal. Its dry run works offline.
 
-You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
-with the Earn **Execute** permission (`earn.execute`), which includes Read.
-Use your own wallet or one connected to your app. Fund it with the deposit
-token and devnet SOL for fees and account rent.
+You need:
 
-Every `POST` needs an `Idempotency-Key`. If no response arrives, resend
-the same request with the same key. You get the same operation, so nothing
-deposits twice.
+- A [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
+  with the Earn **Execute** permission (`earn.execute`), which includes Read.
+  Export it as `SDP_API_KEY`.
+- Your own wallet or one connected to your app, with devnet SOL
+  ([faucet](https://faucet.solana.com/)) for fees and account rent and devnet
+  USDC ([faucet](https://faucet.circle.com/)) to deposit.
+
+The TypeScript steps run in the example's folder on Node.js 24.22.1 or newer.
+They sign with a key file from the
+[Solana CLI](https://solana.com/docs/intro/installation):
+
+```bash
+git clone https://github.com/solana-foundation/solana-developer-platform.git
+cd solana-developer-platform/examples/earn-quickstart
+pnpm install
+solana-keygen new --outfile wallet.json
+```
+
+Fund that wallet, save the steps below in order as `quickstart.ts`, then run
+`node quickstart.ts`.
+
+Every `POST` needs an `Idempotency-Key`. Save it with the body before sending.
+If no response arrives, resend both unchanged. You get the same operation, so
+nothing deposits twice.
 
 ## 1. Prepare
 
-Send `POST /v1/earn/deposit` with a strategy that accepts deposits from
-[discovery](/docs/earn/strategies), the wallet that will sign and own the
-position, and the amount. `value` is in whole tokens, so `"100"` is 100 USDC:
+Send `POST /v1/earn/deposit` with a
+[strategy that accepts deposits](/docs/earn/strategies#pick-one-that-accepts-deposits),
+the wallet that will sign and own the position, and the amount. `value` is in
+whole tokens, so this deposits 10 devnet USDC:
 
 ```json title="deposit.json"
 {
   "strategyId": "<strategy-id>",
   "source": { "ownerAddress": "<wallet-address>" },
-  "amount": { "mint": "<deposit-mint>", "value": "100" }
+  "amount": { "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "value": "10" }
 }
 ```
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
-const api = "https://sdp-api-devnet.solana.com";
-const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+import { openWallet } from "./wallet.ts"; // from the example
 
+type Operation = {
+  id: string;
+  actionId: string;
+  version: number;
+  nextAction:
+    | { type: "sign_transaction"; transaction: string }
+    | { type: "submit" | "wait" }
+    | null;
+};
+
+async function readOperation(response: Response) {
+  if (!response.ok) throw new Error(await response.text());
+  return ((await response.json()) as { data: { operation: Operation } }).data.operation;
+}
+
+const api = "https://sdp-api-devnet.solana.com";
+const headers = {
+  Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+  "Content-Type": "application/json",
+};
+const wallet = await openWallet("wallet.json");
+const deposit = {
+  strategyId: "<strategy-id>",
+  source: { ownerAddress: wallet.address },
+  amount: { mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", value: "10" },
+};
+
+// Reuse this key when you retry this request.
+const prepareKey = crypto.randomUUID();
 const prepared = await fetch(`${api}/v1/earn/deposit`, {
   method: "POST",
   headers: { ...headers, "Idempotency-Key": prepareKey },
   body: JSON.stringify(deposit),
 });
-if (!prepared.ok) throw new Error(await prepared.text());
-let { operation } = (await prepared.json()).data;
+let operation = await readOperation(prepared);
 if (prepared.headers.get("Idempotent-Replayed") === "true") {
   const latest = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
-  if (!latest.ok) throw new Error(await latest.text());
-  ({ operation } = (await latest.json()).data);
+  operation = await readOperation(latest);
 }
 ```
 </Tab>
 <Tab value="curl">
 ```bash
+# Reuse this key when you retry this request.
+PREPARE_KEY=$(uuidgen)
 curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
@@ -74,7 +121,7 @@ response has `Idempotent-Replayed: true`, read
       "actionId": "opa_…",
       "version": 1,
       "terms": {
-        "estimate": { "mint": "<share-mint>", "value": "98.41" },
+        "estimate": { "mint": "<share-mint>", "value": "<estimated-shares>" },
         "minimum": null,
         "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }]
       },
@@ -91,18 +138,19 @@ response has `Idempotent-Replayed: true`, read
 
 If preparation returns `400`, see [funding errors](/docs/earn/deposits#funding-errors).
 
-Review `terms` before signing. If someone else owns the wallet, show them
-the terms first. `estimate` is the quoted number of shares. A `null` estimate
-means the quote is unknown. `minimum` is the fewest shares the transaction
-accepts. A `null` minimum means there's no floor.
+Show the owner `terms` before they sign. `estimate` is the quoted number of
+shares, or `null` when there's no quote. `minimum` is the fewest shares the
+transaction accepts, or `null` when there's no floor.
 
 ## 2. Sign and submit
 
 When `nextAction.type` is `sign_transaction`, have the owner's wallet
 [sign](https://solana.com/docs/core/transactions) the v0 transaction in
-`nextAction.transaction` unchanged, before `lastValidBlockHeight` passes.
-Send it base64-encoded to `POST /v1/operations/{operationId}/submit` with
-`actionId` and `version`. SDP broadcasts it.
+`nextAction.transaction` unchanged. It expires once the network passes
+`lastValidBlockHeight`, about 30 seconds after you prepare it, so prepare when
+the owner is ready to sign. Send it base64-encoded to
+`POST /v1/operations/{operationId}/submit` with `actionId` and `version`. SDP
+broadcasts it.
 
 ```json title="submission.json"
 {
@@ -115,25 +163,32 @@ Send it base64-encoded to `POST /v1/operations/{operationId}/submit` with
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
-let current = operation;
-const action = operation.nextAction?.type;
-if (action === "sign_transaction" || action === "submit") {
+const action = operation.nextAction;
+if (action?.type === "sign_transaction" || action?.type === "submit") {
+  // A custody wallet submits without signed bytes.
+  const signedTransaction =
+    action.type === "sign_transaction" ? await wallet.sign(action.transaction) : undefined;
+
+  // Reuse this key when you retry this request.
+  const submitKey = crypto.randomUUID();
   const submitted = await fetch(`${api}/v1/operations/${operation.id}/submit`, {
     method: "POST",
     headers: { ...headers, "Idempotency-Key": submitKey },
     body: JSON.stringify({
       actionId: operation.actionId,
       version: operation.version,
-      ...(action === "sign_transaction" && { signedTransaction }),
+      signedTransaction,
     }),
   });
-  if (!submitted.ok) throw new Error(await submitted.text());
-  current = (await submitted.json()).data.operation;
+  operation = await readOperation(submitted);
 }
 ```
 </Tab>
 <Tab value="curl">
 ```bash
+OPERATION_ID="op_…" # from the response
+# Reuse this key when you retry this request.
+SUBMIT_KEY=$(uuidgen)
 curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
@@ -143,20 +198,26 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
 </Tab>
 </Tabs>
 
-Save the body and key before sending. If no response arrives, resend both
-unchanged. A `202` means SDP accepted it, so poll for the outcome.
+A `202` means SDP accepted it, so poll for the outcome.
 
 ## 3. Poll
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
-while (current.nextAction?.type === "wait") {
-  await new Promise((resolve) => setTimeout(resolve, 3000));
+const sleep = (seconds: number) =>
+  new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+// Stop after two minutes. SDP keeps going, so you can read it again later.
+const deadline = Date.now() + 120_000;
+while (operation.nextAction?.type === "wait" && Date.now() < deadline) {
+  await sleep(3);
   const response = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
-  if (!response.ok) throw new Error(await response.text());
-  current = (await response.json()).data.operation;
+  const retryAfter = response.headers.get("Retry-After");
+  if (response.status === 429 && retryAfter) await sleep(Number(retryAfter));
+  else operation = await readOperation(response);
 }
+console.log(operation);
 ```
 </Tab>
 <Tab value="curl">
