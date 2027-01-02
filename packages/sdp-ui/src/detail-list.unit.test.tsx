@@ -71,6 +71,16 @@ describe("DetailList", () => {
     expect(markup).toMatch(/^<dl class="mt-6">/);
   });
 
+  it("takes a list's own attributes, so a page can name it and focus it", () => {
+    const markup = renderToStaticMarkup(
+      <DetailList aria-label="Terms" tabIndex={-1}>
+        <DetailRow label="Type">Business</DetailRow>
+      </DetailList>
+    );
+
+    expect(markup).toMatch(/^<dl aria-label="Terms" tabindex="-1">/);
+  });
+
   it("draws a summary on the default divider instead of per-row rules", () => {
     const markup = renderToStaticMarkup(
       <DetailList variant="summary">

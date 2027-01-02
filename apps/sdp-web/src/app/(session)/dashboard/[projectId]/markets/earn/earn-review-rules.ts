@@ -37,26 +37,32 @@ export function reviewDescription(operation: Operation): string | undefined {
 }
 
 /**
- * What a review's buttons do at each renewal stage: submit while the terms are current, nothing
- * while they renew, and a retry once a renewal fails.
+ * What a review waits on: nothing, so it takes a press; a renewal nobody asked for, which holds only
+ * what acts on the operation; or the answer to a press, which holds everything.
+ */
+export type EarnReviewWait = "none" | "renewal" | "press";
+
+/**
+ * What a review's buttons do at each renewal stage: submit while the terms are current, wait
+ * while a request runs, and offer a retry once a renewal fails.
  *
  * @param stage - Where the terms stand.
- * @param busy - An action on the operation is running.
+ * @param wait - What the review waits on.
  * @param expired - The terms under review have lapsed.
- * @returns Whether to offer a retry, and the submit button's state.
+ * @returns Whether to offer a retry, and what the submit button waits on.
  */
 export function reviewButtonState(
   stage: EarnReviewRenewal["type"],
-  busy: boolean,
+  wait: EarnReviewWait,
   expired: boolean
-) {
+): { offerRetry: boolean; submitWait: EarnReviewWait } {
   switch (stage) {
     case "current":
-      return { offerRetry: false, submitDisabled: busy || expired, submitLoading: busy };
+      return { offerRetry: false, submitWait: expired && wait === "none" ? "renewal" : wait };
     case "renewing":
-      return { offerRetry: false, submitDisabled: true, submitLoading: false };
+      return { offerRetry: false, submitWait: wait };
     case "stale":
-      return { offerRetry: !busy, submitDisabled: true, submitLoading: false };
+      return { offerRetry: true, submitWait: "renewal" };
     default: {
       const unhandled: never = stage;
       throw new Error(`Unknown Earn review renewal stage: ${unhandled}`);

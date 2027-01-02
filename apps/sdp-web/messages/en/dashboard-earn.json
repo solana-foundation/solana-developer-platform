@@ -1309,6 +1309,8 @@
       "close": "Close",
       "review": "Review",
       "actionFailed": "Couldn’t complete that. Try again.",
+      "submitUnconfirmed": "That may not have gone through. It’s safe to press again: it won’t be sent twice.",
+      "savedRequestUnavailable": "The saved preparation is unavailable. Check activity before starting another request.",
       "estimate": "Estimated proceeds",
       "estimatedShares": "Estimated shares",
       "estimatedSharesHelp": "The strategy converts your deposit into shares at the current rate. One share can be worth more or less than one token. Provider fees and rounding can affect the estimate.",

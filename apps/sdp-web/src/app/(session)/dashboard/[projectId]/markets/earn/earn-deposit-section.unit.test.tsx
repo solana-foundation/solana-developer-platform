@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   foreground: vi.fn<(foreground?: boolean) => void>(),
   onClose: vi.fn(),
+  onPendingChange: vi.fn(),
 }));
 const workspace = vi.hoisted(() => ({
   selectedProjectId: "project",
@@ -127,6 +128,7 @@ function deposit(strategy: typeof steakhouse, { canImportFireblocks = false } = 
         strategy={strategy}
         canImportFireblocks={canImportFireblocks}
         onClose={mocks.onClose}
+        onPendingChange={mocks.onPendingChange}
       />
     </EnglishTestI18n>
   );
@@ -229,6 +231,10 @@ function depositForm(): HTMLFormElement {
   if (form === null) throw new Error("Expected the deposit form");
   return form;
 }
+
+/** What a submission says when its answer never comes: pressed again, it replays under its key. */
+const UNCONFIRMED =
+  "That may not have gone through. It’s safe to press again: it won’t be sent twice.";
 
 const review = () => screen.getByRole("button", { name: "Review" });
 const tolerance = () => screen.getByRole("button", { name: /^Slippage tolerance/ });
@@ -566,7 +572,7 @@ describe("Earn deposit section", () => {
     renderDeposit();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    expect(await screen.findByText("Response outcome unknown")).toBeDefined();
+    expect(await screen.findByText("Couldn’t complete that. Try again.")).toBeDefined();
     await user.click(tolerance());
     await user.click(screen.getByRole("radio", { name: "Custom" }));
     expect(
@@ -851,27 +857,59 @@ describe("Earn deposit section", () => {
     await screen.findByLabelText("Pay with");
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     await act(async () => fireEvent.submit(depositForm()));
-    for (const label of ["From", "Pay with", "Amount"]) {
+    for (const label of ["From", "Pay with"]) {
       expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
     }
+    // Read-only, not disabled: a browser would take the focus Enter was pressed with.
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").readOnly).toBe(true);
+    expect(screen.getByLabelText("Amount").hasAttribute("disabled")).toBe(false);
     expect(tolerance().hasAttribute("disabled")).toBe(true);
     // Review spins in place, keeping its words.
     expect(screen.getByRole("button", { name: /^Review/ }).getAttribute("aria-busy")).toBe("true");
     await act(async () => pending.resolve(directDeposit()));
   });
 
-  it("never submits money on Enter", async () => {
-    const user = userEvent.setup();
-    mocks.deposit.mockResolvedValue(swapDeposit());
-    renderDeposit();
-    // Enter in the details step prepares the review, which signs and moves nothing.
-    await user.type(screen.getByLabelText("Amount"), "10{Enter}");
-    expect(mocks.deposit).toHaveBeenCalledOnce();
-    expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
-    await user.keyboard("{Enter}");
-    expect(mocks.submit).not.toHaveBeenCalled();
-    expect(mocks.deposit).toHaveBeenCalledOnce();
-  });
+  it.each([
+    ["Review", review],
+    ["Amount", () => screen.getByLabelText("Amount")],
+  ] as const)(
+    "never submits money on Enter, held on %s or pressed again",
+    async (_from, control) => {
+      const user = userEvent.setup();
+      mocks.deposit.mockResolvedValue(swapDeposit());
+      renderDeposit();
+      await user.type(screen.getByLabelText("Amount"), "10");
+      control().focus();
+      // Enter in the details step prepares the review, which signs and moves nothing. Held down, it
+      // still repeats once the terms are here.
+      await user.keyboard("{Enter>30/}");
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Confirm deposit" })).toBeDefined();
+      // The reader lands on the terms, which take no press.
+      expect(document.activeElement).toBe(screen.getByLabelText("Terms"));
+      await user.keyboard("{Enter}");
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(mocks.deposit).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([
+    ["Review", review],
+    ["Amount", () => screen.getByLabelText("Amount")],
+  ] as const)(
+    "asks for terms once however long Enter is held on %s while SDP refuses them",
+    async (_from, control) => {
+      const user = userEvent.setup();
+      mocks.deposit.mockRejectedValue(new EarnApiError(400, "BAD_REQUEST", "Below the minimum."));
+      renderDeposit();
+      await user.type(screen.getByLabelText("Amount"), "10");
+      control().focus();
+      await user.keyboard("{Enter>30/}");
+      expect(screen.getByText("Below the minimum.")).toBeDefined();
+      expect(mocks.deposit).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(control());
+    }
+  );
 
   it("blocks preparation when its retry key cannot be saved", async () => {
     const user = userEvent.setup();
@@ -969,7 +1007,7 @@ describe("Earn deposit eligibility", () => {
   });
 
   it.each([
-    ["an unrelated conflict", depositConflict("limit")],
+    ["an unrelated conflict", depositConflict("limit"), "Deposit refused"],
     [
       "a non-API error with matching fields",
       Object.assign(new Error("Local failure"), {
@@ -977,13 +1015,14 @@ describe("Earn deposit eligibility", () => {
         code: "CONFLICT",
         details: { reason: EARN_DEPOSIT_INELIGIBLE },
       }),
+      "Couldn’t complete that. Try again.",
     ],
-  ] as const)("keeps %s without rechecking eligibility", async (_, error) => {
+  ] as const)("keeps %s without rechecking eligibility", async (_, error, says) => {
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
     await prepareWithFailure(error);
 
     expect(mocks.depositEligibility).toHaveBeenCalledOnce();
-    expect(screen.getByText(error.message)).toBeDefined();
+    expect(screen.getByText(says)).toBeDefined();
   });
 
   it("offers issuer onboarding before a funding wallet is available", () => {
@@ -1173,7 +1212,7 @@ describe("Earn deposit review", () => {
     mocks.submit.mockRejectedValueOnce(new Error("Response outcome unknown"));
     const view = await reviewSwap(user);
     await user.click(screen.getByRole("button", { name: "Confirm deposit" }));
-    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    expect(screen.getByText(UNCONFIRMED)).toBeDefined();
     // SDP took the submission after all, so the wallet reads without the PYUSD it spent.
     const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
     stubFundingWallets(spent, reserve);
@@ -1240,7 +1279,7 @@ describe("Earn deposit review", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
-    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    expect(screen.getByText(UNCONFIRMED)).toBeDefined();
     // The next read lists Treasury alone; From must not settle on it by itself.
     stubFundingWallets(treasury);
     view.rerender(deposit(steakhouse));
@@ -1295,6 +1334,73 @@ describe("Earn deposit review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  /** A review left open, its Confirm focused, with SDP's answer to its renewal still to come. */
+  async function openReview() {
+    // Plain fake timers: the renewal is pinned to the millisecond, so only fireEvent drives it.
+    vi.useFakeTimers();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    const renewal = Promise.withResolvers<Operation>();
+    mocks.refresh.mockReturnValue(renewal.promise);
+    renderDeposit();
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    fireEvent.change(amount, { target: { value: "10" } });
+    await act(async () => fireEvent.submit(depositForm()));
+    const confirm = screen.getByRole("button", { name: "Confirm deposit" });
+    confirm.focus();
+    mocks.onPendingChange.mockClear();
+    return {
+      amount,
+      confirm,
+      renewed: () =>
+        act(async () => renewal.resolve(directDeposit({ actionId: "renewed", version: 2 }))),
+    };
+  }
+
+  it("holds only the submission while the terms renew by themselves, and leaves focus on it", async () => {
+    const { amount, confirm, renewed } = await openReview();
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+    // Held, never natively disabled: a browser would drop the focus it has.
+    expect(confirm.matches(":disabled")).toBe(false);
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(amount.readOnly).toBe(false);
+    expect(screen.getByLabelText("From").hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false);
+    expect(mocks.onPendingChange).not.toHaveBeenCalled();
+
+    await renewed();
+    expect(document.activeElement).toBe(confirm);
+    expect(confirm.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("lets the terms go on an edit while they renew, whatever SDP answers after", async () => {
+    const { amount, renewed } = await openReview();
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    fireEvent.change(amount, { target: { value: "20" } });
+    expect(review()).toBeDefined();
+    await renewed();
+    expect(amount.value).toBe("20");
+    expect(review()).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Confirm deposit" })).toBeNull();
+  });
+
+  it("renews overdue terms on Confirm instead of sending them, and lands on the new ones", async () => {
+    // A tab in the background renews nothing, so its terms are overdue when the viewer is back.
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { confirm, renewed } = await openReview();
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+    // Pressed, so it spins until SDP answers.
+    expect(confirm.getAttribute("aria-busy")).toBe("true");
+    await renewed();
+    expect(document.activeElement).toBe(screen.getByLabelText("Terms"));
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("refreshes the visible review once and submits only the replacement action", async () => {
     // Plain fake timers: the renewal is pinned to the millisecond, so only fireEvent drives it.
     vi.useFakeTimers();
@@ -1322,9 +1428,9 @@ describe("Earn deposit review", () => {
       { actionId: "action", version: 1 },
       expect.any(String)
     );
-    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
-      true
-    );
+    expect(
+      screen.getByRole("button", { name: "Confirm deposit" }).getAttribute("aria-disabled")
+    ).toBe("true");
     await act(async () => vi.advanceTimersByTimeAsync(25_000));
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
 
@@ -1401,12 +1507,13 @@ describe("Earn deposit outcome", () => {
   });
 
   it.each([
-    ["its answer is lost", new Error("Response outcome unknown")],
+    ["its answer is lost", new Error("Response outcome unknown"), UNCONFIRMED],
     [
       "the API refuses it",
       new EarnApiError(409, "CONFLICT", "The deposit is no longer available."),
+      "The deposit is no longer available.",
     ],
-  ] as const)("keeps the section open with the submission error when %s", async (_case, error) => {
+  ] as const)("keeps the section open and says so when %s", async (_case, error, says) => {
     const user = userEvent.setup();
     mocks.deposit.mockResolvedValue(directDeposit());
     mocks.submit.mockRejectedValueOnce(error);
@@ -1414,8 +1521,24 @@ describe("Earn deposit outcome", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
-    expect(screen.getByText(error.message)).toBeDefined();
+    expect(screen.getByText(says)).toBeDefined();
     expect(earnSubmissionsForTest()).toEqual([]);
     expect(mocks.onClose).not.toHaveBeenCalled();
+  });
+
+  it("sends a deposit once however long Enter is held, then the same request on the next press", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    mocks.submit.mockRejectedValue(new TypeError("Failed to fetch"));
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    screen.getByRole("button", { name: "Confirm deposit" }).focus();
+    await user.keyboard("{Enter>30/}");
+    expect(mocks.submit).toHaveBeenCalledOnce();
+    expect(screen.getByText(UNCONFIRMED)).toBeDefined();
+    await user.keyboard("{Enter}");
+    expect(mocks.submit).toHaveBeenCalledTimes(2);
+    expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
   });
 });

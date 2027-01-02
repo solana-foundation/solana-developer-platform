@@ -12,7 +12,15 @@ import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { StatusText } from "@sdp/ui/status-text";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   EarnActionSectionSkeleton,
   EarnSectionReveal,
@@ -54,7 +62,10 @@ import {
   RowBalanceRefreshing,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { canCancelWithdrawal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-pending-exit";
-import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
+import {
+  focusEarnSectionHeading,
+  returnEarnSectionFocus,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
   preloadEarnCancelSection,
   preloadEarnDepositSection,
@@ -520,16 +531,18 @@ function sectionOpener(section: RecordSection): HTMLElement | undefined {
 
 /**
  * The record's one open section, and what opens and closes it: a header verb toggles its own, and
- * closing a section hands focus back to the control that opened it.
+ * closing a section hands focus back to the control that opened it, or to the state band after a
+ * submission (`returnEarnSectionFocus`).
  *
  * @param exits - The project's ways out of the strategy, for a verb to open on.
  * @param cancels - Its withdrawals that can be cancelled, for Cancel to open on.
- * @returns The open section, and what opens, toggles and closes one.
+ * @returns The open section, what opens, toggles and closes one, and the band's ref.
  */
 function useRecordSection(exits: readonly StrategyRecordExit[], cancels: readonly RecordCancel[]) {
   const [section, setSection] = useState<RecordSection | null>(null);
+  const bandRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => {
-    if (section !== null) sectionOpener(section)?.focus();
+    if (section !== null) returnEarnSectionFocus(sectionOpener(section), bandRef.current);
     setSection(null);
   }, [section]);
   const toggle = useCallback(
@@ -554,7 +567,7 @@ function useRecordSection(exits: readonly StrategyRecordExit[], cancels: readonl
     },
     [cancels, exits, section]
   );
-  return { section, open: setSection, close, toggle };
+  return { section, open: setSection, close, toggle, bandRef };
 }
 
 /**
@@ -690,7 +703,7 @@ function StrategyRecordBody({
   const availability = recordDepositAvailability(strategy, sdpEnvironment, providerAccess);
   const canDeposit = availability === "available";
   const positionsRead = positions !== undefined || Boolean(positionsError);
-  const { section, open, close, toggle } = useRecordSection(exits, cancels);
+  const { section, open, close, toggle, bandRef } = useRecordSection(exits, cancels);
   // While the open section has a request in flight, nothing opens another or closes it.
   const [sectionPending, setSectionPending] = useState(false);
   const linkPending = useRecordActionLink({
@@ -795,12 +808,14 @@ function StrategyRecordBody({
           {/* The band and the section it opens over are one block, so the space between them
               opens and closes with the section. */}
           <div className="flex min-w-0 flex-col">
-            <StrategyRecordBand
-              feedPending={feedPending}
-              holdings={holdings}
-              state={state}
-              strategy={strategy}
-            />
+            <div className="outline-none" data-strategy-record-band ref={bandRef} tabIndex={-1}>
+              <StrategyRecordBand
+                feedPending={feedPending}
+                holdings={holdings}
+                state={state}
+                strategy={strategy}
+              />
+            </div>
             <EarnSectionReveal open={section !== null || linkPending}>
               <RecordSectionSlot
                 canImportFireblocks={canImportFireblocks}

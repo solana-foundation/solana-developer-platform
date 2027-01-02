@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import {
@@ -231,13 +232,13 @@ describe("Earn operation review", () => {
   });
 
   it("lets the same withdrawal choice retry a failed preparation with the same key", async () => {
-    mocks.refresh.mockRejectedValueOnce(new Error("Preparation unavailable"));
+    mocks.refresh.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     mocks.refresh.mockResolvedValueOnce(operation({ actionId: "selected", version: 2 }));
     render(<EarnOperationReview operation={routedWithdrawal()} canAct />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "otherRoutes" }));
     await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
-    expect(screen.getByText("Preparation unavailable")).toBeDefined();
+    expect(screen.getByText("actionFailed")).toBeDefined();
     expect(
       screen.getByRole("button", { name: /^Standard withdrawal/ }).getAttribute("aria-pressed")
     ).toBe("false");
@@ -271,9 +272,12 @@ describe("Earn operation review", () => {
     expect(
       screen.getByRole("button", { name: /^confirmWithdrawal/ }).getAttribute("aria-busy")
     ).toBe("true");
-    expect(screen.getByRole("button", { name: /^Standard withdrawal/ }).matches(":disabled")).toBe(
-      true
-    );
+    // Held, never natively disabled: the card pressed keeps focus.
+    const standard = screen.getByRole("button", { name: /^Standard withdrawal/ });
+    expect(standard.getAttribute("aria-disabled")).toBe("true");
+    expect(standard.matches(":disabled")).toBe(false);
+    await user.click(screen.getByRole("button", { name: /^Instant withdrawal/ }));
+    expect(mocks.refresh).toHaveBeenCalledOnce();
     const prepared = operation({
       ...choice,
       actionId: "selected-action",
@@ -476,7 +480,9 @@ describe("Earn operation review", () => {
     // Plain fake timers: the renewal is pinned to the millisecond, and only fireEvent drives it.
     vi.useFakeTimers();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    mocks.refresh.mockRejectedValueOnce(new Error("Could not refresh the withdrawal"));
+    mocks.refresh.mockRejectedValueOnce(
+      new EarnApiError(409, "CONFLICT", "Could not refresh the withdrawal")
+    );
     render(<EarnOperationReview operation={operation()} canAct />);
     await act(async () => vi.advanceTimersByTimeAsync(25_000));
     expect(mocks.refresh).not.toHaveBeenCalled();
@@ -484,9 +490,9 @@ describe("Earn operation review", () => {
     fireEvent(document, new Event("visibilitychange"));
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText("Could not refresh the withdrawal")).toBeDefined();
-    expect(screen.getByRole("button", { name: "submitDeposit" }).hasAttribute("disabled")).toBe(
-      true
-    );
+    const submit = screen.getByRole("button", { name: "submitDeposit" });
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(submit);
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
     const key = mocks.refresh.mock.calls[0]?.[2];
@@ -841,9 +847,10 @@ describe("Earn operation review", () => {
     const expired = operation();
     expired.terms.expiresAt = "2000-01-01T00:00:00.000Z";
     render(<EarnOperationReview operation={expired} canAct />);
-    expect(screen.getByRole("button", { name: "submitDeposit" }).hasAttribute("disabled")).toBe(
-      true
-    );
+    const submit = screen.getByRole("button", { name: "submitDeposit" });
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(submit);
+    expect(mocks.submit).not.toHaveBeenCalled();
     expect(screen.getByText("expired")).toBeDefined();
   });
 

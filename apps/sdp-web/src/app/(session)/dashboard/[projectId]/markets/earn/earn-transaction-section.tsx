@@ -5,8 +5,13 @@ import { Button } from "@sdp/ui/button";
 import { useEffect } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
-import { EarnOperationStatus, useEarnOperationReview } from "./earn-operation-review";
+import {
+  EarnOperationStatus,
+  EarnReviewButton,
+  useEarnOperationReview,
+} from "./earn-operation-review";
 import { reviewButtonState } from "./earn-review-rules";
+import { useEarnTermsFocus } from "./earn-section-focus";
 import { usePreparedOperation } from "./use-earn-prepared-operation";
 
 /**
@@ -72,18 +77,24 @@ export function useEarnSectionOperation(
   const operation = preparation.prepared === undefined ? undefined : review.operation;
   const step = earnSectionStep(operation);
   const submitted = step === "progress" || step === "done";
-  const pending = preparation.busy || review.busy;
+  const pending = preparation.busy || review.wait === "press";
   useReportPending(pending, onPendingChange);
+  const summaryRef = useEarnTermsFocus(
+    step === "review" ? `${operation?.id}:${review.answered}` : undefined
+  );
   return {
     ...preparation,
     review,
     operation,
     step,
+    /** The summary's list, which takes focus when a press brings its terms. */
+    summaryRef,
     /** Submitted: SDP accepted the work, which the section hands to its toast as it closes. */
     submitted,
     /**
-     * A request is in flight: SDP prepares, answers a press or renews the terms under review.
-     * Every control that changes the section waits for it.
+     * A request is in flight: SDP prepares, or answers a press. Every control that changes the
+     * section waits for it. A renewal nobody asked for is not one: it holds only what acts on the
+     * operation, and an edit under it lets the terms go, its answer with them.
      */
     pending,
     /** The fields are read-only while a request is in flight, and once the work is submitted. */
@@ -128,6 +139,9 @@ export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
  * the section, and waits while a request is in flight; a preparation left on review moves
  * nothing.
  *
+ * Review and the submission are keyed apart: one button for both would keep its focus as it
+ * turned into the submission, and Enter held from Review would send terms nobody has read.
+ *
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  * @param props.submitLabel - What the submission says it does, such as "Withdraw 100 USDC".
  * @param props.reviewBlocked - Holds Review while the fields cannot be prepared.
@@ -164,6 +178,7 @@ export function EarnSectionActions({
         {/* Review submits the form, so Enter in a field prepares; nothing it does moves money. */}
         <Button
           disabled={reviewBlocked}
+          key="review"
           loading={busy || opening}
           onClick={onRetry}
           size="sm"
@@ -175,41 +190,36 @@ export function EarnSectionActions({
       </>
     );
   }
+  const submit = () => void review.act("submit");
   if (section.submitted) {
-    // The section is closing on its way to the toast: the press stays shown as it went.
+    // The section is closing on its way to the toast: the press stays shown as it went, on the
+    // button that took it.
     return (
-      <Button loading size="sm" type="button">
+      <EarnReviewButton key="submit" onPress={submit} size="sm" waitsOn="press">
         {submitLabel}
-      </Button>
+      </EarnReviewButton>
     );
   }
   const nextAction = operation.nextAction;
-  const buttons = reviewButtonState(review.renewalStage, review.busy, review.expired);
+  const buttons = reviewButtonState(review.renewalStage, review.wait, review.expired);
   const submits = nextAction?.type === "submit";
   return (
     <>
       {submits ? (
         // Money moves only on this press: a button of its own, never the form's Enter.
-        <Button
-          disabled={buttons.submitDisabled}
-          loading={buttons.submitLoading}
-          onClick={() => void review.act("submit")}
-          size="sm"
-          type="button"
-        >
+        <EarnReviewButton key="submit" onPress={submit} size="sm" waitsOn={buttons.submitWait}>
           {submitLabel}
-        </Button>
+        </EarnReviewButton>
       ) : null}
       {nextAction?.type === "refresh" || buttons.offerRetry ? (
-        <Button
-          disabled={review.busy}
-          onClick={() => void review.act("refresh")}
+        <EarnReviewButton
+          onPress={() => void review.act("refresh")}
           size="sm"
-          type="button"
           variant={submits ? "outline" : "default"}
+          waitsOn={review.wait}
         >
           {t("DashboardEarn.core.refreshTerms")}
-        </Button>
+        </EarnReviewButton>
       ) : null}
       <EarnSectionCancel disabled={pending} label={closeLabel} onClose={onClose} />
     </>

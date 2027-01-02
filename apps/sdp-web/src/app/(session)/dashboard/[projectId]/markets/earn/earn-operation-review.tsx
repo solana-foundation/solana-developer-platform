@@ -10,7 +10,14 @@ import { Modal } from "@sdp/ui/modal";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText } from "@sdp/ui/status-text";
 import Link from "next/link";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   scopedHref,
   useActivityScope,
@@ -54,8 +61,10 @@ import {
 } from "./earn-movement-status";
 import { sendOperationAction } from "./earn-operation-keys";
 import { isCancellationInFlight } from "./earn-pending-exit";
+import { earnRequestFailure } from "./earn-request-failure";
 import {
   type EarnReviewRenewal,
+  type EarnReviewWait,
   quotedSwapRate,
   reviewButtonState,
   reviewDescription,
@@ -198,22 +207,21 @@ export function useEarnOperationReview(
     update,
   } = useEarnOperation(initial?.id, initial, onUpdated, foreground && initial !== undefined);
   const operation = observed ?? initial;
-  const { busy, pressing, error, act } = useEarnOperationActions(
+  const { wait, answered, error, act } = useEarnOperationActions(
     operation,
     onUpdated,
     update,
     refresh
   );
-  const review = useEarnReviewRefresh(operation, reviewVisible, busy, act);
+  const review = useEarnReviewRefresh(operation, reviewVisible, wait, act);
   const nowMs = useClientNow(1_000);
   const expired =
     nowMs !== null && isStoredDeadlineReached(operation?.terms.expiresAt ?? null, nowMs);
   return {
     operation,
     readError: Boolean(readError),
-    busy,
-    /** A press is being answered; a background renewal is not one. */
-    pressing,
+    wait,
+    answered,
     error,
     expired,
     renewalStage: review.stage,
@@ -269,7 +277,6 @@ export function EarnOperationReview({
     reviewVisible: canAct,
   });
   const operation = review.operation ?? initial;
-  const { busy } = review;
   const status = reviewStatus(operation);
   const note = earnStatusNote(operation, locale, t);
   const showProvider =
@@ -294,7 +301,7 @@ export function EarnOperationReview({
       {canAct ? (
         <EarnWithdrawalRoutePicker
           operation={operation}
-          busy={busy}
+          busy={review.wait !== "none"}
           shareMint={shareMint}
           onChoose={(optionId) => void review.chooseRoute(optionId)}
         />
@@ -378,11 +385,45 @@ function cancelLabelKey(operation: Operation): MessageKey {
     : "DashboardEarn.core.cancelWithdrawal";
 }
 
+/**
+ * A button that acts on the operation under review, in a section and in the dialog. It is never
+ * natively disabled, which would drop the focus it has: while terms renew it is held, and while
+ * SDP answers a press it spins.
+ *
+ * @param props.onPress - What a press does, while the button waits on nothing.
+ * @param props.waitsOn - What the button waits on (`reviewButtonState`).
+ */
+export function EarnReviewButton({
+  children,
+  onPress,
+  size,
+  variant,
+  waitsOn,
+}: Pick<ComponentProps<typeof Button>, "children" | "size" | "variant"> & {
+  onPress: () => void;
+  waitsOn: EarnReviewWait;
+}) {
+  const ready = waitsOn === "none";
+  return (
+    <Button
+      aria-disabled={ready ? undefined : true}
+      className={waitsOn === "renewal" ? "pointer-events-none opacity-40" : undefined}
+      loading={waitsOn === "press"}
+      onClick={ready ? onPress : undefined}
+      size={size}
+      type="button"
+      variant={variant}
+    >
+      {children}
+    </Button>
+  );
+}
+
 function EarnOperationActions({
   cancelHref,
   onDone,
   operation,
-  review: { act, busy, expired, renewalStage },
+  review: { act, expired, renewalStage, wait },
 }: {
   cancelHref?: string;
   onDone?: () => void;
@@ -403,31 +444,27 @@ function EarnOperationActions({
       </Button>
     ) : null;
   }
-  const buttons = reviewButtonState(renewalStage, busy, expired);
+  const buttons = reviewButtonState(renewalStage, wait, expired);
   const canRefresh =
     status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
   return (
     <>
       {canCancel ? (
-        <Button variant="secondary" loading={busy} onClick={() => void act("cancel")}>
+        <EarnReviewButton onPress={() => void act("cancel")} variant="secondary" waitsOn={wait}>
           {t(cancelLabelKey(operation))}
-        </Button>
+        </EarnReviewButton>
       ) : null}
       {canRefresh ? (
-        <Button variant="secondary" disabled={busy} onClick={() => void act("refresh")}>
+        <EarnReviewButton onPress={() => void act("refresh")} variant="secondary" waitsOn={wait}>
           {t("DashboardEarn.core.refreshTerms")}
-        </Button>
+        </EarnReviewButton>
       ) : null}
       {nextAction?.type === "submit" ? (
-        <Button
-          loading={buttons.submitLoading}
-          disabled={buttons.submitDisabled}
-          onClick={() => void act("submit")}
-        >
+        <EarnReviewButton onPress={() => void act("submit")} waitsOn={buttons.submitWait}>
           {operation.kind === "earn.deposit"
             ? t("DashboardEarn.core.submitDeposit")
             : withdrawSubmitLabel(operation, t)}
-        </Button>
+        </EarnReviewButton>
       ) : null}
     </>
   );
@@ -968,7 +1005,7 @@ function EarnNetworkFee({
 function useEarnReviewRefresh(
   operation: Operation | undefined,
   reviewVisible: boolean,
-  busy: boolean,
+  wait: EarnReviewWait,
   act: ReturnType<typeof useEarnOperationActions>["act"]
 ) {
   // Before anything is prepared there is no action to renew, so nothing runs.
@@ -995,11 +1032,11 @@ function useEarnReviewRefresh(
   }
 
   const refreshReview = useEffectEvent(() => {
-    if (!enabled || busy || stage !== "current") return;
+    if (!enabled || wait !== "none" || stage !== "current") return;
     void renew(true);
   });
   useEffect(() => {
-    if (!enabled || busy || stage !== "current") return;
+    if (!enabled || wait !== "none" || stage !== "current") return;
     if (clock.current?.actionId !== actionId) {
       clock.current = { actionId, refreshAt: Date.now() + REVIEW_REFRESH_MS };
     }
@@ -1013,12 +1050,11 @@ function useEarnReviewRefresh(
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refreshVisibleReview);
     };
-  }, [actionId, busy, enabled, stage]);
+  }, [actionId, enabled, stage, wait]);
 
   return {
     stage,
     act: (action: Parameters<typeof act>[0]) => {
-      if (action === "refresh" && stage === "stale") return renew(false);
       if (
         action === "submit" &&
         enabled &&
@@ -1039,8 +1075,8 @@ function useEarnOperationActions(
   refresh: () => Promise<Operation | undefined>
 ) {
   const t = useTranslations();
-  const [busy, setBusy] = useState(false);
-  const [pressing, setPressing] = useState(false);
+  const [wait, setWait] = useState<EarnReviewWait>("none");
+  const [answered, setAnswered] = useState(0);
   const [failure, setFailure] = useState<{ actionId: string; message: string }>();
   const pending = useRef(false);
   const latestOperation = useRef<Operation | undefined>(operation);
@@ -1055,32 +1091,33 @@ function useEarnOperationActions(
     if (pending.current || operation === undefined) return;
     if (action === "cancel" && !operation.canCancel) return;
     pending.current = true;
-    setBusy(true);
-    setPressing(!background);
+    setWait(background ? "renewal" : "press");
     setFailure(undefined);
     try {
       const updated = await sendOperationAction(operation, action, optionId);
       if (updated.version < (latestOperation.current?.version ?? 0)) return;
       onUpdated?.(updated);
       await update(updated);
-      if (!background) await refresh();
+      if (background) return;
+      if (optionId === undefined) setAnswered((count) => count + 1);
+      await refresh();
     } catch (caught) {
       setFailure({
         actionId: operation.actionId,
-        message: caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"),
+        message: earnRequestFailure(caught, action, t),
       });
       // A stale request can mean another tab already refreshed or submitted this version.
       if (action === "refresh") await refresh().catch(() => undefined);
     } finally {
       pending.current = false;
-      setBusy(false);
-      setPressing(false);
+      setWait("none");
     }
   }
 
   return {
-    busy,
-    pressing,
+    wait,
+    /** How many presses SDP has answered, but for a route's: its row keeps the reader. */
+    answered,
     error:
       operation !== undefined && failure?.actionId === operation.actionId
         ? failure.message

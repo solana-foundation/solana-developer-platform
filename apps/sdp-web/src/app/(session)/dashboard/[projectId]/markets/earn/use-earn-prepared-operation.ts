@@ -6,6 +6,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useTranslations } from "@/i18n/provider";
 import { EarnApiError } from "@/lib/earn-client";
 import { prepareEarnOperation } from "./earn-operation-keys";
+import { earnRequestFailure } from "./earn-request-failure";
 import { routesStillOpen } from "./earn-withdrawal-route-refusal";
 
 /** Why preparing failed, with any exits the API says are still open to take instead. */
@@ -61,7 +62,7 @@ export function usePreparedOperation(onUpdated?: (operation: Operation) => void)
     } catch (caught) {
       if (caught instanceof EarnApiError && (await handleRefusal?.(caught))) return;
       setFailure({
-        message: caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"),
+        message: earnRequestFailure(caught, "prepare", t),
         openRoutes: routesStillOpen(caught),
       });
     } finally {

@@ -75,6 +75,9 @@ export function EarnFormField({
   );
 }
 
+/** A typed field while its section waits: read-only, since disabled it would drop its focus. */
+const HELD_FIELD = "pointer-events-none opacity-40";
+
 /**
  * An amount with its unit inside the field and, where the balance is known, Max beside it. The
  * line under it always keeps its height: what is available arrives with the wallet's balances.
@@ -118,9 +121,10 @@ export function EarnAmountField({
         inputMode="decimal"
         autoComplete="off"
         placeholder="0.00"
+        className={disabled ? HELD_FIELD : undefined}
         inputClassName="tabular-nums"
         value={value}
-        disabled={disabled}
+        readOnly={disabled}
         aria-invalid={invalid ? true : undefined}
         aria-describedby={hintId}
         onChange={(event) => onChange(event.target.value)}
@@ -303,13 +307,13 @@ function EarnSlippagePanel({
             size="md"
             inputMode="decimal"
             autoComplete="off"
-            className="w-24 shrink-0"
+            className={cn("w-24 shrink-0", disabled && HELD_FIELD)}
             inputClassName="text-right tabular-nums"
             aria-label={t("DashboardEarn.core.slippageCustomLabel", { label })}
             aria-invalid={bps === undefined ? true : undefined}
             aria-describedby={rangeId}
             value={choice.text}
-            disabled={disabled}
+            readOnly={disabled}
             action={
               <span aria-hidden="true" className="text-body text-tertiary">
                 %

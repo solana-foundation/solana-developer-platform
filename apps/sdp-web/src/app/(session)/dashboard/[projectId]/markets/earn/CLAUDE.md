@@ -293,7 +293,9 @@ section in place under the state band (`EarnCancelSection`,
 preloaded once the record is idle) and closes it
 pressed again; one section is open at a time, a withdrawal opens on the first
 wallet holding its exit, and closing one hands focus back to the control that
-opened it. A link's parameter (see Strategies tab) opens its section once the
+opened it, or to the state band when that control can't take it, as after a
+submission (`returnEarnSectionFocus`).
+A link's parameter (see Strategies tab) opens its section once the
 positions read names the position, then leaves the URL; one this member can't
 act on opens nothing. The blocks: the state band, Position (the APY alone when
 nothing is held), Withdrawal requests, By wallet (more than one wallet), Details
@@ -355,11 +357,13 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   Each collects intent, prepares it in place (`useEarnSectionOperation`), shows
   the current operation terms, then requires a press of its own to submit; the
   request and its retry fingerprint come from `earn-deposit-request.ts` and
-  `earn-withdraw-request.ts`. While any of its requests runs (a preparation, a
-  press, a renewal), its fields and closing button wait, and `onPendingChange`
-  holds the record's header verbs, each request's Cancel and the holdings
-  toggles with
-  them. While locked, `edit` and `switchPosition` ignore changes: Base UI's
+  `earn-withdraw-request.ts`. While SDP answers a press, its fields and closing
+  button wait, and `onPendingChange` holds the record's header verbs, each
+  request's Cancel and the holdings toggles with them. The control pressed keeps
+  its focus: a button spins and a typed field turns read-only, since a natively
+  disabled one drops focus to the page body. A renewal nobody asked for holds
+  only what acts on the operation (`EarnReviewWait`), and an edit under it lets
+  the terms go. While locked, `edit` and `switchPosition` ignore changes: Base UI's
   Select calls `onValueChange`, even disabled, once a read drops its chosen
   item, and that edit would drop the operation whose answer is on its way.
   While a section holds a request (`inputsHeld`: terms under review, or a
@@ -565,7 +569,8 @@ message is safe to replace. A pending or uncertain provider outcome remains
 `wait`. Refresh prepares new terms only before submission acceptance, for separate
 review and submission. An open custody review renews its action after 25
 seconds while visible. Use the same version-bound Refresh action as route
-selection and pause confirmation until the new terms arrive. Use the prepared
+selection and pause confirmation until the new terms arrive, with focus and the
+fields left as they are. Use the prepared
 fee entry to show the Solana network fee and payer. For an async-only wallet,
 the custody provider sets the fee and the source wallet pays it. Reserve the
 unavailable-quote label for missing quotes. Account rent has its own row.
@@ -617,7 +622,10 @@ reads.
 
 Persist retry keys before sending (`earn-operation-keys.ts`, which stores each
 request with its key and refuses to send one the browser can't keep). A lost
-response retries the same request and exact signed bytes. Wire amounts stay
+response retries the same request and exact signed bytes, so a submission
+without an answer says it is safe to press again. `earnRequestFailure` words
+every failure: SDP's refusal as written, else our own line, never a network or
+parse error. Wire amounts stay
 fixed across an ambiguous retry, Max's included; live quotes and balances cannot
 change the retained request. Do not prepare another transaction because an RPC
 read is missing or a signature expired. After an accepted submit, refresh stays
@@ -739,8 +747,12 @@ withdraw never open a dialog, nor does cancelling one; the review uses
 (`EarnSectionReveal`, `earn-action-section.tsx`), at once under reduced motion.
 Its exit reports to `AnimatePresence` a microtask later: an exit that ends
 inside the child's own layout effect runs before `AnimatePresence` counts it,
-so the report is ignored and the section never leaves. Input steps are forms; money
-execution requires its own button and never submits on Enter. A `TableCell` reads in the secondary ink unless it
+so the report is ignored and the section never leaves. Input steps are forms,
+so Enter in a field prepares. Money moves only on a button of its own, keyed
+apart from Review: one element for both would keep its focus as it became the
+submission. Terms a press brings take focus (`useEarnTermsFocus`), and the
+section takes a held Enter as one press, so neither a held key nor a second
+press confirms terms nobody has read. A `TableCell` reads in the secondary ink unless it
 names its own (the theme maps its default `text-text-high` there), and the
 design sets names and amounts in full ink, so those cells say `text-primary`.
 

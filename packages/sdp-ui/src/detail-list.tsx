@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type ReactNode, useContext } from "react";
+import { type ComponentProps, createContext, type ReactNode, useContext } from "react";
 import { cn } from "./cn";
 
 /**
@@ -19,17 +19,13 @@ const DetailListVariantContext = createContext<DetailListVariant>("record");
 
 /** The facts of one record as label and value pairs; fill it with {@link DetailRow}s. */
 export function DetailList({
-  children,
   className,
   variant = "record",
-}: {
-  children: ReactNode;
-  className?: string;
-  variant?: DetailListVariant;
-}) {
+  ...props
+}: ComponentProps<"dl"> & { variant?: DetailListVariant }) {
   return (
     <DetailListVariantContext.Provider value={variant}>
-      <dl className={cn(LIST_CLASS[variant], className) || undefined}>{children}</dl>
+      <dl {...props} className={cn(LIST_CLASS[variant], className) || undefined} />
     </DetailListVariantContext.Provider>
   );
 }
