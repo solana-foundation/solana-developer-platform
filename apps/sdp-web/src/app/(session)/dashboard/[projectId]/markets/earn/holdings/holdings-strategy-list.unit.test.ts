@@ -183,7 +183,7 @@ describe("holdingsStrategyRows", () => {
   it("cannot tell an empty row from a held one without the witness or the positions", () => {
     const [held, notHeld] = rows({ unrecordedShareMints: undefined });
     // A recorded position is held whatever the witness says, with its value withheld.
-    expect(held).toMatchObject({ held: true, position: { kind: "unrecorded", count: 1 } });
+    expect(held).toMatchObject({ held: true, position: { kind: "unread", count: 1 } });
     expect(notHeld?.held).toBeUndefined();
 
     for (const row of rows({ positions: undefined })) {

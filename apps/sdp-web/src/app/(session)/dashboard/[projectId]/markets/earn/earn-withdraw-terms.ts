@@ -5,6 +5,7 @@ import {
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
+import { formatDateTime } from "@/lib/date-format";
 import { movementRecoveryRoute } from "./earn-movement-status";
 import type { EarnSectionStep } from "./earn-transaction-section";
 import { earnWithdrawalRouteCopy } from "./earn-withdrawal-route-copy";
@@ -63,6 +64,24 @@ export function withdrawalDates(
       stored?.sharesRecoverableAfter ??
       after(wait === null || window === undefined ? null : wait + window),
   };
+}
+
+/**
+ * When a delayed exit can pay or its shares can come back, as every surface states it: in UTC and
+ * saying so, so no two of them name different days for one date.
+ *
+ * @param iso - The date, if known.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The date with its zone, null while unknown.
+ */
+export function formatWithdrawalDate(
+  iso: string | null | undefined,
+  locale: string,
+  t: Translate
+): string | null {
+  const date = formatDateTime(locale, "UTC", iso);
+  return date === null ? null : t("DashboardEarn.core.dateUtc", { date });
 }
 
 /** The entered value sizes a redemption. Only settlement proves its payout. */

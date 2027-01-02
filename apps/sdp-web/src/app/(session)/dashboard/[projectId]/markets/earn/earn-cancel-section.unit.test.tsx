@@ -75,7 +75,12 @@ function cancelSection(
         withdrawal={withdrawal}
         operations={[listed]}
         position={position}
-        strategy={{ name: "Prime USDC", provider, shareMint: TEST_SHARE_MINT }}
+        strategy={{
+          name: "Prime USDC",
+          provider,
+          shareMint: TEST_SHARE_MINT,
+          cluster: "mainnet-beta",
+        }}
         walletName={() => wallet}
         onClose={mocks.onClose}
         onPendingChange={mocks.onPendingChange}

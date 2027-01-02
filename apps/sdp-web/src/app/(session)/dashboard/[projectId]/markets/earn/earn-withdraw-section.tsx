@@ -361,7 +361,7 @@ function useEarnWithdrawForm({
   section: EarnSectionOperation;
   operations: readonly Operation[] | undefined;
   withdrawalSlippage: EarnWithdrawStrategy["withdrawalSlippage"];
-  cluster: SolanaCluster | undefined;
+  cluster: SolanaCluster;
 }) {
   const t = useTranslations();
   const workspace = useOptionalDashboardWorkspace();
@@ -508,7 +508,7 @@ function useEarnPayoutChoice({
   section,
   chosen,
 }: {
-  cluster: SolanaCluster | undefined;
+  cluster: SolanaCluster;
   position: EarnVaultPosition;
   offered: boolean;
   section: EarnSectionOperation;

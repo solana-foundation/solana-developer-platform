@@ -12,11 +12,12 @@ import {
 import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, useEffect, useEffectEvent } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnActionSectionSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import * as fundingWallets from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import { SplitSectionMount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import {
@@ -136,6 +137,10 @@ const mocks = vi.hoisted(() => ({
   positionsReadStartedAt: 1_000,
   positionsReadLandedAt: 1_000,
   livePositionShares: "119.5",
+  // SAFETY: widens the initial undefined to what a test sets.
+  livePositionParIntermediate: undefined as
+    | { mint: string; amount: string; withdrawableAmount: string; tokenValue: string }
+    | undefined,
   exitedPositionParIntermediate: undefined as
     | { mint: string; amount: string; withdrawableAmount: string; tokenValue: string }
     | undefined,
@@ -171,6 +176,46 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   }),
 }));
 
+/** The wallets as last read: one array until a test changes what they hold, as SWR keeps it. */
+function useWalletsRead(
+  walletBalances: typeof mocks.walletBalances,
+  secondWalletBalances: typeof mocks.secondWalletBalances
+) {
+  return useMemo(
+    () => [
+      {
+        id: "cwlt_live",
+        isRuntimeExecutionAllowed: true,
+        walletId: "privy_live",
+        publicKey: "LiveWallet111111111111111111111111111111111",
+        label: "Operating treasury",
+        purpose: null,
+        status: "active",
+        createdAt: "2026-08-18T00:00:00.000Z",
+        provider: "privy",
+        balances: walletBalances,
+      },
+      ...(secondWalletBalances
+        ? [
+            {
+              id: "cwlt_second",
+              isRuntimeExecutionAllowed: true,
+              walletId: "privy_second",
+              publicKey: "SecondWallet1111111111111111111111111111111",
+              label: "Reserve treasury",
+              purpose: null,
+              status: "active",
+              createdAt: "2026-08-18T00:00:00.000Z",
+              provider: "privy",
+              balances: secondWalletBalances,
+            },
+          ]
+        : []),
+    ],
+    [walletBalances, secondWalletBalances]
+  );
+}
+
 vi.mock(
   "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets",
   async (importOriginal) => ({
@@ -182,36 +227,7 @@ vi.mock(
       isLoading: false,
       refreshBalances: mocks.refreshWalletBalances,
       refresh: mocks.refreshWallets,
-      wallets: [
-        {
-          id: "cwlt_live",
-          isRuntimeExecutionAllowed: true,
-          walletId: "privy_live",
-          publicKey: "LiveWallet111111111111111111111111111111111",
-          label: "Operating treasury",
-          purpose: null,
-          status: "active",
-          createdAt: "2026-08-18T00:00:00.000Z",
-          provider: "privy",
-          balances: mocks.walletBalances,
-        },
-        ...(mocks.secondWalletBalances
-          ? [
-              {
-                id: "cwlt_second",
-                isRuntimeExecutionAllowed: true,
-                walletId: "privy_second",
-                publicKey: "SecondWallet1111111111111111111111111111111",
-                label: "Reserve treasury",
-                purpose: null,
-                status: "active",
-                createdAt: "2026-08-18T00:00:00.000Z",
-                provider: "privy",
-                balances: mocks.secondWalletBalances,
-              },
-            ]
-          : []),
-      ],
+      wallets: useWalletsRead(mocks.walletBalances, mocks.secondWalletBalances),
     }),
   })
 );
@@ -453,6 +469,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
             feeSponsored: false,
             shares: mocks.livePositionShares,
             tokenValue: mocks.livePositionTokenValue,
+            parIntermediate: mocks.livePositionParIntermediate,
           },
           {
             id: "earn_vault_position_retired",
@@ -467,6 +484,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
             feeSponsored: false,
             shares: "5",
             tokenValue: "5.25",
+            // As the API answers for one whose deposits were swapped from USDT.
+            suggestedPayoutMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
           },
           mocks.exitedPositionParIntermediate
             ? { ...exited, parIntermediate: mocks.exitedPositionParIntermediate }
@@ -944,6 +963,7 @@ beforeEach(() => {
   mocks.positionsReadStartedAt = 1_000;
   mocks.positionsReadLandedAt = 1_000;
   mocks.livePositionShares = "119.5";
+  mocks.livePositionParIntermediate = undefined;
   mocks.exitedPositionParIntermediate = undefined;
   mocks.positionsError = false;
   mocks.positionsEmpty = false;
@@ -973,6 +993,7 @@ afterEach(() => {
   cleanup();
   tabRow.remove();
   window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
 });
 
 beforeAll(async () => {
@@ -1169,6 +1190,7 @@ describe("EarnHoldingsWorkspace", () => {
               name: "Retired provider vault",
               provider: "kamino",
               shareMint: position.shareMint,
+              cluster: "devnet",
             },
             walletName: () => "Operating treasury",
           }}
@@ -1696,8 +1718,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("$1,040.00")).toBeNull();
   });
 
-  it("never claims an empty positions list over a holding it has no record of", () => {
-    // "No positions yet" is a claim of absence like any other.
+  it("says beside an empty positions list that a wallet holds shares deposited outside SDP", () => {
     mocks.positionsEmpty = true;
     mocks.walletBalances = [
       { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
@@ -1711,18 +1732,67 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
-    expect(screen.getByText("Positions may be incomplete")).toBeTruthy();
-    expect(screen.queryByText("No positions yet")).toBeNull();
+    expect(screen.getByText("No positions yet")).toBeTruthy();
+    expect(screen.getByText("A wallet holds shares deposited outside SDP.")).toBeTruthy();
+    expect(screen.getByLabelText("Excludes shares deposited outside SDP.")).toBeTruthy();
+    expect(screen.queryByText("Positions may be incomplete")).toBeNull();
   });
 
-  it("keeps a strategy row from printing a total another wallet contradicts", () => {
-    // wallet-a's position in this vault is recorded; the reserve wallet holds
-    // the same vault's shares with no row behind them, so the recorded figure
-    // is a floor. The summary and that wallet's card both read unavailable, and
-    // the row must not disagree with them.
+  it("never claims an empty positions list while no read says which tokens are shares", () => {
+    // "No positions yet" is a claim of absence like any other.
+    mocks.positionsEmpty = true;
+    mocks.strategiesStaleError = true;
+    renderWorkspace();
+
+    expect(screen.getByText("Positions may be incomplete")).toBeTruthy();
+    expect(screen.getByText("Refresh to try again.")).toBeTruthy();
+    expect(screen.queryByText("No positions yet")).toBeNull();
+    expect(screen.queryByText(/outside SDP/)).toBeNull();
+  });
+
+  it("never says shares SDP just withdrew were deposited outside it", () => {
+    const view = renderWorkspace();
+    // The positions read lands first, so the wallet still shows what the closed position held.
+    mocks.positionsEmpty = true;
+    view.rerender(workspaceElement());
+    expect(summaryFigure()).toBe("$0.00");
+    expect(screen.queryByLabelText("Excludes shares deposited outside SDP.")).toBeNull();
+    expect(screen.queryByText(/outside SDP/)).toBeNull();
+
+    // Shares left in the wallet once the withdrawn ones have gone are not that position's.
+    mocks.walletBalances = mocks.walletBalances?.map((balance) =>
+      balance.mint === SHARE_MINT ? { ...balance, amount: "5000000", uiAmount: "5" } : balance
+    );
+    view.rerender(workspaceElement());
+    expect(screen.getByLabelText("Excludes shares deposited outside SDP.")).toBeTruthy();
+    expect(devnetStrategyRow("Steakhouse USDC")?.textContent).toContain("Outside SDP");
+  });
+
+  it("never says so either while only another wallet is read again", () => {
+    const usdc = (amount: string) => [
+      { token: "USDC", mint: USDC_MINT, amount: `${amount}000000`, uiAmount: amount, decimals: 6 },
+    ];
+    mocks.secondWalletBalances = usdc("10");
+    const view = renderWorkspace();
+    mocks.positionsEmpty = true;
+    view.rerender(workspaceElement());
+
+    // A movement of the second wallet settles, and reads that wallet alone.
+    mocks.secondWalletBalances = usdc("20");
+    view.rerender(workspaceElement());
+    expect(screen.queryByText(/outside SDP/)).toBeNull();
+    expect(devnetStrategyRow("Steakhouse USDC")?.textContent).not.toContain("Outside SDP");
+
+    // The first wallet's own read can answer from a cache older than the withdrawal.
+    mocks.walletBalances = mocks.walletBalances?.map((balance) => ({ ...balance }));
+    view.rerender(workspaceElement());
+    expect(screen.queryByLabelText("Excludes shares deposited outside SDP.")).toBeNull();
+    expect(screen.queryByText(/outside SDP/)).toBeNull();
+  });
+
+  it("keeps what SDP recorded while another wallet holds shares deposited outside SDP", () => {
+    // The live wallet's position in this vault is recorded; the reserve wallet holds the same
+    // vault's shares with no row behind them.
     mocks.secondWalletBalances = [
       { token: "kUSDC", mint: SHARE_MINT, amount: "5000000", uiAmount: "5", decimals: 6 },
     ];
@@ -1733,11 +1803,10 @@ describe("EarnHoldingsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("6.2%"));
     if (!usdcRow) throw new Error("Expected the USDC strategy row");
-    expect(usdcRow.textContent).toContain("Live value unavailable");
-    expect(usdcRow.textContent).not.toContain("$125.25");
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
+    expect(usdcRow.textContent).toContain("$125.25");
+    expect(usdcRow.textContent).not.toContain("Live value unavailable");
+    expect(summaryFigure()).toBe("$125.25");
+    expect(screen.getByLabelText("Excludes shares deposited outside SDP.")).toBeTruthy();
   });
 
   it("says nothing it cannot witness when the wallet read fails outright", () => {
@@ -1754,14 +1823,12 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("never reads held cash as vault shares when a catalogue row claims a stable mint", () => {
     // A corrupt or mis-synced row must not turn the wallet's USDC into shares no
-    // position records, which would leave the deployed total uncertified.
+    // position records, which the summary would say it leaves out.
     mocks.corruptStableShareMint = true;
     renderWorkspace();
 
     expect(summaryFigure()).toBe("$125.25");
-    expect(
-      screen.queryByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeNull();
+    expect(screen.queryByLabelText("Excludes shares deposited outside SDP.")).toBeNull();
     expect(screen.getAllByText("$2,500.00").length).toBeGreaterThan(0);
   });
 
@@ -1780,6 +1847,32 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByText("est. APY")).toBeTruthy();
     expect(screen.getByText("supported stablecoins")).toBeTruthy();
     expect(screen.getByText("est. earnings")).toBeTruthy();
+  });
+
+  it("says what keeps est. APY from an average: wYLDS, or a value or rate still missing", () => {
+    renderWorkspace();
+    expect(screen.getByLabelText("Value-weighted live rate across open positions")).toBeTruthy();
+    cleanup();
+
+    // Every position has a live value and rate here.
+    mocks.livePositionParIntermediate = {
+      mint: "wYLDS111111111111111111111111111111111111111",
+      amount: "10",
+      withdrawableAmount: "10",
+      tokenValue: "10",
+    };
+    renderWorkspace();
+    expect(summaryFigure()).toBe("$135.25");
+    expect(
+      screen.getByLabelText("A position holds wYLDS, and SDP has no rate for it.")
+    ).toBeTruthy();
+    cleanup();
+
+    mocks.livePositionTokenValue = undefined;
+    renderWorkspace();
+    expect(
+      screen.getByLabelText("Shows once every position has a live value and rate.")
+    ).toBeTruthy();
   });
 
   it("keeps a sub-cent change in the est. earnings hint and the balance unchanged", () => {
@@ -1896,9 +1989,7 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     expect(screen.getAllByText("$2,500.00").length).toBeGreaterThan(0);
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(screen.queryByText("5.0%")).toBeNull();
   });
 
@@ -1910,11 +2001,8 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesStaleError = true;
     renderWorkspace();
 
-    // Stale rows cannot say which mints a Devnet strategy takes either.
-    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
+    // Stale rows cannot say which mints a Devnet strategy takes either, so both figures wait.
+    expect(screen.getAllByLabelText("Shows once strategies load")).toHaveLength(2);
     expect(screen.queryByText("5.0%")).toBeNull();
     expect(screen.queryByText("95.0%")).toBeNull();
     expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
@@ -1934,11 +2022,9 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("never erases a receipt-token holding that no recorded position accounts for", () => {
     // kPYUSD's mint is known only from the strategy catalogue and has no
-    // position row (deposited outside SDP), so it is not cash. The
-    // deployment must then read unavailable rather than the recorded-only
-    // total, and the summary must not claim a share of a float it cannot see
-    // in full. Also pins the catalogue half of the share-mint union: drop it
-    // and the summary certifies the recorded-only total here.
+    // position row (deposited outside SDP), so it is not cash. The summary
+    // keeps what SDP recorded and says what that leaves out. Also pins the
+    // catalogue half of the share-mint union: drop it and nothing says so.
     mocks.walletBalances = [
       { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
       { token: "kUSDC", mint: SHARE_MINT, amount: "119500000", uiAmount: "119.5", decimals: 6 },
@@ -1952,24 +2038,15 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    // Every read came back here, so the caption names the real problem rather
-    // than blaming a position value the table below is listing fine.
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
+    expect(summaryFigure()).toBe("$125.25");
+    expect(screen.getByLabelText("Excludes shares deposited outside SDP.")).toBeTruthy();
     expect(screen.queryByLabelText("A position value could not be read")).toBeNull();
-    expect(screen.queryByText("$0.00")).toBeNull();
-    expect(screen.queryByText("0.0%")).toBeNull();
-    expect(screen.queryByText("100.0%")).toBeNull();
 
-    // The strategy row must not contradict them with "No active position".
+    // The strategy row must not contradict it with "No active position".
     const catalogueOnlyRow = devnetStrategyRow("Allez USDC");
     if (!catalogueOnlyRow) throw new Error("Expected the catalogue-only strategy row");
-    expect(catalogueOnlyRow.textContent).toContain("Live value unavailable");
+    expect(catalogueOnlyRow.textContent).toContain("Outside SDP");
     expect(catalogueOnlyRow.textContent).not.toContain("No active position");
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
     expect(screen.queryByText("kPYUSD")).toBeNull();
   });
 
@@ -1979,10 +2056,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesUnavailable = true;
     renderWorkspace();
 
-    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
-    expect(
-      screen.getByLabelText("A wallet holds vault shares with no matching position")
-    ).toBeTruthy();
+    expect(screen.getAllByLabelText("Shows once strategies load")).toHaveLength(2);
     expect(screen.queryByText("5.0%")).toBeNull();
     expect(screen.queryByText("95.0%")).toBeNull();
     expect(summaryFigure()).toBe("\u2014");
@@ -2387,7 +2461,7 @@ describe("EarnHoldingsWorkspace", () => {
     await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
   });
 
-  it("withholds every total while the feed has never answered, until a refresh reads it", async () => {
+  it("reads no balance, status or total until the feed answers once, with exits open", async () => {
     const user = userEvent.setup();
     const { answer } = failingFeed([liveExit()]);
     renderWorkspace();
@@ -2396,12 +2470,16 @@ describe("EarnHoldingsWorkspace", () => {
     await waitFor(() => expect(summaryFigure()).toBe("—"));
     expect(screen.getByRole("button", { name: "A position value could not be read" })).toBeTruthy();
     expect(within(section("Available strategies")).queryByText("$125.25")).toBeNull();
-    expect(liveBalance()).toBe("$125.25 USDC");
-    // The row says its balance is an earlier one, and money out stays open.
-    expect(within(liveRow()).getByText("Last verified balance")).toBeTruthy();
+    expect(liveBalance()).toBe("Could not read");
+    expect(liveStatus()).toBe("Could not read");
+    expect(within(liveRow()).queryByText("Last verified balance")).toBeNull();
+    const retired = within(section("No longer offered"));
+    expect(retired.getAllByText("Could not read")).toHaveLength(2);
+    // Money out stays open.
     expect(within(liveRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")).toBe(
       LIVE_WITHDRAW_HREF
     );
+    expect(retired.getByRole("button", { name: "Withdraw" })).toBeTruthy();
 
     answer();
     await user.click(
@@ -2409,6 +2487,45 @@ describe("EarnHoldingsWorkspace", () => {
     );
     await waitFor(() => expect(summaryFigure()).toBe("$225.25"));
     expect(liveStatus()).toBe("Withdrawal pending$100.00");
+  });
+
+  it("reads the feed again from Active positions, whose rows stay while it does", async () => {
+    const user = userEvent.setup();
+    const { answer } = failingFeed([liveExit()]);
+    renderWorkspace();
+    const retry = await within(section("Active positions")).findByRole("button", {
+      name: "Try again",
+    });
+    await user.click(retry);
+    expect(liveStatus()).toBe("Could not read");
+
+    answer();
+    await user.click(retry);
+    await waitFor(() => expect(liveStatus()).toBe("Withdrawal pending$100.00"));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("stays unread when an exit is prepared before the feed has answered", async () => {
+    const user = userEvent.setup();
+    failingFeed([liveExit()]);
+    vi.spyOn(earnDashboardClient, "withdraw").mockResolvedValue(
+      retiredExit({ status: "prepared", nextAction: { type: "submit" }, result: null })
+    );
+    renderWorkspace();
+    await waitFor(() => expect(liveStatus()).toBe("Could not read"));
+
+    const retired = within(section("No longer offered"));
+    await user.click(retired.getByRole("button", { name: "Withdraw" }));
+    const exit = within(
+      await retired.findByRole("region", { name: "Withdraw from Retired provider vault" })
+    );
+    await user.type(await exit.findByRole("textbox", { name: "Amount" }), "1");
+    await user.click(exit.getByRole("button", { name: "Review" }));
+    expect(await exit.findByRole("button", { name: "Request withdrawal" })).toBeTruthy();
+
+    // The one operation prepared here is not the feed: the live position's withdrawal is unread.
+    expect(liveStatus()).toBe("Could not read");
+    expect(liveBalance()).toBe("Could not read");
   });
 
   it("claims no empty list while the feed has never answered, and Retry reads it again", async () => {
@@ -2499,6 +2616,36 @@ describe("EarnHoldingsWorkspace", () => {
     ]);
     expect(screen.getByRole("dialog").textContent).toBe("Review live-exit");
     expect(mocks.review?.operation.status).toBe("cancelled");
+  });
+
+  it("offers the payout stablecoin where the strategy is no longer offered", async () => {
+    const user = userEvent.setup();
+    mocks.environment = "production";
+    renderWorkspace();
+
+    const retired = within(section("No longer offered"));
+    await user.click(retired.getByRole("button", { name: "Withdraw" }));
+    const exit = await retired.findByRole("region", {
+      name: "Withdraw from Retired provider vault",
+    });
+    const receiveAs = await within(exit).findByRole("combobox", { name: "Receive as" });
+    expect(receiveAs.textContent).toBe("USDT");
+  });
+
+  it.each([
+    ["is still reading", { isLoading: true, error: undefined }],
+    ["could not be read", { isLoading: false, error: new Error("Wallets unavailable") }],
+  ])("never shows an internal wallet id while the wallet list %s", (_state, read) => {
+    vi.spyOn(fundingWallets, "useEarnFundingWallets").mockReturnValue({
+      ...read,
+      wallets: undefined,
+      refresh: mocks.refreshWallets,
+      refreshBalances: mocks.refreshWalletBalances,
+    });
+    renderWorkspace();
+
+    expect(within(liveRow()).getAllByText("Unnamed wallet").length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("cwlt_");
   });
 
   it("keeps the vault exit verb live in production, where deposits are closed", () => {

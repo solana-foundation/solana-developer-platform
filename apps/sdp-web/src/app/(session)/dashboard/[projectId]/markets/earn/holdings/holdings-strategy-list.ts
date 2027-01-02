@@ -104,10 +104,9 @@ export function strategyTvlUsd(
  * Held when a position is recorded, or when a wallet holds its shares with none behind them.
  * Without the witness of unrecorded shares, a strategy with no recorded position is unknown.
  */
-function strategyHeld(position: StrategyPositionValue, witnessed: boolean): boolean | undefined {
-  if (position.count > 0) return true;
-  if (position.kind === "none") return false;
-  return witnessed ? true : undefined;
+function strategyHeld({ count, kind }: StrategyPositionValue): boolean | undefined {
+  if (count > 0 || kind === "unrecorded") return true;
+  return kind === "none" ? false : undefined;
 }
 
 /**
@@ -154,7 +153,7 @@ export function holdingsStrategyRows(
       strategy,
       preview: strategy.hostCluster !== cluster,
       position,
-      held: position && strategyHeld(position, unrecordedShareMints !== undefined),
+      held: position && strategyHeld(position),
       providerLabel,
       searchText: `${strategy.name} ${providerLabel}`.toLowerCase(),
       apy: knownWireDecimal(earnStrategyRateValue(strategy)),

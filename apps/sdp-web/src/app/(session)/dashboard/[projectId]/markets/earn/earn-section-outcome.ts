@@ -7,7 +7,6 @@ import {
 import { assertNever } from "@sdp/types/payments";
 import type { MessageKey } from "@/i18n/messages";
 import type { useTranslations } from "@/i18n/provider";
-import { formatDateTime } from "@/lib/date-format";
 import { formatIntentAmount, formatTickerAmount, tokenSymbol } from "./earn-format";
 import {
   deliveredAmount,
@@ -25,7 +24,7 @@ import {
   returnedShares,
 } from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
-import { withdrawalDates } from "./earn-withdraw-terms";
+import { formatWithdrawalDate, withdrawalDates } from "./earn-withdraw-terms";
 import { earnCancelledNote, earnCancelNote } from "./earn-withdrawal-route-copy";
 
 /**
@@ -103,15 +102,12 @@ function endedNote(operation: Operation, t: Translate): string | undefined {
       });
 }
 
-/** When its provider can pay it, in UTC, once SDP states it or the route's wait implies it. */
+/** When its provider can pay it, once SDP states it or the route's wait implies it. */
 function payableNote(operation: Operation, locale: string, t: Translate): string | undefined {
   const option = preparedWithdrawalOption(operation);
-  const iso = option && withdrawalDates(operation, option, null).paymentCanStartAt;
-  const date = iso && formatDateTime(locale, "UTC", iso);
-  if (!date) return undefined;
-  return t("DashboardEarn.outcome.paymentCanStart", {
-    date: t("DashboardEarn.core.dateUtc", { date }),
-  });
+  const payableAt = option && withdrawalDates(operation, option, null).paymentCanStartAt;
+  const date = formatWithdrawalDate(payableAt, locale, t);
+  return date === null ? undefined : t("DashboardEarn.outcome.paymentCanStart", { date });
 }
 
 /**

@@ -7,6 +7,7 @@ import type { Operation } from "@sdp/types/operations";
 import { isWellKnownUsdStableMint } from "@sdp/types/well-known-tokens";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
   type EarnStrategiesInFlight,
   earnCustodyStrategiesInFlight,
@@ -71,22 +72,34 @@ function holdingsShareMints(
   };
 }
 
+/** The average APY across what the figures count, or why there is none. */
+export type HoldingsApy =
+  | { readonly kind: "known"; readonly value: string }
+  /** A position holds its par intermediate (Hastra wYLDS), which SDP reads no rate for. */
+  | { readonly kind: "intermediate" }
+  /** Nothing is held, or a value or a rate is missing. */
+  | { readonly kind: "unknown" };
+
+const UNKNOWN_APY = { kind: "unknown" } as const satisfies HoldingsApy;
+
 function holdingsPortfolioApy(
   allocation: HoldingsAllocation,
   positions: readonly EarnVaultPosition[] | undefined,
   positionsError: unknown,
   strategies: readonly EarnStrategy[] | undefined,
   strategiesError: unknown
-): string | undefined {
+): HoldingsApy {
   // What a withdrawal has pending earns no rate, so a total waiting only on its payout holds nothing
   // up here.
   const counted =
     allocation.deployedValue !== undefined || allocation.deployedAbsence === "awaitsPayout";
-  if (!counted || positionsError || strategiesError) return undefined;
-  return estimatedHoldingsApy({
-    positions: onShelfPositions(positions, allocation.offShelfPositionIds),
-    strategies,
-  });
+  if (!counted || positionsError || strategiesError) return UNKNOWN_APY;
+  const held = onShelfPositions(positions, allocation.offShelfPositionIds);
+  const value = estimatedHoldingsApy({ positions: held, strategies });
+  if (value !== undefined) return { kind: "known", value };
+  return held?.some(({ parIntermediate }) => parIntermediate !== undefined)
+    ? { kind: "intermediate" }
+    : UNKNOWN_APY;
 }
 
 /** First-read stage shared by the holdings and Markets summaries. */
@@ -171,6 +184,65 @@ function useStrategiesMovedSinceRead(
   );
 }
 
+/** What a wallet held as it was last seen to change, and its positions then. */
+interface WalletWitness {
+  held: string;
+  /** Undefined until the positions are read. */
+  positions: readonly EarnVaultPosition[] | undefined;
+}
+
+type WalletWitnesses = ReadonlyMap<string, WalletWitness>;
+
+/** Each wallet's witness after a read: the one before it while the wallet holds the same. */
+function witnessWallets(
+  before: WalletWitnesses,
+  wallets: readonly EarnFundingWallet[] | undefined,
+  positions: readonly EarnVaultPosition[] | undefined
+): WalletWitnesses {
+  return new Map(
+    wallets?.map(({ id, balances }) => {
+      const held = JSON.stringify(balances?.map(({ mint, amount }) => [mint, amount]));
+      const last = before.get(id);
+      if (last?.positions !== undefined && last.held === held) return [id, last];
+      return [
+        id,
+        { held, positions: positions?.filter((position) => position.custodyWalletId === id) },
+      ];
+    })
+  );
+}
+
+/**
+ * The positions as they stood when each wallet last changed. Wallets are read less often than
+ * positions, and after them when a movement settles, so shares SDP has just withdrawn still show in
+ * a wallet once their position has closed. The witness needs both to tell them from shares
+ * deposited outside SDP. Kept by wallet, since a settled movement reads only its own again.
+ *
+ * @param wallets - The wallets read; a new value marks a new read.
+ * @param positions - The positions read, undefined while unread.
+ * @returns Every wallet's positions from when it last changed, or from the first read after that.
+ */
+function usePositionsAtWalletRead(
+  wallets: readonly EarnFundingWallet[] | undefined,
+  positions: readonly EarnVaultPosition[] | undefined
+): readonly EarnVaultPosition[] {
+  const positionsRead = positions !== undefined;
+  const [read, setRead] = useState(() => ({
+    wallets,
+    positionsRead,
+    witnesses: witnessWallets(new Map(), wallets, positions),
+  }));
+  let { witnesses } = read;
+  if (read.wallets !== wallets || (positionsRead && !read.positionsRead)) {
+    witnesses = witnessWallets(witnesses, wallets, positions);
+    setRead({ wallets, positionsRead, witnesses });
+  }
+  return useMemo(
+    () => [...witnesses.values()].flatMap((witness) => witness.positions ?? []),
+    [witnesses]
+  );
+}
+
 /**
  * The project's custody-wallet holdings and the figures summed from them, over one set of reads:
  * the positions and funding wallets (`useHoldingsBalances`) and the project's own shelf. Earn's
@@ -204,22 +276,32 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     () => holdingsShelfScope(cluster, strategies, Boolean(strategiesError)),
     [cluster, strategies, strategiesError]
   );
+  const positionsAtWalletRead = usePositionsAtWalletRead(wallets, positions);
   const allocation = useMemo(
     () =>
       summarizeHoldingsAllocation({
         positions,
+        positionsAtWalletRead,
         positionsFailed: Boolean(positionsError),
         shareMints,
         shelf: shelfScope,
         wallets: walletsError ? undefined : wallets,
       }),
-    [positions, positionsError, shareMints, shelfScope, wallets, walletsError]
+    [
+      positions,
+      positionsAtWalletRead,
+      positionsError,
+      shareMints,
+      shelfScope,
+      wallets,
+      walletsError,
+    ]
   );
   const portfolioApy = useMemo(
     () =>
       includePortfolioApy
         ? holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError)
-        : undefined,
+        : UNKNOWN_APY,
     [includePortfolioApy, allocation, positions, positionsError, strategies, strategiesError]
   );
   const earnedUsd = useMemo(

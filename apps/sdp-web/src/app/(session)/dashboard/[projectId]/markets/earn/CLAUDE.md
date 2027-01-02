@@ -68,7 +68,8 @@ positions' mints: a strategy's deposit options only choose its mark, so a
 holding in another token names it under the dollars (see Amounts). Wait for the
 shelf and feed before listing any balance. Keep preview strategies visible while
 the project's holdings load. Show the balance skeleton in Your position until
-the first read settles.
+the first read settles. SDP reads no rate for wYLDS, so while a position holds
+some est. APY has no figure and its (i) says why (`HoldingsApy`).
 
 The project's own shelf
 (`holdingsShelfScope`) decides what counts: an open position in a strategy it no
@@ -82,10 +83,14 @@ deposit mint and can accept funding swaps on mainnet if deposits settle
 atomically. The total appears after discovery.
 
 A position shows the word of its newest active movement in the shared feed
-(`earnInFlightMovementByPosition`), else Active. Only an amount its provider has
-yet to pay (`pendingExit`) goes under the word. During a withdrawal the action
-reads Withdraw more. If the user can cancel, the row shows only Cancel. The
-strategy record offers the other actions (see Pending withdrawals).
+(`earnInFlightMovementByPosition`), else Active. Until the feed has answered
+once, nothing says what a withdrawal has taken out, so the status and the
+balance read Could not read, and Try again (`EarnRetryButton`) in the title row
+of Active positions reads what failed. Withdraw stays. A feed that fails later
+keeps its last words. Only an amount its provider has yet to pay (`pendingExit`)
+goes under the word. During a withdrawal the action reads Withdraw more. If the
+user can cancel, the row shows only Cancel. The strategy record offers the other
+actions (see Pending withdrawals).
 
 SDP names a deposit's position only once it lands, so a queued or unsigned
 top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
@@ -222,9 +227,11 @@ checks a provider:
   after a wallet read began, withhold its total and read again. Without a trusted
   earlier read, withhold the total during cancellation so returned funds cannot
   count twice. If the feed fails, `useHoldingsBalances` withholds totals and
-  keeps exits open. Discard balances that overlap a change to pending or
-  returning funds. Refresh with the latest active operations. A failed page
-  of older history never invalidates the current balance.
+  keeps exits open. Write an operation into the feed only with
+  `publishToEarnFeed`, which waits for its first answer: one operation in an
+  unread feed would pass for all of them. Discard balances that overlap a change
+  to pending or returning funds. Refresh with the latest active operations. A
+  failed page of older history never invalidates the current balance.
 - **One withdrawal is one row.** The operation that cancels it is never a
   movement of its own (`isEarnMovement`): the withdrawal reads Withdrawal
   pending, Cancelling, then Cancelled. SDP says which (`cancelRequestedAt`, set
@@ -257,7 +264,8 @@ or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
 from Earn; with DvP off it names no trade. Earnings come from the API's custody
 position summary on the first positions page, and wait on a settlement as
 Strategies' do (see Positions and balances). Both use `useNetEarningsStat`. A
-holding off the shelf is in none of its figures but keeps the hero off zero.
+holding off the shelf, or in shares no position records, is in none of its
+figures but keeps the hero off zero.
 Derivations live in `markets-overview.data.ts`, the tiles rule in
 `markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
 both shared with the route skeleton.
@@ -295,13 +303,17 @@ pressed again; one section is open at a time, a withdrawal opens on the first
 wallet holding its exit, and closing one hands focus back to the control that
 opened it. A link's parameter (see Strategies tab) opens its section once the
 positions read names the position, then leaves the URL; one this member can't
-act on opens nothing. The blocks: the state band, Position (the APY alone when
-nothing is held), Withdrawal requests, By wallet (more than one wallet), Details
+act on opens nothing. The blocks: the state band, Position (the APY alone where
+there is none), Withdrawal requests, By wallet (more than one wallet), Details
 and Questions. A missing fact reads Not published or Could not read, never 0
-or a dash. Est. earnings and Deposited, which the API withholds while a movement
-settles, read Waiting for settlement while one waits on its provider
-(`settlingStrategyKeys`), and so does a value that includes a pending amount its
-provider has yet to set. While a targeted read withholds the summary, Deposited
+or a dash. So does the band, in the neutral tone, while the project holds the
+strategy and the feed has never answered. Position's title row offers Try again
+while a read its figures need has failed. Est. earnings and Deposited, which the
+API withholds while a movement settles, read Waiting for settlement while one
+waits on its provider (`settlingStrategyKeys`), and Withdrawal expired once a
+withdrawal went unpaid, since nothing settles until it is cancelled. A value that
+includes a pending amount its provider has yet to set reads Waiting for
+settlement too. While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Est. earnings says Updating until the next full read.
@@ -320,9 +332,10 @@ Withdrawal expired (`expired_cancelable`, with `sharesRecoverableAfter`),
 Withdrawal pending (from `paymentCanStartAt`), Checking outcome
 (`closed_or_unknown`, or an end its withdrawal has not reached, neither of which
 promises payment or return), Cancelling, then Cancelled. Under it go the wallet
-and the one date that matters in that state (`REQUEST_LINES`). The header
-cancels a lone one; where several can be, each row has its own Cancel. Rows open
-nothing else, since Activity lists the same movements.
+and the one date that matters in that state (`REQUEST_LINES`), the provider's in
+UTC as the review states them. The header cancels a lone one; where several can
+be, each row has its own Cancel. Rows open nothing else, since Activity lists the
+same movements.
 
 In Details, Deployed's allocation and Liquidity's redemption schedule
 open in place, Last transaction links to the explorer on the strategy's
@@ -347,8 +360,10 @@ strategy's token first. Only preparation simulates the user's actual deposit.
 
 - `src/lib/earn-client.ts` is the typed HTTP client with an injected transport.
   `earn-response-schemas.ts` validates reads; shared operation schemas validate
-  writes and polling. `earn-dashboard-client.ts` binds that client to the
-  dashboard's routes, and `earn-operations.ts` polls operations.
+  writes and polling. Never read around it with a cast: a malformed answer must
+  fail the read, not reach a figure as `undefined`. `earn-dashboard-client.ts`
+  binds that client to the dashboard's routes, and `earn-operations.ts` polls
+  operations.
 - Deposit, withdraw and cancel are sections on the record page
   (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`,
   `earn-cancel-section.tsx`), never dialogs.
@@ -396,7 +411,8 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   the provider policy for older positions. Label the available share value
   separately from estimated proceeds. Invalidate an unprepared Max when its
   share quantity or unit changes.
-  A queued exit shows dates in UTC and labels missing dates as unknown.
+  A queued exit shows dates in UTC (`formatWithdrawalDate`, on every surface) and
+  labels missing dates as unknown.
   On a mainnet strategy whose token is a swap stablecoin, a Receive as select
   under More options (folded like Other ways to withdraw) lists the stablecoins
   to receive (`earnPayoutMints`), defaulting to the position's
@@ -611,9 +627,9 @@ page. Files, components and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh
-on Strategies and Activity: positions and wallets once each, both shelves,
-whose errors say to refresh, and the activity feed with Activity's filtered
-reads.
+of everything on Strategies and Activity: positions and wallets once each, both
+shelves, whose errors say to refresh, and the activity feed with Activity's
+filtered reads. Try again in a block reads only what failed.
 
 Persist retry keys before sending (`earn-operation-keys.ts`, which stores each
 request with its key and refuses to send one the browser can't keep). A lost
@@ -656,6 +672,15 @@ verified pre-existing holdings within the integrated catalogue; default reads
 cover tracked positions. Preserve API coverage and unavailable-read metadata.
 Discovered acquisition dates may be null. Unknown cost basis means unknown
 earnings, never zero principal or profit equal to the imported balance.
+
+A wallet can hold a strategy's shares with no position behind them
+(`unrecordedShareMints`), and anyone can send it some. They never withhold a
+figure: each counts what SDP recorded, and the (i) by In strategies and the words
+beside the record's Position say it excludes them. A strategy with no position
+reads Outside SDP. While a wallet or the shelf can't be read, no one can say
+what a figure excludes, so it is withheld. SDP's own withdrawal closes a
+position before its wallet is read again, so the positions as of that wallet
+read count too (`usePositionsAtWalletRead`).
 
 Use paired position and funding-wallet refreshes after an operation obtains a
 movement reference. Pass `afterMovementIds` into positions and retain the

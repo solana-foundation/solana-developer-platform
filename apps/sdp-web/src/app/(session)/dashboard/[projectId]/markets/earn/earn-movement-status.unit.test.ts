@@ -381,7 +381,6 @@ describe("earnInFlightMovementByPosition", () => {
     ]);
 
     expect(byPosition.size).toBe(0);
-    expect(earnInFlightMovementByPosition(undefined).size).toBe(0);
   });
 
   it("names a withdrawal's position by intent and by the one it recorded", () => {

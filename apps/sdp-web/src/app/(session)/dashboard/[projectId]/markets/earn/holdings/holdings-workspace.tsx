@@ -91,6 +91,7 @@ export function EarnHoldingsWorkspace({
     portfolioApy,
     readStage,
     refreshSettledHoldings,
+    retryFailedReads,
     shelf,
     listingUnread,
   } = useHoldingsSummary({ includePortfolioApy: view === "strategies" });
@@ -135,9 +136,9 @@ export function EarnHoldingsWorkspace({
     )
   );
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
-  // The read stamp is the one refresh on Strategies and Activity: positions and wallets once
-  // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
-  // newest page. The stamp spins until every read has settled.
+  // The read stamp is the one refresh of everything on Strategies and Activity: positions and
+  // wallets once each, the shelves, whose failures also say to refresh, and the activity feed,
+  // back to its newest page. The stamp spins until every read has settled.
   const refreshHoldings = async () => {
     replaceDashboardSearchParams({ activityPage: null });
     await Promise.allSettled([
@@ -173,6 +174,7 @@ export function EarnHoldingsWorkspace({
             />
           }
           onOperationUpdated={onOperationUpdated}
+          onRetry={retryFailedReads}
           operations={operations}
           portfolioApy={portfolioApy}
           positions={listingUnread ? undefined : positions}

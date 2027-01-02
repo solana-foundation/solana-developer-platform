@@ -17,6 +17,7 @@ import {
   holdingsEarnedPending,
   holdingsEarnedUsd,
   holdingsShelfScope,
+  holdingsSummaryHints,
   isOpenVaultPosition,
   onShelfPositions,
   strategyPositionValue,
@@ -291,16 +292,24 @@ const UNKNOWN_SHELF: HoldingsShelfScope = { strategyKeys: undefined, depositMint
 
 function summarize({
   positions,
+  positionsAtWalletRead = [],
   shareMints = vocabulary(SHARE_MINT),
   shelf = UNKNOWN_SHELF,
   wallets,
 }: {
   positions: HoldingsSummaryPosition[] | undefined;
+  positionsAtWalletRead?: HoldingsSummaryPosition[];
   shareMints?: VaultShareMintVocabulary;
   shelf?: HoldingsShelfScope;
   wallets: HoldingsAllocationWallet[] | undefined;
 }) {
-  return summarizeHoldingsAllocation({ positions, shareMints, shelf, wallets });
+  return summarizeHoldingsAllocation({
+    positions,
+    positionsAtWalletRead,
+    shareMints,
+    shelf,
+    wallets,
+  });
 }
 
 describe("summarizeHoldingsAllocation figures", () => {
@@ -436,26 +445,55 @@ describe("summarizeHoldingsAllocation figures", () => {
     expect(summary.deployedValue).toBeUndefined();
   });
 
-  it("makes deployed unavailable when a wallet holds shares no open position records", () => {
-    const summary = summarize({
-      wallets: [
-        wallet([
-          { mint: USDC_MINT, uiAmount: "500" },
-          { mint: UNRECORDED_SHARE_MINT, uiAmount: "60" },
-        ]),
-      ],
-      positions: [openPosition({ tokenValue: "100" })],
-      shareMints: vocabulary(SHARE_MINT, UNRECORDED_SHARE_MINT),
+  // Anyone can send a wallet one unit of a strategy's shares.
+  it.each(["0.000001", "60"])(
+    "totals what SDP recorded beside %s shares no open position records, and says so",
+    (uiAmount) => {
+      const summary = summarize({
+        wallets: [
+          wallet([
+            { mint: USDC_MINT, uiAmount: "500" },
+            { mint: UNRECORDED_SHARE_MINT, uiAmount },
+          ]),
+        ],
+        positions: [openPosition({ tokenValue: "100" })],
+        shareMints: vocabulary(SHARE_MINT, UNRECORDED_SHARE_MINT),
+      });
+
+      expect(summary.availableCash).toBe("500");
+      expect(summary.deployedValue).toBe("100");
+      expect(summary.deployedAbsence).toBeUndefined();
+      expect(summary.unrecordedShareMints).toEqual(new Set([UNRECORDED_SHARE_MINT]));
+      expect(holdingsSummaryHints(summary).deployed).toBe(
+        "DashboardMarkets.treasury.unrecordedSharesExcluded"
+      );
+    }
+  );
+
+  it("records shares by the positions read with the wallets, though one has closed since", () => {
+    // Positions land before wallets as a withdrawal settles, so its shares still show here.
+    const holding = { wallets: [wallet([{ mint: SHARE_MINT, uiAmount: "60" }])], positions: [] };
+    const settling = summarize({
+      ...holding,
+      positionsAtWalletRead: [openPosition({ tokenValue: "100" })],
     });
 
-    expect(summary.availableCash).toBe("500");
-    expect(summary.deployedValue).toBeUndefined();
-    expect(summary.unrecordedShareMints).toEqual(new Set([UNRECORDED_SHARE_MINT]));
+    expect(settling.unrecordedShareMints).toEqual(new Set());
+    expect(holdingsSummaryHints(settling).deployed).toBeUndefined();
+    expect(summarize(holding).unrecordedShareMints).toEqual(new Set([SHARE_MINT]));
+  });
+
+  it("records the shares a first deposit just landed, which its position still reads as none", () => {
+    const summary = summarize({
+      wallets: [wallet([{ mint: SHARE_MINT, uiAmount: "60" }])],
+      positions: [openPosition({ shares: "0", tokenValue: "0" })],
+    });
+
+    expect(summary.unrecordedShareMints).toEqual(new Set());
   });
 
   it("does not treat a CLOSED position as recording a held share mint", () => {
-    // The wallet still holds the receipt for a position SDP has marked closed,
-    // so the exit did not actually complete and the total is not knowable.
+    // SDP's own shares have left, so these came from outside it.
     const summary = summarize({
       wallets: [
         wallet([
@@ -466,12 +504,11 @@ describe("summarizeHoldingsAllocation figures", () => {
       positions: [openPosition({ closedAt: "2026-08-20T00:00:00.000Z", tokenValue: "100" })],
     });
 
-    expect(summary.deployedValue).toBeUndefined();
-    expect(summary.deployedAbsence).toBe("unreconciled");
+    expect(summary.deployedValue).toBe("0");
     expect(summary.unrecordedShareMints).toEqual(new Set([SHARE_MINT]));
   });
 
-  it("names an unusable position value as unreadable, not as a reconciliation gap", () => {
+  it("names an unusable position value as unreadable, not as a shelf no one has read", () => {
     const summary = summarize({
       wallets: [wallet([{ mint: USDC_MINT, uiAmount: "500" }])],
       positions: [openPosition({ tokenValue: undefined })],
@@ -492,7 +529,7 @@ describe("summarizeHoldingsAllocation figures", () => {
       positions: [openPosition({ custodyWalletId: "wallet-a", tokenValue: "100" })],
     });
 
-    expect(summary.deployedValue).toBeUndefined();
+    expect(summary.deployedValue).toBe("100");
     expect(summary.unrecordedShareMints).toEqual(new Set([SHARE_MINT]));
   });
 
@@ -522,6 +559,33 @@ describe("summarizeHoldingsAllocation figures", () => {
 
     expect(summary.availableCash).toBe("0");
     expect(summary.deployedValue).toBe("0");
+  });
+});
+
+describe("strategyPositionValue", () => {
+  const strategy = { provider: "kamino", providerReference: "vault-a", shareMint: SHARE_MINT };
+  const recorded = [openPosition({ tokenValue: "100" })];
+
+  it("states what SDP recorded, whatever more a wallet holds", () => {
+    const unrecorded = new Set([SHARE_MINT]);
+    expect(strategyPositionValue(strategy, recorded, unrecorded)).toEqual({
+      kind: "known",
+      count: 1,
+      value: "100",
+      unit: { mint: USDC_MINT },
+    });
+    expect(strategyPositionValue(strategy, [], unrecorded)).toEqual({
+      kind: "unrecorded",
+      count: 0,
+    });
+  });
+
+  it("states nothing while no one can say what it leaves out", () => {
+    expect(strategyPositionValue(strategy, recorded, undefined)).toEqual({
+      kind: "unread",
+      count: 1,
+    });
+    expect(strategyPositionValue(strategy, [], undefined)).toEqual({ kind: "unread", count: 0 });
   });
 });
 
@@ -798,6 +862,10 @@ describe("an incomplete share-mint vocabulary", () => {
     expect(summary.availableCash).toBe("500");
     expect(summary.deployedValue).toBeUndefined();
     expect(summary.unrecordedShareMints).toBeUndefined();
+    // Every position and wallet read, so it is the shelf the figure waits on.
+    expect(holdingsSummaryHints(summary).deployed).toBe(
+      "DashboardMarkets.treasury.summaryDepositCashPending"
+    );
   });
 
   it("never reports a fully deployed wallet as an idle float", () => {

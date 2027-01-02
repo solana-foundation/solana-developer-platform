@@ -210,7 +210,7 @@ function summary(
     },
     movingStrategyKeys: new Set(),
     settlingStrategyKeys: new Set(),
-    portfolioApy: undefined,
+    portfolioApy: { kind: "unknown" },
     readStage: "ready",
     earnedUsd: "3.92",
     earnedPending: false,
@@ -293,7 +293,12 @@ function waitingRequest(changes: Partial<Operation> = {}): Operation {
  */
 function queuedRequest(
   status: NonNullable<NonNullable<Operation["result"]>["withdrawalRequest"]>["status"],
-  changes: { id?: string; positionId?: string; createdAt?: string } = {}
+  changes: {
+    id?: string;
+    positionId?: string;
+    createdAt?: string;
+    paymentCanStartAt?: string;
+  } = {}
 ): Operation {
   const positionId = changes.positionId ?? "position-1";
   return waitingRequest({
@@ -312,7 +317,7 @@ function queuedRequest(
       settlementOutcome: null,
       withdrawalRequest: {
         status,
-        paymentCanStartAt: "2026-11-20T12:00:00Z",
+        paymentCanStartAt: changes.paymentCanStartAt ?? "2026-11-20T12:00:00Z",
         sharesRecoverableAfter: "2026-11-27T12:00:00Z",
       },
     },
@@ -471,6 +476,13 @@ function band(): HTMLElement {
   return element;
 }
 
+/** The Position block: its value, the facts under it, and Try again when a read failed. */
+function positionBlock(): HTMLElement {
+  const block = screen.getByRole("heading", { name: "Position" }).closest("section");
+  if (block === null) throw new Error("Expected the Position block");
+  return block;
+}
+
 /** The one withdrawal request row in a state. */
 function request(state: string): HTMLElement {
   const rows = [...document.querySelectorAll<HTMLElement>(`[data-request-state="${state}"]`)];
@@ -609,6 +621,30 @@ describe("EarnStrategyRecord", () => {
     expect(within(band()).queryByRole("link", { name: /Start onboarding/ })).toBeNull();
   });
 
+  it("keeps the position's figures beside shares deposited outside SDP, and says so", () => {
+    mocks.summary = summary({ allocation: { unrecordedShareMints: new Set([SHARE_MINT]) } });
+    renderRecord();
+
+    expect(band().textContent).toBe("Active position");
+    expect(screen.getByText("$1,203.92")).toBeTruthy();
+    expect(screen.queryByText("Could not read")).toBeNull();
+    expect(screen.getByText("Excludes shares deposited outside SDP.")).toBeTruthy();
+  });
+
+  it("says a wallet holds shares deposited outside SDP where there is no position", () => {
+    mocks.summary = summary({
+      allocation: { unrecordedShareMints: new Set([SHARE_MINT]) },
+      balances: { positions: [], positionSummary: undefined },
+    });
+    renderRecord();
+
+    expect(band().textContent).toBe("Open to deposits");
+    expect(screen.getByText("6.2%")).toBeTruthy();
+    expect(screen.getByText("A wallet holds shares deposited outside SDP.")).toBeTruthy();
+    expect(headerActions().queryByRole("button", { name: "Withdraw" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("links to the issuer in Deposit when no wallet is available", async () => {
     const user = userEvent.setup();
     const eligibility = vi.spyOn(earnDashboardClient, "depositEligibility");
@@ -705,6 +741,41 @@ describe("EarnStrategyRecord", () => {
     expect(waiting.textContent).toContain("Treasury · Payable after Nov 20, 2026");
     expect(within(waiting).queryByRole("button")).toBeNull();
     expect(headerActions().queryByRole("button", { name: "Cancel withdrawal" })).toBeNull();
+  });
+
+  it("states the provider's dates as the review does, in UTC, whatever zone the viewer is in", () => {
+    // Still Jan 1 in New York.
+    vi.stubEnv("TZ", "America/New_York");
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("pending", { paymentCanStartAt: "2027-01-02T02:30:00Z" })];
+    renderRecord();
+    expect(request("waiting").textContent).toMatch(
+      /Treasury · Payable after Jan 2, 2027, 2:30\sAM UTC$/
+    );
+    cleanup();
+
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+    expect(request("ready").textContent).toMatch(/Treasury · Expired Nov 27, 2026, 12:00\sPM UTC/);
+  });
+
+  it("says a withdrawal expired where its figures are missing, never that it is settling", () => {
+    // The API withholds both until the withdrawal is cancelled.
+    mocks.summary = {
+      ...summary({
+        balances: {
+          positions: [position({ pendingExit: { tokenValue: "100" } })],
+          positionSummary: positionSummary({ costBasis: null, earned: null }),
+        },
+      }),
+      settlingStrategyKeys: new Set([earnStrategyReferenceKey("kamino", "vault-steakhouse")]),
+    };
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    expect(detail("Est. earnings").textContent).toBe("Withdrawal expired");
+    expect(detail("Deposited").textContent).toBe("Withdrawal expired");
+    expect(screen.queryByText("Waiting for settlement")).toBeNull();
   });
 
   it("cancels an unpaid withdrawal in place from the header", async () => {
@@ -1106,22 +1177,30 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getAllByText("Waiting for settlement")).toHaveLength(2);
   });
 
-  it("states what it can when the feed fails, and reads every position figure unread", () => {
+  it("reads its state and every position figure unread until the feed has answered once", async () => {
+    const user = userEvent.setup();
+    const error = new Error("Operation history unavailable");
     mocks.summary = feedFailedSummary();
-    vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() =>
-      testEarnOperationsFeed({
-        operations: undefined,
-        ended: undefined,
-        error: new Error("Operation history unavailable"),
-      })
-    );
-    renderRecord();
+    mocks.feed = { ...FEED_READING, error };
+    const view = renderRecord();
 
-    // A withdrawal waiting on its provider is only in the feed: its value would be left out unsaid.
-    expect(band().textContent).toBe("Active position");
-    expect(screen.getAllByText("Could not read")).toHaveLength(4);
-    expect(screen.queryByText("1,203.92")).toBeNull();
+    // A withdrawal waiting on its provider is only in the feed: Active would hide it, and its
+    // value would be left out unsaid.
+    expect(band().textContent).toBe("Could not read");
+    expect(within(positionBlock()).getAllByText("Could not read")).toHaveLength(4);
+    expect(screen.queryByText("$1,203.92")).toBeNull();
     expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
+
+    await user.click(within(positionBlock()).getByRole("button", { name: "Try again" }));
+    expect(mocks.summary.retryFailedReads).toHaveBeenCalledOnce();
+
+    // A later read that fails keeps the feed's last word.
+    mocks.feed = { error };
+    view.rerender(recordElement());
+    expect(band().textContent).toBe("Active position");
+    mocks.operations = [waitingRequest()];
+    view.rerender(recordElement());
+    expect(band().textContent).toContain("Withdrawal pending");
   });
 
   it("opens Deployed's allocation on a click or a key press, never on hover", async () => {
@@ -1375,8 +1454,8 @@ describe("EarnStrategyRecord", () => {
     mocks.feed = { ...FEED_READING, error: new Error("Operation history unavailable") };
     view.rerender(recordElement());
     expectRecordShown();
-    expect(band().textContent).toBe("Active position");
-    expect(screen.getAllByText("Could not read")).toHaveLength(4);
+    expect(band().textContent).toBe("Could not read");
+    expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
   });
 
   it("shows the record once the positions read fails, with Try again", () => {
