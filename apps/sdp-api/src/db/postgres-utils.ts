@@ -19,6 +19,18 @@ export function sqlLiteralList(values: readonly string[]): string {
   return values.map((value) => `'${value.replaceAll("'", "''")}'`).join(", ");
 }
 
+/**
+ * A FROM item: the row of `table` whose id is the SQL expression `id`, for an id read out of JSON.
+ * Row security lets a condition choose an index only when every function in it is leakproof, and
+ * `->>` is not, so a plain join on that id reads the tenant's whole table. Since Postgres 16.16 so
+ * does `WHERE id = <expression>` in a LATERAL. Reading the id out first leaves two plain columns to
+ * compare; OFFSET 0 and LIMIT keep the planner from merging the steps.
+ */
+export function rowByIdSql(table: string, id: string): string {
+  return `LATERAL (SELECT found.* FROM (SELECT ${id} AS id OFFSET 0) wanted
+                    JOIN ${table} found ON found.id = wanted.id LIMIT 1)`;
+}
+
 export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }

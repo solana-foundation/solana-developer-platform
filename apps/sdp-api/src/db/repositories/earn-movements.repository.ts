@@ -35,7 +35,7 @@ import {
   asTransactionalClient,
   type DatabaseExecutor,
 } from "@/db/client";
-import { sqlLiteralList } from "@/db/postgres-utils";
+import { rowByIdSql, sqlLiteralList } from "@/db/postgres-utils";
 import { conflict, internalError } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
@@ -1202,24 +1202,40 @@ const VISIBLE_VAULT_POSITION_SQL = `kind = 'vault_direct'
                    AND request.creation_signature IS NOT NULL
                ))`;
 
-// Use the same tenant, wallet and instrument identity for replay and writes.
-const POSITION_SIBLINGS_SQL = `
--- Even a closed sibling can be waiting for a new deposit
--- or hold intermediate units. Check its ledger on detail reads too.
+/**
+ * Joins `requested` positions to the custody wallet found by `wallet`, then to what the other kind
+ * of claim holds under `claim`. OFFSET 0 keeps Postgres on that key: it otherwise expects few
+ * holders per vault and reads all of them for each position.
+ */
+const siblingsSql = (wallet: string, claim: string) => `
 SELECT p.id, other.id AS sibling_id,
        p.closed_at IS NULL AND other.closed_at IS NULL AND other.cost_basis_known
          AS both_open
   FROM requested p
-  JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id
-   AND (wallet.id = p.custody_wallet_id OR
-        (wallet.project_id = p.project_id AND wallet.public_key = p.owner_address))
-  JOIN earn_positions other ON other.organization_id = p.organization_id
-   AND other.environment = p.environment AND other.provider = p.provider
-   AND other.vault_address = p.vault_address AND other.share_mint = p.share_mint
-   AND other.token_mint = p.token_mint AND other.kind = 'vault_direct'
-   AND ((p.owner_address IS NOT NULL AND other.custody_wallet_id = wallet.id)
-     OR (p.custody_wallet_id IS NOT NULL AND other.owner_address = wallet.public_key
-         AND other.project_id = wallet.project_id))`;
+  JOIN custody_wallets wallet ON wallet.organization_id = p.organization_id AND ${wallet}
+  JOIN LATERAL (
+    SELECT * FROM earn_positions
+     WHERE organization_id = p.organization_id AND environment = p.environment AND ${claim}
+    OFFSET 0
+  ) other ON other.provider = p.provider AND other.vault_address = p.vault_address
+   AND other.share_mint = p.share_mint AND other.token_mint = p.token_mint
+   AND other.kind = 'vault_direct'`;
+
+// Use the same tenant, wallet and instrument identity for replay and writes. A custody wallet or
+// an owner address claims a position, never both, so each kind looks for the other.
+const POSITION_SIBLINGS_SQL = `
+-- Even a closed sibling can be waiting for a new deposit
+-- or hold intermediate units. Check its ledger on detail reads too.
+${siblingsSql(
+  "wallet.id = p.custody_wallet_id",
+  "project_id = wallet.project_id AND owner_address = wallet.public_key"
+)}
+UNION ALL
+${siblingsSql(
+  "wallet.project_id = p.project_id AND wallet.public_key = p.owner_address",
+  `provider = p.provider AND vault_address = p.vault_address
+       AND custody_wallet_id = wallet.id AND kind = 'vault_direct'`
+)}`;
 
 /** Lock every claim on each requested balance in the same order. After a
  * concurrent writer commits, the next statement sees its observation in a
@@ -1888,29 +1904,35 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       AND attempt.organization_id = execution.organization_id
                       AND attempt.project_id = execution.project_id
                       AND attempt.environment = execution.environment
-                 LEFT JOIN earn_wallet_transactions direct
+                 LEFT JOIN ${rowByIdSql("earn_wallet_transactions", "attempt.build_ref ->> 'id'")} direct
                        ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
-                      AND attempt.build_ref ->> 'id' = direct.id
                       AND direct.organization_id = attempt.organization_id
                       AND direct.project_id = attempt.project_id
                       AND direct.environment = attempt.environment
-                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
+                 LEFT JOIN ${rowByIdSql("earn_wallet_withdrawal_request_transactions", "attempt.build_ref ->> 'id'")} queued
                        ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
-                      AND attempt.build_ref ->> 'id' = queued.id
                       AND queued.organization_id = attempt.organization_id
                       AND queued.project_id = attempt.project_id
                       AND queued.environment = attempt.environment
-                 LEFT JOIN earn_positions pending_position
-                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
-                      AND pending_position.kind = 'vault_direct'
-                      AND pending_position.organization_id = execution.organization_id
+                 -- LATERAL uses the whole unique key. A plain join may read every holder of the vault.
+                 LEFT JOIN LATERAL (
+                   SELECT id FROM earn_positions claim
+                    WHERE claim.kind = 'vault_direct'
+                      AND claim.organization_id = execution.organization_id
                       -- The position key is wallet-scoped, including historical rows with no project.
-                      AND pending_position.environment = execution.environment
-                      AND pending_position.provider = direct.provider
-                      AND pending_position.vault_address = direct.vault_address
-                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
+                      AND claim.environment = execution.environment
+                      AND claim.provider = direct.provider
+                      AND claim.vault_address = direct.vault_address
+                      AND claim.custody_wallet_id = execution.custody_wallet_id
+                    LIMIT 1
+                 ) pending_position
+                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
                 WHERE execution.organization_id = ?
                   AND execution.environment = ?
+                  -- A build signs with the wallet that claims its position.
+                  AND execution.custody_wallet_id = ANY(ARRAY(
+                    SELECT custody_wallet_id FROM earn_positions
+                     WHERE id IN (SELECT id FROM holdings)))
                   AND COALESCE(direct.position_id, queued.position_id, pending_position.id) IN (SELECT id FROM holdings)
                UNION ALL
                -- A matching receipt always withholds. Before the scan finds it,
