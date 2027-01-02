@@ -1,6 +1,7 @@
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, type EarnStrategy } from "@sdp/types/earn";
 import type { OperationIntent } from "@sdp/types/operations";
 import { z } from "zod";
+import type { AppLocale } from "@/i18n/config";
 import { earnSlippageChoiceSchema, earnSlippageOf } from "./earn-slippage";
 
 /**
@@ -40,17 +41,20 @@ export function defaultDepositSlippageBps(
  * @param strategy - The strategy deposited into.
  * @param chosen - The tolerance as chosen; null takes the default.
  * @param swap - Whether the deposit funds through a swap.
+ * @param locale - The viewer's locale.
  * @returns The choice the control shows and the basis points sent, both undefined when none
  *   applies, and whether the choice is outside the API's range, which blocks Review.
  */
 export function depositSlippageOf(
   strategy: Pick<EarnStrategy, "depositSlippage">,
   chosen: EarnDepositSlippageChoice | null,
-  swap: boolean
+  swap: boolean,
+  locale: AppLocale
 ) {
   return earnSlippageOf(
     defaultDepositSlippageBps(strategy, swap),
-    chosen?.swap === swap ? chosen.choice : undefined
+    chosen?.swap === swap ? chosen.choice : undefined,
+    locale
   );
 }
 

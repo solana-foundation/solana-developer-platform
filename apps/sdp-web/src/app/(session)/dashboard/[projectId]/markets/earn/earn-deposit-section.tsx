@@ -12,12 +12,14 @@ import { DetailRow } from "@sdp/ui/detail-list";
 import { Select, SelectItem, SelectSeparator } from "@sdp/ui/select";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type Ref, useId, useState } from "react";
+import { type FormEvent, type Ref, useId, useMemo, useState } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { AppLocale } from "@/i18n/config";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
+import { readTypedNumber, writeTypedNumber } from "@/lib/typed-number";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
@@ -149,17 +151,18 @@ export function EarnDepositSection({
  * The deposit's details step as entered. The amount must be a positive decimal; the tolerance
  * is its control's, checked as it changes.
  */
-const depositFormSchema = z.object({
-  /** The funding wallet; null until chosen, meaning the first eligible one. */
-  walletId: z.string().nullable(),
-  amount: earnAmountSchema,
-  /** The token picked or typed in. Until then, use the deposit mint. */
-  amountMint: z.string().nullable(),
-  /** The tolerance as chosen; null takes the default for how the deposit funds. */
-  slippage: earnDepositSlippageChoiceSchema.nullable(),
-});
+const depositFormSchema = (locale: AppLocale) =>
+  z.object({
+    /** The funding wallet; null until chosen, meaning the first eligible one. */
+    walletId: z.string().nullable(),
+    amount: earnAmountSchema(locale),
+    /** The token picked or typed in. Until then, use the deposit mint. */
+    amountMint: z.string().nullable(),
+    /** The tolerance as chosen; null takes the default for how the deposit funds. */
+    slippage: earnDepositSlippageChoiceSchema.nullable(),
+  });
 
-type DepositFormValues = z.input<typeof depositFormSchema>;
+type DepositFormValues = z.input<ReturnType<typeof depositFormSchema>>;
 
 /**
  * The wallets From lists and the one chosen: the first eligible one until a member picks. While
@@ -200,10 +203,12 @@ function useDepositWallet(
  */
 function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: EarnSectionOperation) {
   const t = useTranslations();
+  const locale = useLocale();
   const workspace = useOptionalDashboardWorkspace();
   const { wallets } = useEarnFundingWallets();
   const amountId = useId();
-  const form = useZodForm(depositFormSchema, {
+  const schema = useMemo(() => depositFormSchema(locale), [locale]);
+  const form = useZodForm(schema, {
     walletId: null,
     amount: "",
     amountMint: null,
@@ -245,16 +250,18 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const reviewAllowed = eligibility.canReview(swap ? tokenMint : undefined);
   const tolerance =
     section.operation?.intent.kind === "earn.deposit"
-      ? earnSlippageOf(section.operation.intent.slippageBps, undefined)
-      : depositSlippageOf(strategy, values.slippage, swap);
+      ? earnSlippageOf(section.operation.intent.slippageBps, undefined, locale)
+      : depositSlippageOf(strategy, values.slippage, swap, locale);
   // What the chosen wallet holds of the chosen token, from the read the hint shows.
   const spendable =
     tokenMint === undefined ? undefined : walletSpendable(selectedWalletRow, tokenMint);
-  const overBalance = exceedsSpendable(values.amount, spendable);
+  const typed = readTypedNumber(values.amount, locale);
+  const overBalance = typed.kind === "number" && exceedsSpendable(typed.value, spendable);
   const amountError = earnAmountError(
-    values.amount,
+    typed,
     form.errors.amount,
     tokenMint === undefined ? undefined : fundingMintDecimals(selectedWalletRow, tokenMint),
+    locale,
     t
   );
 
@@ -516,7 +523,7 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
       onChange={form.changeAmount}
       onMax={
         spendable !== undefined && isPositiveDecimal(spendable)
-          ? () => form.changeAmount(spendable)
+          ? () => form.changeAmount(writeTypedNumber(spendable, locale))
           : undefined
       }
       unit={symbol}

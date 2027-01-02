@@ -9,6 +9,7 @@ import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { formatNumber } from "@/lib/number-format";
 import { dollarSign, formatBasisPoints } from "./earn-format";
 import {
   bpsToPercentText,
@@ -117,7 +118,7 @@ export function EarnAmountField({
         id={id}
         inputMode="decimal"
         autoComplete="off"
-        placeholder="0.00"
+        placeholder={formatNumber(locale, 0, 2)}
         inputClassName="tabular-nums"
         value={value}
         disabled={disabled}
@@ -191,7 +192,7 @@ export function EarnSlippageControl({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const bps = earnSlippageBps(choice, range);
+  const bps = earnSlippageBps(choice, range, locale);
   const expanded = open || bps === undefined;
   const valueId = `${id}-value`;
   const panelId = `${id}-panel`;
@@ -289,7 +290,7 @@ function EarnSlippagePanel({
             if (value === CUSTOM_SLIPPAGE) {
               // Custom starts from the tolerance on screen, so switching never changes it.
               if (choice.kind === "preset") {
-                onChange({ kind: "custom", text: bpsToPercentText(choice.bps) });
+                onChange({ kind: "custom", text: bpsToPercentText(choice.bps, locale) });
               }
               return;
             }

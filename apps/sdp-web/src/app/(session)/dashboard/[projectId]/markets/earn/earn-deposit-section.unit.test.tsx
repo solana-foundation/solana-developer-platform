@@ -11,10 +11,12 @@ import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { type AppLocale, supportedLocales } from "@/i18n/config";
 import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import { formatNumber } from "@/lib/number-format";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import {
   stubFundingWallets,
@@ -120,9 +122,14 @@ const treasury = testFundingWallet("wallet", "Treasury", [
 /** Holds only the strategy's own token. */
 const reserve = testFundingWallet("reserve", "Reserve", [testTokenBalance(USDC, "40")]);
 
-function deposit(strategy: typeof steakhouse, { canImportFireblocks = false } = {}) {
+type DepositOptions = { canImportFireblocks?: boolean; locale?: AppLocale };
+
+function deposit(
+  strategy: typeof steakhouse,
+  { canImportFireblocks = false, locale = "en" }: DepositOptions = {}
+) {
   return (
-    <EnglishTestI18n>
+    <EnglishTestI18n locale={locale}>
       <EarnDepositSection
         strategy={strategy}
         canImportFireblocks={canImportFireblocks}
@@ -132,10 +139,7 @@ function deposit(strategy: typeof steakhouse, { canImportFireblocks = false } = 
   );
 }
 
-function renderDeposit(
-  strategy: typeof steakhouse = steakhouse,
-  options: { canImportFireblocks?: boolean } = {}
-) {
+function renderDeposit(strategy: typeof steakhouse = steakhouse, options: DepositOptions = {}) {
   const cache = new Map();
   return render(deposit(strategy, options), {
     wrapper: ({ children }) => <SWRConfig value={{ provider: () => cache }}>{children}</SWRConfig>,
@@ -509,9 +513,101 @@ describe("Earn deposit section", () => {
     expect(mocks.deposit.mock.calls[1]).toEqual(mocks.deposit.mock.calls[0]);
   });
 
+  describe.each(supportedLocales)("in %s", (locale) => {
+    it.each(["keyboard", "paste"] as const)(
+      "sends and reviews exactly the amount the page writes, entered by %s",
+      async (enter) => {
+        const user = userEvent.setup();
+        stubFundingWallets(
+          testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "60250.87")])
+        );
+        const { terms } = directDeposit();
+        // At a dollar a share, the quote reads as the amount it is for.
+        mocks.deposit.mockResolvedValue(
+          directDeposit({
+            terms: { ...terms, estimate: { mint: "steakhouse-shares", value: "60250.87" } },
+          })
+        );
+        renderDeposit(steakhouse, { locale });
+        const written = formatNumber(locale, 60_250.87, 2);
+        expect(amountHint()).toContain(written);
+        const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+        await user.click(amount);
+        await user[enter](written);
+        await user.click(review());
+        expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ amount: { mint: USDC, value: "60250.87" } }),
+          expect.any(String)
+        );
+        expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
+        expect(amount.value).toBe(written);
+        expect(screen.getByRole("region").textContent).toContain(`${written} shares`);
+      }
+    );
+  });
+
+  it.each(["keyboard", "paste"] as const)(
+    "asks which amount is meant when one entered by %s could be two",
+    async (enter) => {
+      const user = userEvent.setup();
+      mocks.deposit.mockRejectedValue(new Error("Try again."));
+      renderDeposit(steakhouse, { locale: "es" });
+      const amount = screen.getByLabelText("Amount");
+      await user.click(amount);
+      await user[enter]("1.000");
+      await user.click(review());
+      expect(amountHint()).toBe("That could be 1000 or 1. Enter the one you mean.");
+      expect(document.activeElement).toBe(amount);
+      expect(mocks.deposit).not.toHaveBeenCalled();
+      await user[enter](",50");
+      expect(amountHint()).toBe("1234,50\u00a0US$ available");
+      await user.click(review());
+      expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ amount: { value: "1000.5" } });
+    }
+  );
+
+  it.each([
+    ["en", "1,234.51", "Enter $1,234.50 or less.", "0.1234567"],
+    ["es", "1.234,51", "Enter 1234,50\u00a0US$ or less.", "0,1234567"],
+  ] as const)(
+    "checks the balance and the decimals of an amount as it is typed in %s",
+    async (locale, overBalance, message, tooFine) => {
+      const user = userEvent.setup();
+      renderDeposit(steakhouse, { locale });
+      const amount = screen.getByLabelText("Amount");
+      await user.type(amount, overBalance);
+      expect(amountHint()).toBe(message);
+      await user.clear(amount);
+      await user.type(amount, tooFine);
+      expect(amountHint()).toBe("Use up to 6 decimal places.");
+      expect(review().hasAttribute("disabled")).toBe(true);
+    }
+  );
+
+  it("fills Max and a custom tolerance with a decimal comma, and sends exactly those", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockRejectedValue(new Error("Try again."));
+    stubFundingWallets(testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "12.345")]));
+    renderDeposit(steakhouse, { locale: "es" });
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    // "12,345" could be thousands.
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("12,3450");
+    await user.click(tolerance());
+    await user.click(screen.getByRole("radio", { name: "Custom" }));
+    const custom = screen.getByLabelText<HTMLInputElement>("Slippage tolerance, custom percentage");
+    expect(custom.value).toBe("0,5");
+    await user.clear(custom);
+    await user.type(custom, "0,75");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({
+      amount: { value: "12.345" },
+      slippageBps: 75,
+    });
+  });
+
   it.each([
     ["0", "Enter a number greater than zero."],
-    ["1e2", "Enter a number greater than zero."],
+    ["1e2", "Enter a number, such as 1,000.50."],
     ["9".repeat(90), "Enter a smaller amount or use fewer decimal places."],
   ])("rejects %s at the field before storing a request", async (amount, message) => {
     renderDeposit();

@@ -14,10 +14,12 @@ import { HeightReveal } from "@sdp/ui/height-reveal";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { ChevronRightIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type FormEvent, type Ref, useId, useState } from "react";
+import { type FormEvent, type Ref, useId, useMemo, useState } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { AppLocale } from "@/i18n/config";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { readTypedNumber, writeTypedNumber } from "@/lib/typed-number";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
 import { earnAmountError, earnAmountSchema } from "./earn-amount";
@@ -313,17 +315,18 @@ function useWithdrawPosition(
  * it was entered, what Max asked for, the tolerance and, after SDP refused the route it tried,
  * the exit taken instead. A typed amount must be a positive decimal; Max fills in one.
  */
-const withdrawFormSchema = z.object({
-  amount: earnAmountSchema,
-  unit: earnWithdrawUnitSchema,
-  max: earnWithdrawMaxSchema.optional(),
-  slippage: earnSlippageChoiceSchema.optional(),
-  route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
-  /** The stablecoin chosen to receive; undefined until chosen, so the suggestion applies. */
-  payout: z.string().optional(),
-});
+const withdrawFormSchema = (locale: AppLocale) =>
+  z.object({
+    amount: earnAmountSchema(locale),
+    unit: earnWithdrawUnitSchema,
+    max: earnWithdrawMaxSchema.optional(),
+    slippage: earnSlippageChoiceSchema.optional(),
+    route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
+    /** The stablecoin chosen to receive; undefined until chosen, so the suggestion applies. */
+    payout: z.string().optional(),
+  });
 
-type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
+type WithdrawFormValues = z.input<ReturnType<typeof withdrawFormSchema>>;
 
 /** A new price can update Max's estimate. A new quantity needs a fresh choice. */
 function withdrawAmountRefresh(
@@ -364,11 +367,13 @@ function useEarnWithdrawForm({
   cluster: SolanaCluster | undefined;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const workspace = useOptionalDashboardWorkspace();
   const projectId = workspace?.selectedProjectId;
   const amountId = useId();
   const live = earnWithdrawLimit(position, source);
-  const form = useZodForm(withdrawFormSchema, {
+  const schema = useMemo(() => withdrawFormSchema(locale), [locale]);
+  const form = useZodForm(schema, {
     amount: "",
     unit: live.unit,
     max: undefined,
@@ -388,7 +393,8 @@ function useEarnWithdrawForm({
     section,
     chosen: values.payout,
   });
-  const maxOffer = earnWithdrawMax(limit);
+  const free = earnWithdrawMax(limit);
+  const maxOffer = free && { ...free, amount: writeTypedNumber(free.amount, locale) };
   // Keep prepared terms intact for retries.
   if (!section.inputsHeld) {
     const refresh = withdrawAmountRefresh(values, limit.unit, maxOffer);
@@ -406,17 +412,21 @@ function useEarnWithdrawForm({
     section.operation?.intent.kind === "earn.withdraw"
       ? section.operation.intent.slippageBps
       : defaultBps,
-    values.slippage
+    values.slippage,
+    locale
   );
   // Max can never ask for more than is free; a typed amount can.
-  const overFree = values.max === undefined && exceedsFree(values.amount, limit.free);
+  const typed = readTypedNumber(values.amount, locale);
+  const overFree =
+    values.max === undefined && typed.kind === "number" && exceedsFree(typed.value, limit.free);
   // Max sends shares or All, so its token estimate isn't a typed token amount.
   const amountError = earnAmountError(
-    values.amount,
+    typed,
     form.errors.amount,
     values.max === undefined && limit.mint !== undefined
       ? WELL_KNOWN_TOKEN_BY_MINT.get(limit.mint)?.decimals
       : undefined,
+    locale,
     t
   );
 

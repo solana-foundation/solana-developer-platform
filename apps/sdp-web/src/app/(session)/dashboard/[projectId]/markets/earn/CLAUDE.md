@@ -795,6 +795,12 @@ dollar total, then each other token on its own. An unread part withholds its own
 unit's total and no other. A field that counts in a USD stablecoin shows that
 sign before the digits (`EarnAmountField`'s `mint`).
 
+People type amounts and tolerances as their language writes numbers. Read a
+field's text with `readTypedNumber` and fill one (Max, a custom tolerance) with
+`writeTypedNumber` (`src/lib/typed-number.ts`). Where the decimal mark is a
+comma, one mark before exactly three digits (`1.000`, `1,000`) could be two
+amounts: the form names both and sends neither. Never guess one.
+
 Digits follow the dashboard-wide rules in `src/lib/token-amount-format.ts`,
 chosen by `AmountPrecision`. All of them cut, so a displayed figure always
 begins its review figure:

@@ -1298,6 +1298,8 @@
       "rateProviderReported": "Provider-reported APY from {provider}.",
       "positiveAmount": "Enter an amount",
       "invalidAmount": "Enter a number greater than zero.",
+      "unreadableAmount": "Enter a number, such as {example}.",
+      "ambiguousAmount": "That could be {thousands} or {decimals}. Enter the one you mean.",
       "amountOutOfRange": "Enter a smaller amount or use fewer decimal places.",
       "eligibilityChecking": "Checking this wallet's approval with the issuer…",
       "eligibilityRequired": "Deposits require an approved account and funding wallet with {issuer}.",
