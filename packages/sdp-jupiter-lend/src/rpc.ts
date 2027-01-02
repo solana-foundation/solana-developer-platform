@@ -6,10 +6,13 @@ import {
   withRpcReadContextFetch,
 } from "@sdp/rpc/read-context";
 import { fetchWithReadSocketRetry } from "@sdp/rpc/socket-retry";
+import { withTransientRpcErrorsFetch } from "@sdp/rpc/transient";
 import { JUPITER_LEND_EARN_PROGRAM_IDS } from "@sdp/types/jupiter-lend-programs";
 import {
+  type AccountInfo,
   type Commitment,
   Connection,
+  type GetAccountInfoConfig,
   type GetProgramAccountsConfig,
   type GetProgramAccountsResponse,
   PublicKey,
@@ -166,6 +169,17 @@ function lendingLookup(programId: PublicKey, config: GetProgramAccountsConfig) {
  * or a PDA that does not match, runs the real scan.
  */
 class JupiterLendConnection extends Connection {
+  override async getAccountInfo(
+    publicKey: PublicKey,
+    commitmentOrConfig?: Commitment | GetAccountInfoConfig
+  ): Promise<AccountInfo<Buffer> | null> {
+    try {
+      return (await this.getAccountInfoAndContext(publicKey, commitmentOrConfig)).value;
+    } catch (cause) {
+      throw new Error(`failed to get info about account ${publicKey.toBase58()}`, { cause });
+    }
+  }
+
   override getProgramAccounts(
     programId: PublicKey,
     configOrCommitment: GetProgramAccountsConfig & Readonly<{ withContext: true }>
@@ -196,14 +210,29 @@ class JupiterLendConnection extends Connection {
   }
 }
 
+const RATE_LIMIT_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000];
+
+function withRateLimitRetry(send: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    for (const delayMs of RATE_LIMIT_RETRY_DELAYS_MS) {
+      const response = await send(input, init);
+      if (response.status !== 429) return response;
+      await response.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    return send(input, init);
+  };
+}
+
 const CONNECTION_CAPACITY = 32;
 const connections = new Map<string, Connection>();
 
 /**
  * One Connection per RPC URL (the 32 most recently used), shared by every
  * Jupiter Lend operation so that concurrent owners share identical in-flight
- * reads. web3.js keeps no answers between calls and keeps its default 429
- * retries. The socket retry sits under the sharing layer, so one re-send
+ * reads. web3.js keeps no answers between calls. Its 429 retries run here
+ * instead, below the read context, so a scope sees only the final answer, and a
+ * failure keeps its status for the vault failover runner. The socket retry sits under the sharing layer, so one re-send
  * serves every joiner. Node's fetch has no use for web3.js's keep-alive agent.
  */
 export function jupiterLendConnection(rpcUrl: string): Connection {
@@ -215,7 +244,12 @@ export function jupiterLendConnection(rpcUrl: string): Connection {
   }
   const connection = new JupiterLendConnection(rpcUrl, {
     commitment: "confirmed",
-    fetch: withRpcReadContextFetch(withJupiterLendReadSharing(fetchWithReadSocketRetry)),
+    disableRetryOnRateLimit: true,
+    fetch: withTransientRpcErrorsFetch(
+      withRpcReadContextFetch(
+        withRateLimitRetry(withJupiterLendReadSharing(fetchWithReadSocketRetry))
+      )
+    ),
     httpAgent: false,
   });
   connections.set(rpcUrl, connection);

@@ -3,6 +3,7 @@
  */
 
 import {
+  getSolanaErrorFromJsonRpcError,
   isSolanaError,
   SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_BLOCK_STATUS_NOT_AVAILABLE_YET,
@@ -11,6 +12,7 @@ import {
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_NODE_UNHEALTHY,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_TRANSACTION_HISTORY_NOT_AVAILABLE,
   SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  SolanaError,
 } from "@solana/kit";
 import { z } from "zod";
 import { RpcTimeoutError, SdpRpcError } from "./errors";
@@ -116,6 +118,42 @@ export function isTransientRpcError(error: unknown): boolean {
  */
 export function isRpcUpstreamUnavailable(error: unknown): boolean {
   return (isSolanaError(error) || error instanceof SdpRpcError) && isTransientRpcError(error);
+}
+
+/** An HTTP failure as the kit error `isTransientRpcError` classifies by status. */
+export function rpcHttpError(response: Response): Error {
+  return new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
+    headers: response.headers,
+    message: response.statusText,
+    statusCode: response.status,
+  });
+}
+
+const servedErrorSchema = z.object({ error: z.unknown() });
+
+/**
+ * `send` for a JSON-RPC client that reports failures without their status or code: a transient
+ * answer throws the kit error `isTransientRpcError` recognises. Every other answer passes through.
+ */
+export function withTransientRpcErrorsFetch(send: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const response = await send(input, init);
+    if (TRANSIENT_HTTP_STATUS_CODES.has(response.status)) {
+      await response.body?.cancel();
+      throw rpcHttpError(response);
+    }
+    if (!response.ok) return response;
+    const body: unknown = await response
+      .clone()
+      .json()
+      .catch(() => undefined);
+    const served = servedErrorSchema.safeParse(body);
+    if (served.success && served.data.error !== undefined) {
+      const error = getSolanaErrorFromJsonRpcError(served.data.error);
+      if (isTransientJsonRpcError(error)) throw error;
+    }
+    return response;
+  };
 }
 
 const TRANSIENT_RPC_RETRY_DELAYS_MS = [250, 750, 1500];

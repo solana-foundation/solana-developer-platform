@@ -1,5 +1,6 @@
 import { lendingPda } from "@jup-ag/lend";
 import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
+import { isTransientRpcError } from "@sdp/rpc/transient";
 import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
   JUPITER_LEND_MARKETS,
@@ -66,6 +67,10 @@ describe("JupiterLendVaultDirectClient", () => {
     return { executable: false, owner: layout.program ?? TOKEN_PROGRAM, lamports: 2_039_280, data };
   }
 
+  function accountAnswer(value: AccountInfo<Buffer> | null) {
+    return { context: { slot: 3 }, value };
+  }
+
   function liquidityResponse(withdrawable: string) {
     return new Response(
       JSON.stringify([
@@ -115,7 +120,9 @@ describe("JupiterLendVaultDirectClient", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockJupiterLiquidity();
-    vi.spyOn(Connection.prototype, "getAccountInfo").mockResolvedValue(shareAccount(4_500_000n));
+    vi.spyOn(Connection.prototype, "getAccountInfoAndContext").mockResolvedValue(
+      accountAnswer(shareAccount(4_500_000n))
+    );
     vi.spyOn(Connection.prototype, "getTokenAccountBalance");
     const depositContext = {
       fTokenMint: shareMint,
@@ -553,14 +560,19 @@ describe("JupiterLendVaultDirectClient", () => {
         owner: owner.toBase58(),
         providerReferences: [market.assetMint],
       });
-      expect(Connection.prototype.getAccountInfo).toHaveBeenCalledTimes(1);
-      expect(Connection.prototype.getAccountInfo).toHaveBeenCalledWith(ownerShareAta);
+      expect(
+        vi
+          .mocked(Connection.prototype.getAccountInfoAndContext)
+          .mock.calls.map(([account]) => account.toBase58())
+      ).toEqual([ownerShareAta.toBase58()]);
       expect(Connection.prototype.getTokenAccountBalance).not.toHaveBeenCalled();
       expect(sdk.getWithdrawContext).not.toHaveBeenCalled();
     });
 
     it("returns zero only when the receipt account is confirmed missing", async () => {
-      vi.mocked(Connection.prototype.getAccountInfo).mockResolvedValueOnce(null);
+      vi.mocked(Connection.prototype.getAccountInfoAndContext).mockResolvedValueOnce(
+        accountAnswer(null)
+      );
       await expect(
         client().readVaultPositions(runtime, {
           owner: owner.toBase58(),
@@ -573,8 +585,8 @@ describe("JupiterLendVaultDirectClient", () => {
     });
 
     it("reads a frozen receipt account's balance", async () => {
-      vi.mocked(Connection.prototype.getAccountInfo).mockResolvedValueOnce(
-        shareAccount(18_446_744_073_709_551_615n, { state: 2 })
+      vi.mocked(Connection.prototype.getAccountInfoAndContext).mockResolvedValueOnce(
+        accountAnswer(shareAccount(18_446_744_073_709_551_615n, { state: 2 }))
       );
       await expect(
         client().readVaultPositions(runtime, {
@@ -585,8 +597,8 @@ describe("JupiterLendVaultDirectClient", () => {
     });
 
     it("reads an ATA whose token owner was reassigned, as getTokenAccountBalance does", async () => {
-      vi.mocked(Connection.prototype.getAccountInfo).mockResolvedValueOnce(
-        shareAccount(2_000_000_000n, { holder: rentPayer })
+      vi.mocked(Connection.prototype.getAccountInfoAndContext).mockResolvedValueOnce(
+        accountAnswer(shareAccount(2_000_000_000n, { holder: rentPayer }))
       );
       await expect(
         client().readVaultPositions(runtime, {
@@ -603,16 +615,20 @@ describe("JupiterLendVaultDirectClient", () => {
       ]);
     });
 
-    it("preserves an existing receipt account's RPC read failure as unavailable", async () => {
-      vi.mocked(Connection.prototype.getAccountInfo).mockRejectedValueOnce(
-        new Error("RPC unavailable")
-      );
-      await expect(
-        client().readVaultPositions(runtime, {
+    it("reports an overloaded endpoint's failed share read as unavailable and transient", async () => {
+      vi.mocked(Connection.prototype.getAccountInfoAndContext).mockRestore();
+      vi.stubGlobal("fetch", async () => new Response("overloaded", { status: 503 }));
+      const failure: unknown = await client()
+        .readVaultPositions(runtime, {
           owner: owner.toBase58(),
           providerReferences: [market.assetMint],
         })
-      ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({ code: "VAULT_UNREADABLE" });
+
+      const causes: Error[] = [];
+      for (let cause = failure; cause instanceof Error; cause = cause.cause) causes.push(cause);
+      expect(causes.some(isTransientRpcError)).toBe(true);
     });
 
     it.each([
@@ -625,8 +641,8 @@ describe("JupiterLendVaultDirectClient", () => {
     ])(
       "refuses a share account with the wrong %s instead of reading zero",
       async (_field, layout) => {
-        vi.mocked(Connection.prototype.getAccountInfo).mockResolvedValueOnce(
-          shareAccount(4_500_000n, layout)
+        vi.mocked(Connection.prototype.getAccountInfoAndContext).mockResolvedValueOnce(
+          accountAnswer(shareAccount(4_500_000n, layout))
         );
         await expect(
           client().readVaultPositions(runtime, {
@@ -647,7 +663,7 @@ describe("JupiterLendVaultDirectClient", () => {
         amount: "1",
         minSharesOut: "0.9",
       });
-      expect(Connection.prototype.getAccountInfo).not.toHaveBeenCalled();
+      expect(Connection.prototype.getAccountInfoAndContext).not.toHaveBeenCalled();
 
       const [{ connection: contextConnection }] = sdk.getDepositContext.mock.calls[0] as [
         { connection: Connection },
@@ -664,12 +680,15 @@ describe("JupiterLendVaultDirectClient", () => {
       await expect(ataConnection.getAccountInfo(shareMint)).resolves.toMatchObject({
         owner: TOKEN_PROGRAM,
       });
-      expect(Connection.prototype.getAccountInfo).not.toHaveBeenCalled();
+      expect(Connection.prototype.getAccountInfoAndContext).not.toHaveBeenCalled();
       await expect(ataConnection.getAccountInfo(ownerShareAta, "confirmed")).resolves.toEqual(
         shareAccount(4_500_000n)
       );
-      expect(Connection.prototype.getAccountInfo).toHaveBeenCalledTimes(1);
-      expect(Connection.prototype.getAccountInfo).toHaveBeenCalledWith(ownerShareAta, "confirmed");
+      expect(Connection.prototype.getAccountInfoAndContext).toHaveBeenCalledTimes(1);
+      expect(Connection.prototype.getAccountInfoAndContext).toHaveBeenCalledWith(
+        ownerShareAta,
+        "confirmed"
+      );
     });
 
     it("shares one in-flight liquidity read between concurrent quotes, never a settled one", async () => {
