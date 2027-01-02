@@ -1,5 +1,6 @@
 import type { CustomerLedger, EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { DatabaseExecutor } from "@/db/client";
+import { listEarnCustomerMembership } from "@/db/repositories/earn-customer-page.repository";
 import { listCustomerHistory } from "@/db/repositories/earn-customer-routes.repository";
 import type {
   EarnMovementsRepository,
@@ -27,10 +28,11 @@ export async function customerHistory(
   scope: OperationScope,
   current: readonly EarnPositionRow[],
   page: HydratedEarnPage,
-  liveReadStartedAt: number
+  liveReadStartedAt: number,
+  owners?: readonly string[]
 ) {
   const { live } = page;
-  const rows = await listCustomerHistory(db, scope);
+  const rows = await listCustomerHistory(db, scope, owners);
   const ledgerRead = await readSettledPrincipals(
     repo,
     scope,
@@ -85,9 +87,29 @@ export async function customerHistory(
         [scope.organizationId, scope.projectId, scope.environment, [...addresses]]
       )
     : [];
-  const history: EarnCorePositionSummary["customerHistory"] = {
+  const history: NonNullable<EarnCorePositionSummary["customerHistory"]> = {
     positions,
     references: Object.fromEntries(refs.map((row) => [row.owner_address, row.external_id])),
   };
   return { principals, history, closedPositionIds };
+}
+
+export async function readCustomerLedgers(
+  db: DatabaseExecutor,
+  repo: Parameters<typeof customerHistory>[1],
+  scope: OperationScope,
+  current: readonly EarnPositionRow[],
+  page: HydratedEarnPage,
+  liveReadStartedAt: number
+) {
+  const { principals, history, closedPositionIds } = await customerHistory(
+    db,
+    repo,
+    scope,
+    current,
+    page,
+    liveReadStartedAt
+  );
+  const membership = await listEarnCustomerMembership(db, scope);
+  return { principals, closedPositionIds, customers: { history, membership } };
 }

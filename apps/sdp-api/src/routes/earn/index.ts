@@ -35,6 +35,7 @@ import {
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "./core/schemas";
 import { customerReferenceRoutes } from "./customer-reference";
 import { customerTotalsRoutes } from "./customer-totals";
+import { customersRoutes } from "./customers";
 import { isEarnExitOrRead } from "./exits";
 import { EARN_QUOTAS } from "./quotas";
 
@@ -92,6 +93,7 @@ earn.get(
 );
 earn.route("/customer-reference", customerReferenceRoutes);
 earn.route("/customer-totals", customerTotalsRoutes);
+earn.route("/customers", customersRoutes);
 earn.post(
   "/deposit",
   requireAction("earn.execute"),
