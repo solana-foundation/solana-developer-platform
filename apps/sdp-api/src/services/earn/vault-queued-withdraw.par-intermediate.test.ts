@@ -5,6 +5,7 @@ import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { buildEarnVaultParRedemptionFingerprint } from "@/lib/idempotency";
 import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -415,6 +416,44 @@ describe("a par request over held intermediate", () => {
       }),
     });
     expect(result.action).toMatchObject({ status: "submitted" });
+  });
+
+  it("gives a newer custody review the request address the last one held", async () => {
+    buildParRedemptionRequest.mockResolvedValue(heldIntermediatePlan(CUSTODY_REQUEST));
+    const scope = { organizationId: ORG, projectId: PROJECT, environment: "sandbox" } as const;
+    const build = () =>
+      buildWalletQueuedWithdrawalRequest(env, {
+        actor: { ...scope, userId: USER },
+        position: position(CUSTODY_POSITION, WALLET_ADDRESS, WALLET_ROW_ID),
+        custodyWalletId: WALLET_ROW_ID,
+        terms,
+        scale,
+      });
+    const operations = createOperationsRepository(getDb(env));
+    const { record } = await operations.createOrReplay({
+      ...scope,
+      source: { walletId: WALLET_ROW_ID },
+      intent: {
+        kind: "earn.withdraw",
+        positionId: CUSTODY_POSITION,
+        amount: { kind: "intermediate", mint: WYLDS_MINT, value: "2000" },
+      },
+      principal: { kind: "member", userId: USER },
+      requestKey: "par-intermediate-first-review",
+      fingerprint: "par-intermediate-first-review",
+      prepared: {
+        nextAction: { type: "submit" },
+        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+        buildRef: { kind: "earn.queued_transaction", id: (await build()).id },
+      },
+    });
+
+    await expect(build()).resolves.toMatchObject({ request_address: CUSTODY_REQUEST });
+    const replaced = await operations.get(scope, record.operation.id);
+    expect(replaced?.operation).toMatchObject({
+      status: "prepared",
+      nextAction: { type: "refresh" },
+    });
   });
 
   it("refuses a build that burns shares the caller did not ask to redeem", async () => {

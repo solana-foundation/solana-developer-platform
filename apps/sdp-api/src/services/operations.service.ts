@@ -13,7 +13,9 @@ import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import {
+  assertExecutableAction,
   createOperationsRepository,
+  isAcceptedAttempt,
   type OperationClaim,
   type OperationListFilters,
   type OperationRecord,
@@ -178,10 +180,7 @@ export class OperationsService {
     const operation = record.operation;
     assertReviewedOperationAction(record, input);
     const attempt = await this.repository.getAttempt(scope, id);
-    const recovering =
-      attempt !== null &&
-      (attempt.executionRequestedAt !== null || attempt.dispatchStartedAt !== null);
-    if (!recovering) {
+    if (!isAcceptedAttempt(attempt)) {
       // Signed bytes may already have been broadcast independently. Expiry can
       // refuse a new custody proposal, never erase that recoverable submission.
       if (
@@ -207,11 +206,7 @@ export class OperationsService {
           "invalid_value",
           "This action does not accept a caller-signed transaction"
         );
-      if (
-        operation.nextAction?.type !== "sign_transaction" &&
-        operation.nextAction?.type !== "submit"
-      )
-        throw conflict("Operation is waiting for its advertised next action");
+      assertExecutableAction(operation);
     }
     const cancelledSignedRecovery =
       input.signedTransaction !== undefined &&
