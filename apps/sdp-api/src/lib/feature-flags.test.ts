@@ -284,7 +284,7 @@ describe("release channels", () => {
         "earn",
         "dvp",
       ],
-      beta: ["custody", "payments", "recurring_payments", "markets", "earn"],
+      beta: ["custody", "payments", "recurring_payments", "subscriptions", "markets", "earn"],
       stable: ["custody", "payments", "recurring_payments"],
     });
   });

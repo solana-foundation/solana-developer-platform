@@ -1266,7 +1266,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscription-plans/{{planId}}/activate",
-            "description": "Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee. It becomes `active` once SDP reads it back with the same terms. It needs a destination; an `active` plan answers as it is.",
+            "description": "Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee. It becomes `active` once SDP reads it back. It needs a destination and a collecting wallet (`pullerWalletId`) other than its owner.",
             "body": {
               "mode": "raw",
               "raw": "{}",

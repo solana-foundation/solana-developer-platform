@@ -95,6 +95,7 @@ function WorkspaceFixture({
           payments: false,
           releaseChannel: "experimental",
           ramps: false,
+          subscriptions: false,
           sandboxOnBeta: false,
         }}
         serverDashboardCacheScope={scope}

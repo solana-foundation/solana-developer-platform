@@ -94,6 +94,7 @@ function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
     nextCollectionDueAt: normalizeNullableStoredTimestamp(row.next_collection_due_at),
     cancelAt: normalizeNullableStoredTimestamp(row.cancel_at),
     canceledAt: normalizeNullableStoredTimestamp(row.canceled_at),
+    pausedReason: row.paused_reason,
     createdBy: row.created_by,
     createdAt: normalizeStoredTimestamp(row.created_at),
     updatedAt: normalizeStoredTimestamp(row.updated_at),

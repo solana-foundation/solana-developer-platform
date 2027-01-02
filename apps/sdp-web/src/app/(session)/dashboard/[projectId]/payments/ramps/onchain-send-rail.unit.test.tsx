@@ -93,6 +93,7 @@ function wrapper({ children }: { children: ReactNode }) {
           payments: true,
           releaseChannel: "experimental",
           ramps: true,
+          subscriptions: false,
           sandboxOnBeta: false,
         }}
         serverDashboardCacheScope={{ orgId: "org_test", userId: "user_test" }}

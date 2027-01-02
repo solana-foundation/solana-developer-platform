@@ -132,6 +132,7 @@ async function renderControlList(
           payments: false,
           releaseChannel: "experimental",
           ramps: false,
+          subscriptions: false,
           sandboxOnBeta: false,
         }}
         serverDashboardCacheScope={{ orgId: "org_test", userId: "user_test" }}
