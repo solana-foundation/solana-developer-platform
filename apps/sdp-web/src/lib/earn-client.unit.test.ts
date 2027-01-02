@@ -1,4 +1,5 @@
 import type { EarnCorePosition, EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it, vi } from "vitest";
@@ -34,6 +35,7 @@ function operation(): Operation {
 function strategy(): EarnCoreStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     requiresKyc: false,
     id: "strategy",
     provider: "kamino",
@@ -84,6 +86,57 @@ describe("Earn core client", () => {
     );
     await expect(client.discovery()).rejects.toThrow();
   });
+
+  it("fills a strategy's figures from the stored metadata of an API that doesn't name them", async () => {
+    const row = {
+      ...strategy(),
+      provider: "veda",
+      tvlUsd: undefined,
+      curator: undefined,
+      managementFeeBps: undefined,
+      performanceFeeBps: undefined,
+      riskMetadata: {
+        tvlUsd: 31_000_000,
+        curator: "jupiter",
+        platformFeeBps: 0,
+        performanceFeeBps: 500,
+      },
+    };
+    const client = createEarnClient(async () =>
+      Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
+    );
+    const result = await client.discovery();
+    expect(result.strategies[0]).toMatchObject({
+      tvlUsd: "31000000",
+      curator: "jupiter",
+      managementFeeBps: 0,
+      performanceFeeBps: 500,
+    });
+  });
+
+  it.each([{ riskMetadata: { tvlUsd: 1, curator: "ondo", managementFeeBps: 1 } }, {}])(
+    "reads the named figures as sent, nulls included, beside %o",
+    async (stored) => {
+      const named = {
+        tvlUsd: "31000000",
+        curator: null,
+        managementFeeBps: null,
+        performanceFeeBps: 500,
+      };
+      const client = createEarnClient(async () =>
+        Response.json({
+          data: {
+            strategies: [{ ...strategy(), ...named, ...stored }],
+            total: 1,
+            page: 1,
+            pageSize: 100,
+          },
+        })
+      );
+      const result = await client.discovery();
+      expect(result.strategies[0]).toMatchObject(named);
+    }
+  );
 
   it("accepts a pre-gate API response whose capabilities omit the eligibility field", async () => {
     // An API-only rollback predates the deposit-eligibility capability: absence

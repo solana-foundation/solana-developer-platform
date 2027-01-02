@@ -245,10 +245,11 @@ unreachable API fails the Ondo pass (rows keep their last figures).
 Percent-to-fraction conversion preserves the API number's decimal digits,
 including exponent notation, and truncates to six places using integer
 arithmetic. Do not round with `toFixed` before truncating the rate.
-The row's `riskMetadata` carries the eligibility constraints an
-integrator asks about (Ondo's prohibited and qualified-investor-only
-jurisdictions, issuer freeze authority), with the longer record in
-`docs/earn/ondo-catalogue-inventory.md`. The `eligibility` string names the US
+The row's stored `riskMetadata` records Ondo's prohibited and
+qualified-investor-only jurisdictions and the issuer's freeze authority, with
+the longer record in `docs/earn/ondo-catalogue-inventory.md`. API keys don't
+receive it: discovery's `jurisdictionRules` is where an integrator reads the
+jurisdictions. The `eligibility` string names the US
 and Canada and links Ondo's eligibility page for the rest; re-read that page
 before changing the string or the inventory doc, and never shrink it back to
 "non-US persons only".

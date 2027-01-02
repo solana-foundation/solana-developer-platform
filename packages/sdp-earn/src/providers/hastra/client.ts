@@ -15,6 +15,13 @@ import type {
 import { readHastraPrimeMetrics } from "./prime-metrics";
 
 /**
+ * Hastra's yearly platform fee, 0.50%: "PRIME Rate = HELOC+ Utilization Rate - 0.50%". The feed
+ * doesn't carry it, so it's stated here from https://help.hastra.io/537c06bd5c2e82d398e0014be2ff02b2,
+ * read on 2026-12-31. The feed's APY is already net of it.
+ */
+const PLATFORM_FEE_BPS = 50;
+
+/**
  * Catalogue half of Hastra PRIME.
  *
  * PRIME is a non-rebasing share token over Figure's Democratized Prime home
@@ -82,6 +89,7 @@ export class HastraEarnClient extends StubEarnClient implements EarnLiveMetricsP
           priceOracle: "Chainlink Data Streams",
           programRelease: deployment.release,
           tvlUsd: metrics.solanaTvlUsd,
+          platformFeeBps: PLATFORM_FEE_BPS,
           parExit: "PRIME to wYLDS atomically, then Hastra operator-mediated redemption",
           optionalDexExit:
             "PRIME to wYLDS to USDC through Jupiter when enabled by the integrating deployment",

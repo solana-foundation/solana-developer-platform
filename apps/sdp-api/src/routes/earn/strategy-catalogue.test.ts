@@ -3,6 +3,7 @@ import {
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
 } from "@sdp/types/earn-participation";
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
@@ -288,6 +289,52 @@ describe("strategy participation metadata", () => {
     expect(
       earnStrategyParticipationSchema.safeParse(UNKNOWN_EARN_STRATEGY_PARTICIPATION).success
     ).toBe(true);
+  });
+});
+
+describe("mapToEarnStrategy provider figures", () => {
+  const read = (provider: string, risk_metadata: EarnStrategyRow["risk_metadata"]) =>
+    mapToEarnStrategy({ ...hastraRow, provider, risk_metadata }, "production", {});
+
+  it.each([...EARN_PROVIDERS, "unregistered-provider"])(
+    "answers null, never zero or absent, for what %s stored nothing about",
+    (provider) => {
+      expect(read(provider, {})).toMatchObject(UNPUBLISHED_EARN_STRATEGY_FACTS);
+    }
+  );
+
+  it.each([
+    ["kamino", { managementFeeBps: 25, performanceFeeBps: 1_000 }],
+    ["veda", { platformFeeBps: 25, performanceFeeBps: 1_000 }],
+  ])("names the fees %s stores under its own keys", (provider, stored) => {
+    expect(read(provider, { tvlUsd: 31_000_000.5, ...stored })).toMatchObject({
+      tvlUsd: "31000000.5",
+      curator: null,
+      managementFeeBps: 25,
+      performanceFeeBps: 1_000,
+    });
+  });
+
+  it("keeps a zero fee apart from a fee nobody published", () => {
+    expect(read("kamino", { managementFeeBps: 0 })).toMatchObject({
+      managementFeeBps: 0,
+      performanceFeeBps: null,
+    });
+  });
+
+  it("claims no fee for a provider that publishes none, whatever its metadata holds", () => {
+    expect(
+      read("hastra", { curator: "hastra", tvlUsd: 0, managementFeeBps: 50, performanceFeeBps: 50 })
+    ).toMatchObject({ ...UNPUBLISHED_EARN_STRATEGY_FACTS, tvlUsd: "0", curator: "hastra" });
+  });
+
+  it.each([
+    { tvlUsd: "31000000", managementFeeBps: "25", performanceFeeBps: 12.5 },
+    { tvlUsd: -1, curator: "", managementFeeBps: -25, performanceFeeBps: null },
+    { tvlUsd: 1e-7, managementFeeBps: true, performanceFeeBps: {} },
+    { tvlUsd: Number.MAX_VALUE, managementFeeBps: [], performanceFeeBps: "none" },
+  ])("reads a value of the wrong type or range as unpublished: %j", (stored) => {
+    expect(read("kamino", stored)).toMatchObject(UNPUBLISHED_EARN_STRATEGY_FACTS);
   });
 });
 

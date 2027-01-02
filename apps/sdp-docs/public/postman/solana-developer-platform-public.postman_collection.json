@@ -1819,7 +1819,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists strategies and their rates. Deposit only where `capabilities.deposit` is `true`. See [choosing a strategy](https://platform.solana.com/docs/earn/strategies#pick-one-that-accepts-deposits)."
+            "description": "Lists strategies and their rates, largest TVL first, then newest. Deposit only where `capabilities.deposit` is `true`. See [choosing a strategy](https://platform.solana.com/docs/earn/strategies#pick-one-that-accepts-deposits)."
           }
         },
         {

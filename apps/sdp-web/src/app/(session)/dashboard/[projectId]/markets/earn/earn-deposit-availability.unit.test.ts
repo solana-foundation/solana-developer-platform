@@ -1,5 +1,6 @@
 import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import { earnVaultDepositAvailability } from "./earn-deposit-availability";
 
 const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("kamino"),
+  ...UNPUBLISHED_EARN_STRATEGY_FACTS,
   id: "earn_strategy_live",
   provider: "kamino",
   providerReference: "Kvault11111111111111111111111111111111111",

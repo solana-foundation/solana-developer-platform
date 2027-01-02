@@ -100,6 +100,25 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
   )
 );
 
+const discoverySchema = earnDiscoveryResponseSchema.shape.data;
+
+/** A dashboard session also reads what the provider stored, for one release. */
+export const earnDashboardDiscoveryResponseSchema = successResponseSchema(
+  withOpenApi(
+    discoverySchema.extend({
+      strategies: z.array(
+        discoverySchema.shape.strategies.element.extend({
+          riskMetadata: z.record(z.string(), z.unknown()).optional().openapi({
+            description:
+              "Dashboard sessions only, for one release. Read `tvlUsd`, `curator` and the fee fields instead.",
+          }),
+        })
+      ),
+    }),
+    { example: EARN_DISCOVERY_EXAMPLE }
+  )
+);
+
 /** Canonical position resource shared by collection and detail reads. */
 export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddress: true }).extend({
   feeSponsored: z.boolean().openapi({

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
+import { earnStrategyFacts } from "@sdp/types/provider-access";
 import {
   isVedaDeployed,
   isVedaDepositMint,
@@ -515,6 +516,20 @@ describe("VedaEarnClient.listStrategies", () => {
         riskMetadata: { platformFeeBps: 25, performanceFeeBps: 1000 },
       },
     ]);
+  });
+
+  it("stores its fees where discovery reads them", async () => {
+    stubRpc({
+      accounts: [encodeBoringVault()],
+      assets: [{ pubkey: "asset-1", data: encodeAssetData(USDC_DEVNET) }],
+    });
+    const [only] = await client._listVaultStrategies(RPC_URL, "devnet", DEPLOYMENT);
+    assert.deepEqual(earnStrategyFacts({ provider: "veda", riskMetadata: only?.riskMetadata }), {
+      tvlUsd: null,
+      curator: null,
+      managementFeeBps: 25,
+      performanceFeeBps: 1000,
+    });
   });
 
   it("reports no rate rather than a fabricated one", async () => {

@@ -15,6 +15,7 @@ import {
   earnProviderLabel,
   earnStrategyLiquidityLabel,
   formatAllocationWeight,
+  formatBasisPoints,
   formatCompactUsd,
   formatEarnAmounts,
   shortenMarketAddress,
@@ -38,7 +39,11 @@ import type { TranslationValues } from "@/i18n/translate";
 import { formatCalendarDate, formatDate, formatDateTime } from "@/lib/date-format";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useClientNow } from "@/lib/use-client-now";
-import type { StrategyRecordFacts, StrategyRecordTransaction } from "./strategy-record";
+import type {
+  StrategyRecordFacts,
+  StrategyRecordFee,
+  StrategyRecordTransaction,
+} from "./strategy-record";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
 
@@ -58,6 +63,35 @@ function NotPublished() {
 function CouldNotRead() {
   const t = useTranslations();
   return <span className={QUIET}>{t("DashboardMarkets.strategyRecord.couldNotRead")}</span>;
+}
+
+const FEE_LABELS = {
+  performance: "DashboardMarkets.strategyRecord.performanceFee",
+  management: "DashboardMarkets.strategyRecord.managementFee",
+} as const satisfies Record<StrategyRecordFee["kind"], MessageKey>;
+
+/** What the strategy charges, and what its provider says that does to the APY on the page. */
+function Fees({
+  apy,
+  copy,
+  fees,
+}: Pick<StrategyRecordFacts, "apy" | "fees"> & { copy: StrategyDetailsCopy }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const listFormat = useMemo(() => new Intl.ListFormat(locale, { type: "conjunction" }), [locale]);
+  if (fees.kind !== "value") return <NotPublished />;
+  if (fees.value.length === 0) return t("DashboardMarkets.strategyRecord.noFee");
+  const charges = fees.value.map(({ kind, bps }) =>
+    t(FEE_LABELS[kind], { rate: formatBasisPoints(bps, locale) })
+  );
+  return (
+    <>
+      <span>{listFormat.format(charges)}</span>
+      {copy.apyAfterFees && apy.kind === "value" ? (
+        <span className={QUIET}>{t(copy.apyAfterFees)}</span>
+      ) : null}
+    </>
+  );
 }
 
 /** What a Details value opens under its line, and what the toggle says to a screen reader. */
@@ -427,8 +461,11 @@ export function StrategyRecordDetails({
           <NotPublished />
         ),
     },
-    { key: "fees", label: t("DashboardMarkets.strategyRecord.fees"), value: <NotPublished /> },
-    { key: "audit", label: t("DashboardMarkets.strategyRecord.audit"), value: <NotPublished /> }
+    {
+      key: "fees",
+      label: t("DashboardMarkets.strategyRecord.fees"),
+      value: <Fees apy={facts.apy} copy={copy} fees={facts.fees} />,
+    }
   );
   // Only a verified terms page is linked; discovery answers null for any other.
   if (strategy.termsUrl) {

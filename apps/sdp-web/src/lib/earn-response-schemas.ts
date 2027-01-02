@@ -7,7 +7,9 @@ import type {
 } from "@sdp/types/earn-core";
 import { customerHistorySchema } from "@sdp/types/earn-core";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
+import { earnStrategyFactsSchema } from "@sdp/types/earn-strategy-facts";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
+import { earnStrategyFacts } from "@sdp/types/provider-access";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
@@ -122,10 +124,11 @@ export const earnPositionsResponseSchema: z.ZodType<EarnPositionsResponse> = z.o
 });
 
 /** Discovery retains canonical strategy identity and rate units at the client boundary. */
-export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.object({
+const discoveryWireSchema = z.object({
   strategies: z.array(
     z.looseObject({
       ...earnStrategyParticipationSchema.shape,
+      ...earnStrategyFactsSchema.partial().shape,
       id: z.string(),
       provider: z.string(),
       providerReference: z.string(),
@@ -174,3 +177,10 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
   page: z.number().int().positive(),
   pageSize: z.number().int().positive(),
 });
+
+/** An API from before the named facts sends them only inside `riskMetadata`. */
+export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> =
+  discoveryWireSchema.transform(({ strategies, ...page }) => ({
+    ...page,
+    strategies: strategies.map((strategy) => ({ ...earnStrategyFacts(strategy), ...strategy })),
+  }));

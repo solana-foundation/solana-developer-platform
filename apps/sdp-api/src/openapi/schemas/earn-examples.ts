@@ -4,6 +4,7 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { VEDA_DEVNET_TEST_VAULT_ADDRESS } from "@sdp/types/veda-programs";
 import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -34,6 +35,8 @@ export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address
 
 export const EARN_STRATEGY_EXAMPLE = {
   ...earnStrategyParticipation("kamino"),
+  // Kamino publishes figures for its mainnet vaults only.
+  ...UNPUBLISHED_EARN_STRATEGY_FACTS,
   id: IDS.strategy,
   provider: "kamino",
   providerReference: EARN_EXAMPLE_VAULT.providerReference,
@@ -44,7 +47,6 @@ export const EARN_STRATEGY_EXAMPLE = {
   shareMint: EARN_EXAMPLE_VAULT.shareMint,
   apyType: "variable",
   liquidityTerm: "instant",
-  riskMetadata: {},
   status: "active",
   // Kamino cannot enforce a deposit share floor on devnet
   // (`KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT`), so the policy publishes none.

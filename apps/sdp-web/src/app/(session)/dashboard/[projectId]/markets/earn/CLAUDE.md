@@ -330,6 +330,10 @@ cluster, and Terms links the provider's terms only where discovery verified
 them (`termsUrl`). Last transaction counts the withdrawal that closed a
 position: the positions read leaves a closed one out, so match a withdrawal with
 `isStrategyCustodyWithdrawal`, never by held positions alone.
+Fees puts the provider's fees above zero in words (`strategyRecordFees`). With
+none above zero it says No fee only when the provider sends both as zero, and
+Not published otherwise. It adds that the APY is after fees only where the
+provider's copy entry sources that (`apyAfterFees`) and the page shows an APY.
 Open to deposits and Active position need no explanation. Keep the reason
 for a closed strategy and pending withdrawal amounts. Questions uses the deposit
 picker’s funding mints only where deposits are open. Describe a Jupiter swap
@@ -709,6 +713,10 @@ conditional requirements, and use only verified provider terms links.
 Geographic restrictions describe provider terms, not SDP IP enforcement.
 These fields do not establish a wallet's approval or replace live admission;
 never use them to block existing-position withdrawals.
+
+Read TVL, the curator and the fees from discovery's named fields, never from
+`riskMetadata`. `earn-response-schemas.ts` fills them from it for an API that
+doesn't send them yet; delete that fallback once every deployed API does.
 
 Hiding a provider removes discovery and new deposits, not its tracked holdings
 or exits. Do not apply the Earn shelf or new-deposit entitlement to those

@@ -15,6 +15,7 @@ import {
   EARN_PROVIDER_WITHDRAW_SLIPPAGE_FLOOR,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
   earnDepositSlippagePolicy,
+  earnStrategyFacts,
 } from "@sdp/types/provider-access";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { isStrategyWithinDeclaredSupport } from "#/support";
@@ -119,11 +120,18 @@ describe("HastraEarnClient", () => {
       priceOracle: "Chainlink Data Streams",
       programRelease: "v0.0.6",
       tvlUsd: 131_280_128.38964885,
+      platformFeeBps: 50,
       parExit: "PRIME to wYLDS atomically, then Hastra operator-mediated redemption",
       optionalDexExit:
         "PRIME to wYLDS to USDC through Jupiter when enabled by the integrating deployment",
     });
     assert.equal(isStrategyWithinDeclaredSupport(client.declaredSupport, snapshot), true);
+    assert.deepEqual(earnStrategyFacts({ provider: "hastra", ...snapshot }), {
+      tvlUsd: "131280128.38964885",
+      curator: "hastra",
+      managementFeeBps: 50,
+      performanceFeeBps: null,
+    });
   });
 
   it("refreshes the same APY and Solana TVL without replacing static metadata", async () => {

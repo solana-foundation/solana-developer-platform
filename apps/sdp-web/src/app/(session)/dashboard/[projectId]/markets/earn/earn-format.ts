@@ -501,7 +501,7 @@ export function earnProviderLabel(provider: string): string {
 }
 
 /**
- * Display labels for the curator ids providers report (`riskMetadata.curator`). A Map, since the
+ * Display labels for the curator ids discovery reports. A Map, since the
  * id is open wire data and a prototype key like "toString" must not resolve.
  */
 const EARN_CURATOR_LABELS: ReadonlyMap<string, string> = new Map([

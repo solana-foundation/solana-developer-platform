@@ -55,6 +55,21 @@ describe("Earn API contract coverage", () => {
     expect(published.paths["/v1/earn/customer-totals"]).toBeUndefined();
   });
 
+  it("names a strategy's figures publicly and its stored metadata only for the dashboard", () => {
+    const strategy =
+      "get.responses.200.content.application/json.schema.properties.data.properties.strategies.items.properties";
+    const internal = createOpenApiDocument().paths["/v1/earn/discovery"];
+    const published = createPublicOpenApiDocument({ releaseChannel: "beta" }).paths[
+      "/v1/earn/discovery"
+    ];
+    for (const field of ["tvlUsd", "curator", "managementFeeBps", "performanceFeeBps"]) {
+      expect(published).toHaveProperty(`${strategy}.${field}`);
+      expect(internal).toHaveProperty(`${strategy}.${field}`);
+    }
+    expect(published).not.toHaveProperty(`${strategy}.riskMetadata`);
+    expect(internal).toHaveProperty(`${strategy}.riskMetadata`);
+  });
+
   it("authenticates every Earn operation and publishes only the core group", () => {
     const internal = createOpenApiDocument();
     const published = createPublicOpenApiDocument({ releaseChannel: "experimental" });

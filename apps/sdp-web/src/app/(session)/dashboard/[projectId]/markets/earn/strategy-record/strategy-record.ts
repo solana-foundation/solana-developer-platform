@@ -42,10 +42,7 @@ import {
   strategyHoldingUnit,
   strategyPositionValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
-import {
-  type HoldingsStrategy,
-  strategyTvlUsd,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
+import type { HoldingsStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
 import {
   type StrategyCompositionRow,
   strategyCompositionRows,
@@ -754,6 +751,29 @@ export function strategyRecordDeployment(
   return figure({ pct: formatDecimalAmount(units, scale), rows, composition });
 }
 
+/** A fee the strategy charges: a share of earnings, or a yearly share of the balance. */
+export interface StrategyRecordFee {
+  readonly kind: "performance" | "management";
+  readonly bps: number;
+}
+
+/**
+ * The fees above zero. None at all is no fee, which takes both to be published: a zero beside a
+ * fee the provider leaves out doesn't say there is none.
+ */
+function strategyRecordFees({
+  managementFeeBps,
+  performanceFeeBps,
+}: Pick<HoldingsStrategy, "managementFeeBps" | "performanceFeeBps">): RecordFigure<
+  readonly StrategyRecordFee[]
+> {
+  const fees: StrategyRecordFee[] = [];
+  if (performanceFeeBps) fees.push({ kind: "performance", bps: performanceFeeBps });
+  if (managementFeeBps) fees.push({ kind: "management", bps: managementFeeBps });
+  const published = performanceFeeBps !== null && managementFeeBps !== null;
+  return published || fees.length > 0 ? figure(fees) : UNPUBLISHED;
+}
+
 /** The catalogue facts Details lists, each stated or named missing. */
 export interface StrategyRecordFacts {
   /** The provider's curator id, as discovery reports it. */
@@ -762,27 +782,28 @@ export interface StrategyRecordFacts {
   readonly totalDeposits: RecordFigure<string>;
   readonly deployed: RecordFigure<StrategyRecordDeployment>;
   readonly shareMint: RecordFigure<string>;
+  /** What the strategy charges: an empty list is no fee. */
+  readonly fees: RecordFigure<readonly StrategyRecordFee[]>;
   /** The provider-reported APY as a decimal rate, with when it was observed. */
   readonly apy: RecordFigure<{ readonly value: string; readonly observedAt: string | null }>;
 }
 
 /**
  * The facts the strategy's catalogue row and composition snapshot state, each named missing
- * rather than invented: a provider that publishes no curator, deposits figure, snapshot or share
- * token reads Not published.
+ * rather than invented: a provider that publishes no curator, deposits figure, snapshot, share
+ * token or fee reads Not published.
  *
  * @param strategy - The record's strategy.
  * @returns Its facts.
  */
 export function strategyRecordFacts(strategy: HoldingsStrategy): StrategyRecordFacts {
-  const curator = strategy.riskMetadata?.curator;
-  const tvl = strategyTvlUsd(strategy);
   const rate = earnStrategyRateValue(strategy);
   return {
-    curator: typeof curator === "string" && curator.trim() ? figure(curator.trim()) : UNPUBLISHED,
-    totalDeposits: tvl === undefined ? UNPUBLISHED : figure(tvl),
+    curator: strategy.curator === null ? UNPUBLISHED : figure(strategy.curator),
+    totalDeposits: strategy.tvlUsd === null ? UNPUBLISHED : figure(strategy.tvlUsd),
     deployed: strategyRecordDeployment(strategy),
     shareMint: strategy.shareMint ? figure(strategy.shareMint) : UNPUBLISHED,
+    fees: strategyRecordFees(strategy),
     apy:
       rate === undefined
         ? UNPUBLISHED

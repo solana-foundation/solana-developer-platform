@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,7 @@ let mainnetShelf: { strategies: EarnCoreStrategy[] | undefined; error: Error | u
 function strategy(id: string, overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
+    ...UNPUBLISHED_EARN_STRATEGY_FACTS,
     id,
     provider: "kamino",
     providerReference: `vault-${id}`,

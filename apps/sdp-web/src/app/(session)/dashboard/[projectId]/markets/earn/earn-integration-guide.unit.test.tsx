@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNPUBLISHED_EARN_STRATEGY_FACTS } from "@sdp/types/earn-strategy-facts";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import type { OrganizationRole } from "@sdp/types/roles";
@@ -15,6 +16,7 @@ import { EarnIntegrationGuide } from "./earn-integration-guide";
 
 const strategy: EarnCoreStrategy = {
   ...earnStrategyParticipation("kamino"),
+  ...UNPUBLISHED_EARN_STRATEGY_FACTS,
   id: "strategy-growth",
   provider: "kamino",
   providerReference: "vault",

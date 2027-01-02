@@ -6,8 +6,8 @@ import { joinSkeletonPulse } from "@/lib/skeleton-pulse";
 
 const FACT_IDS = ["earned", "apy", "deposited", "shares"] as const;
 const DETAIL_COLUMNS = [
-  ["transaction", "source", "curator", "liquidity", "terms"],
-  ["deployed", "share-token", "fees", "audit"],
+  ["transaction", "source", "curator", "liquidity"],
+  ["deployed", "share-token", "fees", "terms"],
 ] as const;
 const QUESTION_IDS = ["timing", "stablecoins", "shares"] as const;
 

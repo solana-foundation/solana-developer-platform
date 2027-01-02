@@ -12,6 +12,7 @@ import {
 } from "@sdp/types/earn-shelf";
 import {
   earnDepositSlippagePolicy,
+  earnStrategyFacts,
   earnStrategyParticipation,
   earnWithdrawSlippageFloor,
   findEarnProviderId,
@@ -126,6 +127,7 @@ export function mapToEarnStrategy(
   const fundable = isClusterFundableInEnvironment(row.host_cluster, environment);
   return {
     ...earnStrategyParticipation(row.provider),
+    ...earnStrategyFacts({ provider: row.provider, riskMetadata: row.risk_metadata }),
     id: row.id,
     provider: row.provider,
     providerReference: row.provider_reference,
@@ -138,7 +140,6 @@ export function mapToEarnStrategy(
     currentApy: row.current_apy ?? undefined,
     liquidityTerm: row.liquidity_term,
     redemptionDelayDays: row.redemption_delay_days ?? undefined,
-    riskMetadata: row.risk_metadata,
     status: row.status,
     depositSlippage: depositSlippage
       ? { quoteRequired: true, defaultToleranceBps: depositSlippage.defaultToleranceBps }
