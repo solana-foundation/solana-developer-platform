@@ -4,11 +4,7 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
-import {
-  EARN_PROVIDERS,
-  earnDepositStyle,
-  earnStrategyParticipation,
-} from "@sdp/types/provider-access";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,7 +12,6 @@ import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnActionSectionSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
-import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { SplitSectionMount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import {
@@ -59,15 +54,18 @@ function withDiscoveryCapabilities<Result extends { strategies: readonly object[
   return {
     ...result,
     strategies: result.strategies?.map((row) => ({
-      capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
+      capabilities: mocks.depositsUnbuildable
+        ? {
+            deposit: false,
+            withdraw: true,
+            depositEligibilityOnboarding: null,
+            depositUnavailableReason: "adapter_unavailable",
+          }
+        : { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
       ...row,
     })),
   };
 }
-
-const VAULT_DIRECT_EARN_PROVIDERS = EARN_PROVIDERS.filter(
-  (provider) => earnDepositStyle(provider) === "vault_direct"
-);
 
 // jsdom implements no ResizeObserver, while the details modal's tabs read it.
 if (!globalThis.ResizeObserver) {
@@ -147,6 +145,8 @@ const mocks = vi.hoisted(() => ({
   mainnetStrategiesLoading: false,
   mainnetStrategiesUnavailable: false,
   strategyMissingShareMint: false,
+  // Discovery's answer for a provider whose credentials the deployment lacks.
+  depositsUnbuildable: false,
   walletsError: false,
   corruptStableShareMint: false,
   secondWalletBalances: undefined as
@@ -744,12 +744,7 @@ const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactN
     <EnglishTestI18n>
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
-          <EarnHoldingsWorkspace
-            providerAccess={{
-              kamino: { entitled: true, configured: true, enabled: true },
-            }}
-            view={view}
-          />
+          <EarnHoldingsWorkspace view={view} />
         </DashboardHeaderTabsCountContext.Provider>
       </DashboardHeaderTabsTrailingContext.Provider>
     </EnglishTestI18n>
@@ -954,6 +949,7 @@ beforeEach(() => {
   mocks.mainnetStrategiesUnavailable = false;
   mocks.secondWalletBalances = undefined;
   mocks.strategyMissingShareMint = false;
+  mocks.depositsUnbuildable = false;
   mocks.walletsError = false;
   mocks.corruptStableShareMint = false;
   mocks.composition = undefined;
@@ -2517,17 +2513,7 @@ describe("EarnHoldingsWorkspace", () => {
     // the deposit-environment map opens its rows to Production projects too —
     // each provider's own deployment table decides, never a global switch.
     mocks.environment = "production";
-    render(
-      <EnglishTestI18n>
-        <EarnHoldingsWorkspace
-          providerAccess={{
-            kamino: { entitled: true, configured: true, enabled: true },
-            veda: { entitled: true, configured: true, enabled: true },
-          }}
-          view="strategies"
-        />
-      </EnglishTestI18n>
-    );
+    renderWorkspace();
 
     const row = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!row) throw new Error("Expected vault strategy row");
@@ -2747,59 +2733,34 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
   });
 });
 
-describe("EarnHoldingsWorkspace: provider access", () => {
-  const available = { entitled: true, configured: true, enabled: true };
-  const everyProvider: EarnProviderAccess = Object.fromEntries(
-    VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
-  );
+describe("EarnHoldingsWorkspace: deposits", () => {
+  const closed = /Deposits are unavailable for the listed strategies/;
 
-  function renderWithAccess(providerAccess: EarnProviderAccess | null) {
-    return render(
-      <EnglishTestI18n>
-        <EarnHoldingsWorkspace providerAccess={providerAccess} view="strategies" />
-      </EnglishTestI18n>
-    );
-  }
-
-  it("offers deposits when every provider is configured and running", () => {
-    renderWithAccess(everyProvider);
+  it("offers the deposits discovery says SDP can build", () => {
+    renderWorkspace();
 
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
     expect(within(row).getByRole("link", { name: "Deposit" }).getAttribute("href")).toBe(
       LIVE_DEPOSIT_HREF
     );
-  });
-
-  it("says access could not be checked when the read failed", () => {
-    renderWithAccess(null);
-
-    const row = devnetStrategyRow("Steakhouse USDC");
-    if (!row) throw new Error("Expected the devnet Steakhouse row");
-    expect(within(row).getByText("Couldn't check access")).toBeTruthy();
-  });
-
-  it("judges the deposits hint by the project's own shelf, never the mainnet preview", () => {
-    const closed = /Deposits are unavailable for the listed strategies/;
-    renderWithAccess(everyProvider);
     expect(screen.queryByLabelText(closed)).toBeNull();
     expect(screen.getByLabelText(/Rates are provider-reported and can change/)).toBeTruthy();
-    cleanup();
+  });
 
-    // No own-shelf row can open a deposit, so the hint says so, while the
-    // mirrored mainnet rows (never fundable from sandbox) cannot reopen it.
-    renderWithAccess(
-      Object.fromEntries(
-        VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [
-          provider,
-          { entitled: true, configured: false, enabled: false },
-        ])
-      )
-    );
+  it("offers none SDP can't build, and still offers Withdraw", () => {
+    mocks.depositsUnbuildable = true;
+    renderWorkspace();
+
+    // The project's own shelf decides the hint: the mirrored mainnet rows (never fundable from
+    // sandbox) cannot reopen it.
     expect(screen.getByLabelText(closed)).toBeTruthy();
-    // Each closed row says why in words.
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
-    expect(within(row).getByText("Provider not set up")).toBeTruthy();
+    expect(within(row).getByText("Not taking deposits")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Deposit" })).toBeNull();
+    expect(
+      within(livePositionRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
   });
 });

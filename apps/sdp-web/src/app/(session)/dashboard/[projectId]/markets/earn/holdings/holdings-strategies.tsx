@@ -17,10 +17,7 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
-import {
-  type EarnProviderAccess,
-  earnVaultDepositAvailability,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import { earnVaultDepositAvailability } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   earnDepositAvailabilityLabel,
   earnDetailLine,
@@ -96,24 +93,17 @@ function holdingsShelfDeposits(shelf: {
   environment: SdpEnvironment;
   failed: boolean;
   loading: boolean;
-  providerAccess: EarnProviderAccess | null;
   strategies: readonly HoldingsStrategy[] | undefined;
 }): HoldingsShelfDeposits {
   if (shelf.failed) return "failed";
   if (shelf.loading || shelf.strategies === undefined) return "loading";
   const open = shelf.strategies.some(
-    (strategy) =>
-      earnVaultDepositAvailability(strategy, shelf.environment, shelf.providerAccess) ===
-      "available"
+    (strategy) => earnVaultDepositAvailability(strategy, shelf.environment) === "available"
   );
   return open ? "open" : "closed";
 }
 
-function holdingsStrategiesDisclosureKey(
-  shelfDeposits: HoldingsShelfDeposits,
-  providerAccess: EarnProviderAccess | null
-) {
-  if (providerAccess === null) return "DashboardMarkets.treasury.accessDisclosure" as const;
+function holdingsStrategiesDisclosureKey(shelfDeposits: HoldingsShelfDeposits) {
   switch (shelfDeposits) {
     case "closed":
       return "DashboardMarkets.treasury.depositsClosedDisclosure" as const;
@@ -153,11 +143,9 @@ const ASSET_CLASS_LABELS = {
  */
 function StrategyAction({
   environment,
-  providerAccess,
   strategy,
 }: {
   environment: SdpEnvironment;
-  providerAccess: EarnProviderAccess | null;
   strategy: HoldingsStrategy;
 }) {
   const t = useTranslations();
@@ -165,7 +153,7 @@ function StrategyAction({
   // A read-only member (`viewer`) sees the shelf but no way in, which the API refuses them.
   const canWrite = useCanWrite();
   if (!canWrite) return null;
-  const availability = earnVaultDepositAvailability(strategy, environment, providerAccess);
+  const availability = earnVaultDepositAvailability(strategy, environment);
   const sandboxMainnet = environment === "sandbox" && strategy.hostCluster === "mainnet-beta";
   if (availability === "available" && !sandboxMainnet) {
     return (
@@ -267,7 +255,6 @@ function StrategyHolding({
 interface StrategyRowProps {
   environment: SdpEnvironment;
   holdingsLoading: boolean;
-  providerAccess: EarnProviderAccess | null;
 }
 
 /**
@@ -277,7 +264,6 @@ interface StrategyRowProps {
 function HoldingsStrategyRowView({
   environment,
   holdingsLoading,
-  providerAccess,
   row,
 }: StrategyRowProps & { row: HoldingsStrategyRow }) {
   const t = useTranslations();
@@ -316,11 +302,7 @@ function HoldingsStrategyRowView({
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.actions)}>
         <span className={EARN_ROW_CONTROL}>
-          <StrategyAction
-            environment={environment}
-            providerAccess={providerAccess}
-            strategy={strategy}
-          />
+          <StrategyAction environment={environment} strategy={strategy} />
         </span>
       </TableCell>
     </EarnStrategyRecordRow>
@@ -475,7 +457,6 @@ function HoldingsStrategiesList({
   holdingsLoading,
   mainnetFailed,
   positions,
-  providerAccess,
   strategies,
   unrecordedShareMints,
 }: HoldingsStrategiesListProps) {
@@ -577,7 +558,6 @@ function HoldingsStrategiesList({
                   environment={environment}
                   holdingsLoading={holdingsLoading}
                   key={row.strategy.id}
-                  providerAccess={providerAccess}
                   row={row}
                 />
               ))}
@@ -635,7 +615,6 @@ export function HoldingsStrategies({
   mainnetFailed,
   mainnetLoading,
   positions,
-  providerAccess,
   strategies,
   unrecordedShareMints,
 }: HoldingsStrategiesProps) {
@@ -645,7 +624,6 @@ export function HoldingsStrategies({
     environment,
     failed: environment === "sandbox" ? devnetFailed : failed,
     loading: environment === "sandbox" ? devnetLoading : isLoading,
-    providerAccess,
     strategies,
   });
   // The strategies to list, once there are some.
@@ -676,7 +654,6 @@ export function HoldingsStrategies({
         holdingsLoading={holdingsLoading}
         mainnetFailed={mainnetFailed}
         positions={positions}
-        providerAccess={providerAccess}
         strategies={listable}
         unrecordedShareMints={unrecordedShareMints}
       />
@@ -690,7 +667,7 @@ export function HoldingsStrategies({
           <StrategiesLoadingStatus mainnetLoading={mainnetLoading} />
         ) : undefined
       }
-      hint={t(holdingsStrategiesDisclosureKey(shelfDeposits, providerAccess))}
+      hint={t(holdingsStrategiesDisclosureKey(shelfDeposits))}
       title={t("DashboardMarkets.treasury.strategiesTitle")}
     >
       {/* A failed or empty shelf sits in the middle of the list's footprint. */}

@@ -923,7 +923,7 @@ function linkedCancellation(
 }
 
 interface EarnHoldingsWorkspaceContentProps
-  extends Pick<HoldingsStrategiesProps, "environment" | "providerAccess" | "strategies"> {
+  extends Pick<HoldingsStrategiesProps, "environment" | "strategies"> {
   allocation: HoldingsAllocation;
   balanceOf: (position: EarnCustodyPosition) => HoldingsPositionBalance;
   balancesRefreshing: boolean;
@@ -981,7 +981,6 @@ export function EarnHoldingsWorkspaceContent({
   positions,
   positionsFailed,
   positionsLoading,
-  providerAccess,
   strategies,
   summaryLoading,
   wallets,
@@ -1083,7 +1082,6 @@ export function EarnHoldingsWorkspaceContent({
         mainnetFailed={mainnetCatalogueFailed}
         mainnetLoading={mainnetCatalogueLoading}
         positions={positionsFailed ? undefined : positions}
-        providerAccess={providerAccess}
         strategies={strategies}
         unrecordedShareMints={allocation.unrecordedShareMints}
       />

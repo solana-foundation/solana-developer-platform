@@ -572,9 +572,6 @@ export const EARN_DEPOSIT_AVAILABILITY_HINTS = {
   strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
   environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
   region_unavailable: "DashboardMarkets.embeddedYield.unavailableRegionDescription",
-  access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
-  provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
-  provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
   production_only: "DashboardMarkets.embeddedYield.unavailableEnvironmentProductionDescription",
 } as const satisfies EarnDepositAvailabilityLabels;
 

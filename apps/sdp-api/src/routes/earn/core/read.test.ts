@@ -1,6 +1,7 @@
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { currentMinimumRpcSlot, observeRpcRead } from "@sdp/rpc/read-context";
 import type { EarnDiscoveryResponse, EarnPositionsResponse } from "@sdp/types/earn-core";
+import * as earnShelf from "@sdp/types/earn-shelf";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
@@ -42,6 +43,7 @@ import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-sh
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
+import type { Env } from "@/types/env";
 import {
   encodeDiscoveredEarnPositionLocator,
   parseDiscoveredEarnPositionLocator,
@@ -408,6 +410,39 @@ describe("Earn core read contracts", () => {
       expect(strategy.jurisdictionRules).toEqual(
         earnJurisdictionRulesFor("kamino", strategy.providerReference)
       );
+    }
+  });
+
+  it("closes deposits while the project's environment lacks the provider's credentials", async () => {
+    const row = await seedStrategy("credentialed-fund", { provider: "wisdomtree" });
+    const onShelf = vi.spyOn(earnShelf, "isOnEarnShelf").mockReturnValue(true);
+    const entries = vi
+      .spyOn(earnShelf, "earnShelfEntries")
+      .mockReturnValue([{ provider: "wisdomtree", providerReference: "credentialed-fund" }]);
+    const capabilities = async (credentials: Partial<Env>) => {
+      const response = await app.request(
+        `/v1/earn/discovery?id=${row.id}`,
+        { headers: { Authorization: `Bearer ${key.raw}` } },
+        { ...env, ...credentials }
+      );
+      const body: { data: EarnDiscoveryResponse } = await response.json();
+      return body.data.strategies.map((strategy) => strategy.capabilities);
+    };
+    try {
+      // The project is a sandbox one, so a production key opens nothing here.
+      expect(await capabilities({ WISDOMTREE_API_KEY: "production-key" })).toEqual([
+        expect.objectContaining({
+          deposit: false,
+          withdraw: true,
+          depositUnavailableReason: "adapter_unavailable",
+        }),
+      ]);
+      const [configured] = await capabilities({ WISDOMTREE_SANDBOX_API_KEY: "sandbox-key" });
+      expect(configured).toMatchObject({ deposit: true, withdraw: true });
+      expect(configured).not.toHaveProperty("depositUnavailableReason");
+    } finally {
+      onShelf.mockRestore();
+      entries.mockRestore();
     }
   });
 

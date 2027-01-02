@@ -70,6 +70,7 @@ import {
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
+import { isProviderConfigured } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import { customerHistory } from "./customer-history";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
@@ -95,7 +96,10 @@ import type {
   earnPositionsQuerySchema,
 } from "./read-schemas";
 
-/** Why a catalogue row takes no new deposits: it is off the shelf, or no adapter can build one. */
+/**
+ * Why a catalogue row takes no new deposits: it is off the shelf, or SDP can't build one, for
+ * want of an adapter or of the provider's credentials.
+ */
 function depositUnavailableReason(
   onShelf: boolean,
   capability: Pick<EarnCoreStrategy["capabilities"], "deposit">,
@@ -170,7 +174,11 @@ export async function readEarnDiscovery(
         const client = resolveEarnExecutionClient(c.env, row.provider, deadline);
         const gated = client !== null && supportsDepositEligibility(client);
         capability = {
-          deposit: client !== null && supportsVaultDirect(client),
+          deposit:
+            client !== null &&
+            supportsVaultDirect(client) &&
+            isEarnProviderId(row.provider) &&
+            isProviderConfigured(c.env, "earn", row.provider, environment === "sandbox"),
           withdraw:
             client !== null &&
             ((isEarnDirectWithdrawalConfigured(c.env, row.provider) &&

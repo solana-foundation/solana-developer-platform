@@ -83,7 +83,6 @@ function renderEmbed(strategyId: string | null = null, hasEarnApiKey: boolean | 
       <EarnIntegrationGuide
         apiBaseUrl="https://api.example.test"
         hasEarnApiKey={hasEarnApiKey}
-        providerAccess={{ kamino: { entitled: true, configured: true, enabled: true } }}
         strategyId={selectedId}
       />
     </EnglishTestI18n>

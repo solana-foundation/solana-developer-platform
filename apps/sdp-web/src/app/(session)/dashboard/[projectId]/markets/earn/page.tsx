@@ -4,10 +4,9 @@ import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { createSdpApiClient } from "@/lib/sdp-api";
 import { findPublicSdpApiBaseUrl } from "@/lib/sdp-api-base-url";
-import { loadEarnProviderAccess } from "./earn-provider-access.server";
 import { EarnWorkspace } from "./earn-workspace";
 
-/** Provider access is organization-scoped and must be resolved per request. */
+/** The API key check is project-scoped and must be resolved per request. */
 export const dynamic = "force-dynamic";
 
 const apiKeysSchema = z.object({
@@ -42,21 +41,12 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
 
 /** Resolve the shared server inputs once so the Earn tabs can switch in the browser. */
 export default async function EarnPage() {
-  const [providerAccess, hasEarnApiKey] = await Promise.all([
-    loadEarnProviderAccess(),
-    hasActiveEarnApiKey(),
-  ]);
+  const hasEarnApiKey = await hasActiveEarnApiKey();
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
   // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours.
   const apiBaseUrl = findPublicSdpApiBaseUrl({
     NEXT_PUBLIC_SDP_API_BASE_URL: process.env.NEXT_PUBLIC_SDP_API_BASE_URL,
     NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,
   });
-  return (
-    <EarnWorkspace
-      apiBaseUrl={apiBaseUrl}
-      hasEarnApiKey={hasEarnApiKey}
-      providerAccess={providerAccess}
-    />
-  );
+  return <EarnWorkspace apiBaseUrl={apiBaseUrl} hasEarnApiKey={hasEarnApiKey} />;
 }
