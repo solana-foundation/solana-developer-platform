@@ -23,6 +23,7 @@ export interface OwnerHoldingReadSteps<
   fetch: (accounts: Array<Derived["accounts"][number]>) => Promise<Batch>;
   read: (derived: Derived, batch: Batch) => Position | Promise<Position>;
   isolate: <T>(read: () => Promise<T>) => Promise<T>;
+  scope?: (request: () => Promise<void>) => Promise<void>;
 }
 
 interface DerivedHolding<Derived> {
@@ -84,27 +85,31 @@ export async function readOwnerHoldings<
     Array.from({ length: Math.min(OWNER_READ_CONCURRENCY, chunks.length) }, async () => {
       for (const chunk of queue) {
         steps.assertActive();
-        const batch = await steps
-          .isolate(() =>
-            steps.fetch([...new Set(chunk.flatMap((holding) => holding.derived.accounts))])
-          )
-          .then(
-            (value): PromiseSettledResult<Batch> => ({ status: "fulfilled", value }),
-            (reason: unknown): PromiseSettledResult<Batch> => ({ status: "rejected", reason })
+        const request = async () => {
+          const batch = await steps
+            .isolate(() =>
+              steps.fetch([...new Set(chunk.flatMap((holding) => holding.derived.accounts))])
+            )
+            .then(
+              (value): PromiseSettledResult<Batch> => ({ status: "fulfilled", value }),
+              (reason: unknown): PromiseSettledResult<Batch> => ({ status: "rejected", reason })
+            );
+          await Promise.all(
+            chunk.map(async ({ index, derived }) => {
+              try {
+                if (batch.status === "rejected") throw batch.reason;
+                settled[index] = {
+                  status: "fulfilled",
+                  value: await steps.isolate(async () => steps.read(derived, batch.value)),
+                };
+              } catch (reason) {
+                settled[index] = { status: "rejected", reason };
+              }
+            })
           );
-        await Promise.all(
-          chunk.map(async ({ index, derived }) => {
-            try {
-              if (batch.status === "rejected") throw batch.reason;
-              settled[index] = {
-                status: "fulfilled",
-                value: await steps.isolate(async () => steps.read(derived, batch.value)),
-              };
-            } catch (reason) {
-              settled[index] = { status: "rejected", reason };
-            }
-          })
-        );
+        };
+        if (steps.scope) await steps.scope(request);
+        else await request();
       }
     })
   );

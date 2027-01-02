@@ -395,6 +395,10 @@ transient failure left unread again on the next endpoint
 (`readOwnerPositionsWithFailover`), so an RPC error must keep its HTTP status or
 JSON-RPC code in its cause chain.
 
+An SDK that answers its own reads from a per-operation store also passes
+`scope`, which wraps each request's `fetch` and `read` steps so one request's
+holdings never read another request's answer.
+
 `toOwnerPositionsRead` turns the settled results into `{ snapshots, failures }`
 and throws the provider's unreadable error when nothing was read.
 
