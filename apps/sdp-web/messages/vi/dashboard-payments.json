@@ -1377,7 +1377,8 @@
       "noRunsTitle": "Chưa có lần chạy nào",
       "noRunsPendingBody": "Chưa có gì được thực hiện. Lần chạy đầu tiên được lên lịch ngay khi lịch được kích hoạt.",
       "noRunsBody": "Chưa có gì được thực hiện. Mỗi lần chạy sẽ hiện tại đây kèm kết quả.",
-      "runHistoryUnavailable": "Không đọc được lịch sử chạy: {error}"
+      "runHistoryUnavailable": "Không đọc được lịch sử chạy: {error}",
+      "scheduleTerms": "Lịch thanh toán"
     },
     "transactions": {
       "searchPlaceholder": "Tìm ID, chữ ký, địa chỉ, tham chiếu hoặc Counterparty (từ 3 ký tự)",
@@ -1492,7 +1493,9 @@
           "deposit": "Nạp",
           "request_deposit": "Yêu cầu nạp",
           "onramp": "Onramp",
-          "offramp": "Offramp"
+          "offramp": "Offramp",
+          "external_send": "Chuyển ra ngoài",
+          "internal_transfer": "Chuyển nội bộ"
         },
         "earn": {
           "deposit": "Nạp",
@@ -1744,7 +1747,9 @@
       "openSale": {
         "title": "Nạp tiền",
         "depositAmount": "Số tiền gửi"
-      }
+      },
+      "titleIn": "{amount} vào {party}",
+      "sharesRedeemed": "{shares} đã rút"
     },
     "requestDetail": {
       "paymentLink": "Liên kết thanh toán",
