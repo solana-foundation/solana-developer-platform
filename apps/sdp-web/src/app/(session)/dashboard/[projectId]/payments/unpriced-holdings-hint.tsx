@@ -9,8 +9,15 @@ import { countUnpricedHoldings, resolveTotalBalance } from "./payments-overview.
  * The info icon beside a total from `resolveTotalBalance` when holdings with no price feed sit
  * behind it: left out of the dollar total, or the reason there is none. Nothing when every
  * holding is priced. It goes on the figure's own line, so the figure keeps its height either way.
+ * `className` is the icon's, as on `InfoHint`.
  */
-export function UnpricedHoldingsHint({ balances }: { balances: CustodyWalletTokenBalance[] }) {
+export function UnpricedHoldingsHint({
+  balances,
+  className,
+}: {
+  balances: CustodyWalletTokenBalance[];
+  className?: string;
+}) {
   const t = useTranslations();
   const unpricedCount = countUnpricedHoldings(balances);
   if (unpricedCount === 0) {
@@ -18,11 +25,12 @@ export function UnpricedHoldingsHint({ balances }: { balances: CustodyWalletToke
   }
 
   if (resolveTotalBalance(balances) === null) {
-    return <InfoHint text={t("Shared.holdings.noPriceFeed")} />;
+    return <InfoHint className={className} text={t("Shared.holdings.noPriceFeed")} />;
   }
 
   return (
     <InfoHint
+      className={className}
       text={
         unpricedCount === 1
           ? t("Shared.holdings.excludesUnpriced.one")

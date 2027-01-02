@@ -213,6 +213,13 @@ async function readOperations(ids: readonly string[]): Promise<Operation[]> {
   return pages.flatMap(({ operations }) => operations);
 }
 
+/** The feed as cached, or undefined before its first read. */
+function cachedFeed(cache: ReturnType<typeof useSWRConfig>["cache"]) {
+  // SAFETY: the feed's own read and mutations, the shared observer and the action callback write
+  // this key, always with an EarnOperationsFeed.
+  return cache.get(earnQueryKeys.operations())?.data as EarnOperationsFeed | undefined;
+}
+
 const operationObservers = new WeakMap<
   ReturnType<typeof useSWRConfig>["cache"],
   EarnOperationObserver
@@ -223,11 +230,7 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   if (existing) return existing;
   const observer = new EarnOperationObserver({
     visible: () => !document.hidden,
-    read: (ids) => {
-      // SAFETY: only the feed writes this key, always with an EarnOperationsFeed.
-      const feed = cache.get(earnQueryKeys.operations())?.data as EarnOperationsFeed | undefined;
-      return readOperations(withWithdrawalsTakenBack(ids, feed?.operations));
-    },
+    read: (ids) => readOperations(withWithdrawalsTakenBack(ids, cachedFeed(cache)?.operations)),
     // Written in one tick, so one draw shows it all: a toast reads its operation and a list reads
     // the feed, and neither may show an ending before the other.
     publish: async (operations) => {
@@ -256,29 +259,78 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   return observer;
 }
 
+/** Reads all active work and, until the reader pages into history, its newest page. */
+async function readFeed(config: ReturnType<typeof useSWRConfig>): Promise<EarnOperationsFeed> {
+  const observer = operationObserver(config);
+  const expanded = cachedFeed(config.cache)?.expanded === true;
+  const [active, recent] = await Promise.all([
+    walkActiveOperations(),
+    expanded ? undefined : readMovementHistory(),
+  ]);
+  const previous = cachedFeed(config.cache);
+  for (const operation of mergeOperations(
+    previous?.operations ?? [],
+    recent?.operations ?? [],
+    active
+  ))
+    observer.recordObservation(operation);
+  const observed = [...active, ...(recent?.operations ?? [])];
+  const observedIds = new Set(observed.map(({ id }) => id));
+  for (const operation of observed) observer.recordRead(operation);
+  await config.mutate<EarnObservationProgress>(
+    earnQueryKeys.operationProgress(),
+    (current) => ({
+      error: undefined,
+      unavailableIds: current?.unavailableIds.filter((id) => !observedIds.has(id)) ?? [],
+    }),
+    { revalidate: false }
+  );
+  observer.recover(
+    previous?.operations
+      .filter((operation) => !isEarnOperationTerminal(operation) && !observedIds.has(operation.id))
+      .map(({ id }) => id) ?? []
+  );
+  return {
+    operations: mergeOperations(
+      // Retain disappearing rows until the shared observer resolves their outcome.
+      expanded
+        ? (previous?.operations ?? [])
+        : (previous?.operations.filter((operation) => !isEarnOperationTerminal(operation)) ?? []),
+      recent?.operations ?? [],
+      active
+    ),
+    activeIds: active.map(({ id }) => id),
+    nextCursor: expanded ? (previous?.nextCursor ?? null) : (recent?.nextCursor ?? null),
+    expanded,
+    ended: recordEnded(previous?.ended ?? [], previous?.operations ?? [], observed),
+  };
+}
+
 /** Recover every active operation while keeping automatic history reads bounded. */
 export function useEarnOperations() {
   const config = useSWRConfig();
   const { cache } = config;
   const observer = operationObserver(config);
+  const key = earnQueryKeys.operations();
   useEffect(() => observer.retain(), [observer]);
   // A worker moved an operation: read it now, and re-read the feed after a missed-hint resync.
+  // Every reader of the feed hears the resync, and the first one's read answers them all.
   useProjectChanges(
     "operation",
     null,
-    (id) => (id === null ? void config.mutate(earnQueryKeys.operations()) : observer.hint(id)),
+    (id) => {
+      if (id !== null) observer.hint(id);
+      else if (!cache.get(key)?.isValidating) void config.mutate(key);
+    },
     { allRows: true }
   );
   const { data: progress } = useSWR<EarnObservationProgress>(
     earnQueryKeys.operationProgress(),
     null
   );
-  const key = earnQueryKeys.operations();
   const pagingKey = earnQueryKeys.operationsPaging();
   const { data: paging } = useSWR<EarnOperationsPaging>(pagingKey, null);
-  // SAFETY: `key` is private to the feed: this hook's fetcher and mutations and the action
-  // callback write it, always with an EarnOperationsFeed.
-  const currentFeed = () => cache.get(key)?.data as EarnOperationsFeed | undefined;
+  const currentFeed = () => cachedFeed(cache);
   // SAFETY: `pagingKey` is private to this hook and written only through `updatePaging`, which
   // stores an EarnOperationsPaging.
   const currentPaging = () =>
@@ -287,55 +339,9 @@ export function useEarnOperations() {
     config.mutate<EarnOperationsPaging>(pagingKey, (current) => next(current ?? IDLE_PAGING), {
       revalidate: false,
     });
-  async function readFeed(): Promise<EarnOperationsFeed> {
-    const expanded = currentFeed()?.expanded === true;
-    const [active, recent] = await Promise.all([
-      walkActiveOperations(),
-      expanded ? undefined : readMovementHistory(),
-    ]);
-    const previous = currentFeed();
-    for (const operation of mergeOperations(
-      previous?.operations ?? [],
-      recent?.operations ?? [],
-      active
-    ))
-      observer.recordObservation(operation);
-    const observed = [...active, ...(recent?.operations ?? [])];
-    const observedIds = new Set(observed.map(({ id }) => id));
-    for (const operation of observed) observer.recordRead(operation);
-    await config.mutate<EarnObservationProgress>(
-      earnQueryKeys.operationProgress(),
-      (current) => ({
-        error: undefined,
-        unavailableIds: current?.unavailableIds.filter((id) => !observedIds.has(id)) ?? [],
-      }),
-      { revalidate: false }
-    );
-    observer.recover(
-      previous?.operations
-        .filter(
-          (operation) => !isEarnOperationTerminal(operation) && !observedIds.has(operation.id)
-        )
-        .map(({ id }) => id) ?? []
-    );
-    return {
-      operations: mergeOperations(
-        // Retain disappearing rows until the shared observer resolves their outcome.
-        expanded
-          ? (previous?.operations ?? [])
-          : (previous?.operations.filter((operation) => !isEarnOperationTerminal(operation)) ?? []),
-        recent?.operations ?? [],
-        active
-      ),
-      activeIds: active.map(({ id }) => id),
-      nextCursor: expanded ? (previous?.nextCursor ?? null) : (recent?.nextCursor ?? null),
-      expanded,
-      ended: recordEnded(previous?.ended ?? [], previous?.operations ?? [], observed),
-    };
-  }
   const { data, error, isLoading, mutate } = useSWR<EarnOperationsFeed, Error>(
     key,
-    () => readFeed(),
+    () => readFeed(config),
     {
       refreshInterval: OPERATIONS_POLL_MS,
       revalidateOnFocus: true,
@@ -507,9 +513,19 @@ export function useEarnOperation(
     earnQueryKeys.operationProgress(),
     null
   );
-  const { data: feed } = useSWR<EarnOperationsFeed>(
+  // It shows what the feed's readers read and asks for nothing itself. It brings their read
+  // because SWR sends a key's refreshes and retries to the first hook on it, which this one is
+  // once its toast outlives a page change.
+  const { data: feed } = useSWR<EarnOperationsFeed, Error>(
     foreground ? earnQueryKeys.operations() : null,
-    null
+    () => readFeed(config),
+    {
+      revalidateOnMount: false,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
   );
   const { data, error, mutate } = useSWR(
     operationId ? earnQueryKeys.operation(operationId) : null,

@@ -27,6 +27,14 @@ live feed with an idle back-off) uses `useCadencedSWR` (`src/lib`), which
 passes SWR a number derived from the last read so only a cadence change
 restarts the timer.
 
+A poll recovers from an outage by itself. SWR skips a poll while its key holds
+an error, so `DASHBOARD_SWR_CONFIG` retries a read that polls for as long as it
+is mounted: after 5 s, then doubling to a minute, and never in a hidden tab.
+Don't set `errorRetryCount` on a poll: the config's two retries are for reads
+that don't. SWR sends a key's focus reads, retries and `mutate()` to the first
+hook on it, so a hook that only shows a polled key still passes its fetcher:
+with `null` it drops them for the whole page.
+
 A poll faster than 10 s sets its own `dedupingInterval` below its cadence.
 SWR's poll revalidates with dedupe, and the dashboard dedupes for 10 s
 (`DASHBOARD_SWR_CONFIG`), so a 2 s poll otherwise reads every 10 s. SWR

@@ -501,8 +501,10 @@ Recent and foreground work shares one `operationIds` batch per second, capped
 at 100 IDs per request and scoped to the dashboard cache. Recent work stays hot
 for 30 seconds, then backs off to five seconds until two minutes and stops.
 The active feed stays at 15 seconds; explicitly reopening restores a fast watch. Never add per-row poll timers.
+After the change stream reconnects, the first of the feed's readers reads it for them all.
 Open reviews, sections and submission toasts subscribe to that same feed cache for provider-settlement updates;
-they must not freeze after their fast watch stops or add another provider poller.
+they must not freeze after their fast watch stops or add another provider poller. They pass the feed's
+fetcher with every trigger off: a toast outlives its page, and SWR then sends it the next page's retries.
 Stop an ID's automatic watch after three successful batch reads omit it. Keep
 its last financial status and scope the unavailable error to that operation.
 Stale feed data cannot restart the watch; explicitly reopening the review can.
@@ -663,11 +665,14 @@ returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
 until the next poll and carries the last certified one as `lastCertifiedSummary`.
+Positions poll every 15 s for each page of 100: the API counts every page
+against the person's minute, so a large project polls less often instead of
+being refused (`earnVaultPositionsRefreshInterval`).
 The API withholds `earned` for 30 s after settlement (`LIVE_READ_LEDGER_MARGIN_MS`).
 When a full read has the principal and live value but lacks earnings, the
 matching completed operation's `updatedAt` helps time the next one or two
-polls (11–15 s instead of the usual 15 s). The timestamp only schedules the
-read. Never compute earnings from the two figures on screen.
+polls (11–15 s apart for one page, one poll for more). The timestamp only
+schedules the read. Never compute earnings from the two figures on screen.
 
 `holdingsEarnedPending` also treats a missing `costBasis` in the carried summary
 as pending because that summary predates the movement. The ledger states no
@@ -712,10 +717,11 @@ never use them to block existing-position withdrawals.
 
 Hiding a provider removes discovery and new deposits, not its tracked holdings
 or exits. Do not apply the Earn shelf or new-deposit entitlement to those
-withdrawals. Discovery currently has no polling or focus refresh; an open list
-needs Refresh/reload after a visibility change. Server admission still refuses
-disabled deposits even while a loaded list is stale. The tab row's read stamp
-re-reads the shelves with the holdings.
+withdrawals. Strategies and the Markets overview re-read discovery every five
+minutes (`HOLDINGS_SHELF_REFRESH_MS`), never on focus, and the tab row's read
+stamp re-reads the shelves with the holdings. Receipt-token names and marks on
+other pages read the project's shelf only when nothing has yet. Server admission
+still refuses disabled deposits even while a loaded list is stale.
 
 Only Solana addresses render. Render provider position labels as supplied.
 Keep cluster checks and provider availability at the shared seam, including

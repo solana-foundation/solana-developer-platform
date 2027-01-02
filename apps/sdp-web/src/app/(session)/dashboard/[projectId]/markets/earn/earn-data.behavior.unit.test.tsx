@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
@@ -558,6 +558,27 @@ it("keeps the normal poll when the principal or live value is unknown", async ()
   await act(async () => requests[1]?.answer(200, [{ ...awaitingEarnings, tokenValue: undefined }]));
   await act(() => vi.advanceTimersByTimeAsync(14_999));
   expect(requests).toHaveLength(2);
+});
+
+it("draws the page once for each read", async () => {
+  vi.useFakeTimers();
+  const { requests } = stubPositionReads();
+  const drawn = vi.fn();
+  const { result } = renderHook(
+    () => {
+      useEffect(drawn);
+      return useEarnVaultPositions();
+    },
+    { wrapper: dashboardWrapper }
+  );
+  await act(async () => requests[0]?.answer());
+  drawn.mockClear();
+  for (const poll of [1, 2]) {
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await act(async () => requests[poll]?.answer(200, [{ ...position, tokenValue: `1${poll}` }]));
+    expect(result.current.reads.at(-1)?.positions[0]?.tokenValue).toBe(`1${poll}`);
+    expect(drawn).toHaveBeenCalledTimes(poll);
+  }
 });
 
 it("polls on the live cadence once a targeted read brings a project's first position", async () => {

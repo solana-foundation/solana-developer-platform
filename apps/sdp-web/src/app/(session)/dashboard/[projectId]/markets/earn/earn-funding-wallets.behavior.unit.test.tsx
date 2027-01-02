@@ -54,6 +54,7 @@ async function mounted() {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -464,6 +465,31 @@ it("publishes a shared observation after its initiating dialog closes", async ()
     await read;
   });
   expect(result.current.wallets?.[0]?.balances?.[0]?.uiAmount).toBe("10");
+});
+
+it("reads every wallet live for 30 seconds after a refresh, then only the list", async () => {
+  const { result, urls, fetchMock } = await mounted();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await act(async () => {
+    await result.current.refreshBalances(101, ["wallet-a"]);
+  });
+  const returnToTab = async (atMs: number) => {
+    fetchMock.mockClear();
+    vi.setSystemTime(atMs);
+    await act(async () => {
+      result.current.refresh();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    return urls().map((url) => url.split("?")[0]);
+  };
+  const refreshedAt = Date.now();
+  expect(await returnToTab(refreshedAt + 29_000)).toEqual([
+    "/api/dashboard/wallets",
+    "/api/dashboard/payments/wallets/provider-a/balances",
+    "/api/dashboard/payments/wallets/provider-b/balances",
+  ]);
+  expect(await returnToTab(refreshedAt + 31_000)).toEqual(["/api/dashboard/wallets"]);
+  expect(result.current.error).toBeUndefined();
 });
 
 it("does not replace a live no-floor refresh with a newer cached inventory revalidation", async () => {

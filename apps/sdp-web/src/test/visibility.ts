@@ -71,11 +71,12 @@ export function intersect(
 }
 
 /**
- * Sets `document.visibilityState` and fires `visibilitychange`, as the browser does when the tab
- * hides or shows. Undo with `vi.restoreAllMocks()`.
+ * Sets `document.visibilityState` and `document.hidden` and fires `visibilitychange`, as the
+ * browser does when the tab hides or shows. Undo with `vi.restoreAllMocks()`.
  */
 export function setVisibility(state: DocumentVisibilityState): void {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(state === "hidden");
   act(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });

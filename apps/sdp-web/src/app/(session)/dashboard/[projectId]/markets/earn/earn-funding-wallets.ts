@@ -207,9 +207,17 @@ interface FundingWalletRead {
   reusedInventory: boolean;
 }
 
+/**
+ * How long the wallet list keeps reading each wallet live after a refresh. The API caches the
+ * list's balances (`WALLET_BALANCE_CACHE_TTL_MS`, 10 s), so a sooner read could bring back one from
+ * before the refresh.
+ */
+const LIVE_BALANCES_MS = 30_000;
+
 interface FundingWalletRefreshCoordinator {
   consumers: number;
-  requireLiveBalances: boolean;
+  /** In epoch milliseconds, when the wallet list goes back to the API's cached balances. */
+  liveUntilMs: number;
   minimumSlot: number | undefined;
   walletMinimumSlots: Map<string, number>;
   inFlight: Map<string, Promise<FundingWalletRead>>;
@@ -233,7 +241,7 @@ function fundingWalletCoordinator(cache: Cache, key: string): FundingWalletRefre
   if (coordinator === undefined) {
     coordinator = {
       consumers: 0,
-      requireLiveBalances: false,
+      liveUntilMs: 0,
       minimumSlot: undefined,
       walletMinimumSlots: new Map(),
       inFlight: new Map(),
@@ -315,10 +323,14 @@ export function useEarnFundingWallets() {
       knownWallets?: readonly EarnFundingWallet[],
       custodyWalletIds?: readonly string[]
     ): Promise<FundingWalletRead> => {
+      const live = readLive || Date.now() < coordinator.liveUntilMs;
+      if (!live) {
+        // The list has every movement these floors stand for by now, and can't prove a slot.
+        coordinator.minimumSlot = undefined;
+        coordinator.walletMinimumSlots.clear();
+      }
       const floor = coordinator.minimumSlot;
       const floors = new Map(coordinator.walletMinimumSlots);
-      const live =
-        readLive || coordinator.requireLiveBalances || floor !== undefined || floors.size > 0;
       const requestKey = JSON.stringify([
         live,
         custodyWalletIds === undefined ? null : [...custodyWalletIds].sort(),
@@ -367,7 +379,7 @@ export function useEarnFundingWallets() {
     async (slot?: number, custodyWalletIds?: readonly string[]) => {
       if (coordinator.consumers === 0) return undefined;
       // Later inventory reads must not replace live observations with cached cash.
-      coordinator.requireLiveBalances = true;
+      coordinator.liveUntilMs = Date.now() + LIVE_BALANCES_MS;
       if (slot !== undefined) {
         if (custodyWalletIds && coordinator.minimumSlot === undefined) {
           for (const id of custodyWalletIds)

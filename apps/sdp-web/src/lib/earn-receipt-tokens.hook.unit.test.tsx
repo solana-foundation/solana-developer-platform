@@ -20,8 +20,8 @@ import {
   useWalletValuedBalances,
 } from "./earn-receipt-tokens";
 
-vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
-const workspace = vi.hoisted(() => ({ earn: true }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: workspace.projectId }) }));
+const workspace = vi.hoisted(() => ({ projectId: "prj_one", earn: true }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: workspace.earn } }),
 }));
@@ -75,6 +75,7 @@ function servePositions(...shareCounts: string[]) {
 }
 
 afterEach(() => {
+  workspace.projectId = "prj_one";
   workspace.earn = true;
   cleanup();
   vi.restoreAllMocks();
@@ -303,6 +304,97 @@ describe("valued balances", () => {
     expect(result.current.balances[0]?.usdValue).toBeCloseTo(14.985);
   });
 
+  it("reads the project once for wallets asked for together, on the way in and on the way back", async () => {
+    const inOtherWallet = { id: "position_two", source: { walletId: "cwlt_two" } };
+    const bothWallets = {
+      positions: [
+        position("ShareMint", "15"),
+        { ...position("ShareMint", "8"), ...inOtherWallet },
+        { ...position("OtherShareMint", "4"), ...inOtherWallet, id: "position_three" },
+      ],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions" as const,
+    };
+    const positions = vi
+      .spyOn(earnDashboardClient, "positions")
+      .mockImplementation(async (query) => ({
+        ...bothWallets,
+        positions: bothWallets.positions.filter(({ source }) =>
+          [undefined, source.walletId].includes(query?.walletId)
+        ),
+      }));
+    const cache = new Map();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache, dedupingInterval: 0 }}>
+        {children}
+      </SWRConfig>
+    );
+    const openWallets = () =>
+      renderHook(
+        () => [
+          useWalletValuedBalances("cwlt_one", [usdc, shares("15")]),
+          useWalletValuedBalances("cwlt_two", [usdc, shares("8")]),
+        ],
+        { wrapper }
+      );
+    const page = openWallets();
+    await waitFor(() =>
+      expect(page.result.current.map(({ balances }) => balances[1]?.usdValue)).toEqual([15, 8])
+    );
+    expect(positions.mock.calls).toEqual([[{ sourceType: "wallet", limit: 100 }]]);
+
+    page.unmount();
+    openWallets();
+    await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(positions.mock.calls.slice(1)).toEqual([[{ sourceType: "wallet", limit: 100 }]]);
+  });
+
+  it("reads each wallet's own positions once the project holds more than a shared read takes", async () => {
+    workspace.projectId = "prj_oversized";
+    const page = Array.from({ length: 100 }, () => ({
+      ...position("OtherShareMint", "1"),
+      source: { walletId: "cwlt_other" },
+    }));
+    let cursor = 0;
+    const positions = vi
+      .spyOn(earnDashboardClient, "positions")
+      .mockImplementation(async (query) => ({
+        ...(query?.walletId === undefined
+          ? { positions: page, hasMore: true, nextCursor: `cursor-${++cursor}` }
+          : {
+              positions: [{ ...position("ShareMint", "15"), source: { walletId: query.walletId } }],
+              hasMore: false,
+              nextCursor: null,
+            }),
+        coverage: "sdp_tracked_positions",
+      }));
+    const openWallets = async () => {
+      const wallets = renderHook(
+        () => [
+          useWalletValuedBalances("cwlt_one", [usdc, shares("15")]),
+          useWalletValuedBalances("cwlt_two", [usdc, shares("15")]),
+        ],
+        { wrapper: FreshSWRCache }
+      );
+      await waitFor(() =>
+        expect(wallets.result.current.map(({ balances }) => balances[1]?.usdValue)).toEqual([
+          15, 15,
+        ])
+      );
+      wallets.unmount();
+    };
+    const own = ["cwlt_one", "cwlt_two"].map((walletId) => [{ walletId, limit: 100 }]);
+    await openWallets();
+    expect(positions).toHaveBeenCalledTimes(22);
+    expect(positions.mock.calls.slice(20)).toEqual(own);
+
+    // The page remembers, so it never pages through that project again.
+    await openWallets();
+    expect(positions.mock.calls.slice(22)).toEqual(own);
+  });
+
   describe("a new set of receipt tokens, under the dashboard's SWR config", () => {
     const otherShares: CustodyWalletTokenBalance = {
       token: "Other",
@@ -435,6 +527,30 @@ describe("useEarnReceiptDepositMints", () => {
     await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
     expect(result.current.names.get("ShareMint")).toBe("Steakhouse USDC");
     expect(discovery).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the strategies already read when a mark mounts later", async () => {
+    vi.useFakeTimers();
+    try {
+      const discovery = vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+        strategies: [testEarnStrategy({ shareMint: "ShareMint", depositMints: ["UsdcMint"] })],
+        total: 1,
+        page: 1,
+        pageSize: 100,
+      });
+      const cache = new Map();
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+      );
+      renderHook(() => useEarnReceiptDepositMints(), { wrapper }).unmount();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      const { result } = renderHook(() => useEarnReceiptDepositMints(), { wrapper });
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(result.current.get("ShareMint")).toBe("UsdcMint");
+      expect(discovery).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("leaves the holdings shelf's refresh on schedule when the receipt marks mount first", async () => {
