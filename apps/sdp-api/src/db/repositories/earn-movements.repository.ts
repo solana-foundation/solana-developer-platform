@@ -58,8 +58,8 @@ import { payoutSwapColumnsSchema } from "./earn-wallet-transactions.repository";
  * The unified Earn movement ledger (PRO-1705, migrations 0062-0065).
  *
  * `earn_movements` is the single authoritative record of every Earn money
- * movement — both directions, both execution models — and `earn_positions` is
- * the single holdings table behind it. This module owns writing them.
+ * movement, in both directions, and `earn_positions` is the single holdings
+ * table behind it. This module owns writing them.
  *
  * This is the ONLY writer and the only reader. The mechanism-split tables it
  * replaced (`earn_program_withdrawals`, `earn_vault_movements`,
@@ -81,12 +81,11 @@ export function generateEarnPositionId(): string {
 }
 
 /**
- * One id space for every movement, both execution models.
+ * One id space for every movement.
  *
- * History keeps the ids the projection preserved (`earn_vault_movement_…`,
- * `earn_program_withdrawal_…`), so the table holds a mix for as long as those rows
- * live. That is why nothing may parse a movement id for its kind — read
- * `execution_model`.
+ * History keeps the ids the projection preserved (`earn_vault_movement_…`), so
+ * the table holds a mix for as long as those rows live. That is why nothing may
+ * parse a movement id for its kind.
  */
 export function generateEarnMovementId(): string {
   return `earn_movement_${crypto.randomUUID()}`;
@@ -189,7 +188,7 @@ export interface EarnMovementRow {
   confirmed_at: string | null;
   /** Irreversible chain commitment for a provider-order leg; not provider settlement. */
   chain_finalized_at: string | null;
-  /** Success-terminal: finalization (vault) or provider completion (custodial). */
+  /** Success-terminal: set exactly when `status` is `finalized`. */
   settled_at: string | null;
   /** `usd`, or the token mint — the unit every amount below is denominated in. */
   denomination: string;

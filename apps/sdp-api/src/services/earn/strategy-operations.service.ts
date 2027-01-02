@@ -138,7 +138,7 @@ function queuedRequestProgress(
   }
 }
 
-/** What an operation's vault movement says about it; operations never record custodial ones. */
+/** What an operation's movement says about it. */
 function movementProgress(movement: EarnMovementRow): ObservedProgress {
   switch (movement.status) {
     case "failed":
@@ -154,12 +154,6 @@ function movementProgress(movement: EarnMovementRow): ObservedProgress {
         status: "settling",
         waitingFor: PROVIDER_WAITS[providerReportStatusFromData(movement.provider_data)],
       };
-    case "processing":
-    case "pending_approval":
-    case "completed":
-    case "partially_completed":
-    case "cancelled":
-      throw internalError("Operation movement is not a vault transaction");
     default: {
       const unknownStatus: never = movement.status;
       throw internalError(`Unknown movement status: ${unknownStatus}`);

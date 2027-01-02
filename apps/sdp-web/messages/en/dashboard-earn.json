@@ -149,7 +149,6 @@
     },
     "treasury": {
       "eyebrow": "Portfolio overview",
-      "description": "Review custody balances for the selected project, provider strategies for its environment, and organization-wide custodial positions.",
       "summaryApyCaption": "Value-weighted live rate across open positions",
       "summaryApyUnavailable": "Shows once every position has a live value and rate.",
       "summaryCashCaption": "USD stablecoins in custody wallets",
@@ -261,14 +260,6 @@
       "rateDisclosure": "Rates are provider-reported and can change. Values are read live from chain.",
       "accessDisclosure": "Couldn't check provider access, so deposits are off. Reload to try again.",
       "depositsClosedDisclosure": "Deposits are unavailable for the listed strategies.",
-      "existingProgramsTitle": "Existing custodial positions",
-      "existingProgramsDescription": "Organization-wide custodial programs for this environment remain visible and withdrawable even when their provider is no longer offered for new deposits.",
-      "existingProgramsUnavailable": "Existing custodial positions could not be loaded from the provider.",
-      "unnamedProgram": "Unnamed strategy",
-      "programStatusCreating": "Creating",
-      "programStatusReady": "Ready",
-      "programStatusBusy": "Busy",
-      "programStatusFailed": "Failed",
       "usdSymbol": "USD"
     },
     "customers": {

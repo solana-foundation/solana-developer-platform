@@ -952,7 +952,7 @@ export interface EarnVaultPositionSnapshot {
 
 /**
  * Optional capability: NON-CUSTODIAL vaults the customer's own wallet deposits
- * into (Kamino's K-Vaults; `earnDepositStyle` calls these `vault_direct`).
+ * into, such as Kamino's K-Vaults.
  *
  * This capability builds unsigned transaction plans. SDP compiles them and
  * coordinates the wallet's signing and execution through its operation

@@ -571,7 +571,7 @@ export interface EarnVaultWithdrawal {
   providerReference: string;
   /** The wallet that owns the redeemed position — the identity a cancellation acts for. */
   ownerAddress: string | null;
-  status: EarnVaultDirectMovementStatus;
+  status: EarnMovementStatus;
   signature: string;
   /** Total shares requested by the caller, decimal string, share units. */
   shares: string;
@@ -637,63 +637,23 @@ export interface EarnVaultWithdrawalOptions {
 }
 
 /**
- * `pending_approval` is synthesized by the provider client, never reported
- * top-level by the provider: a provider may park the affected payout leg in
- * `pending_customer_approval` (awaiting a customer-side signature) while
- * the withdrawal itself keeps saying `processing`, so the client folds a
- * parked leg up into this distinct status — a withdrawal waiting on an
- * approval must be legible, not an indefinite `processing`.
- */
-export const EARN_PORTFOLIO_WITHDRAWAL_STATUSES = [
-  "processing",
-  "pending_approval",
-  "completed",
-  "partially_completed",
-  "failed",
-  "cancelled",
-] as const;
-
-/**
- * Statuses a withdrawal never moves on from. One declaration for every
- * consumer (API ledger CAS + dashboard outcome polling) — `partially_completed`
- * is terminal by convention; if a provider ever advances it, the live GET keeps
- * serving provider truth while the ledger row stays put.
- */
-export const EARN_TERMINAL_WITHDRAWAL_STATUSES = [
-  "completed",
-  "partially_completed",
-  "failed",
-  "cancelled",
-] as const satisfies readonly (typeof EARN_PORTFOLIO_WITHDRAWAL_STATUSES)[number][];
-
-/**
- * Ledger-row status vocabulary: `requested` is SDP-only pre-provider intent
- * state (the row exists, the provider call has not been accepted yet); every
- * other value is the canonical provider-observed status.
- */
-export const EARN_PROGRAM_WITHDRAWAL_RECORD_STATUSES = [
-  "requested",
-  ...EARN_PORTFOLIO_WITHDRAWAL_STATUSES,
-] as const;
-
-/**
  * The unified movement ledger (PRO-1705, migration 0062).
  *
- * One vocabulary for every Earn money movement, whichever way it was executed.
- * Earn previously split its movements across two tables by EXECUTION MECHANISM
- * — provider-API withdrawals in one, signed on-chain deposits in the other — so
- * every status, terminal set and transition rule existed twice, in two
- * different shapes, in two different packages.
+ * One vocabulary for every Earn money movement, keyed by the ledger's
+ * `execution_model` column. Every movement is `vault_direct`: an on-chain
+ * transaction, never a provider-managed account. The database's lookup tables
+ * still list `custodial`, a retired product whose movements 0241 deleted;
+ * nothing writes it, so it is not part of this vocabulary.
  *
  * This is the single source of truth for movement BEHAVIOUR: which statuses
  * exist, which are terminal, and which transitions are legal. The database
  * mirrors the first two as rows in `earn_movement_statuses` (so SQL can read
  * the terminal set instead of re-spelling it), and a conformance test asserts
- * the rows equal these constants — a migration and a change here can only move
- * together. Transitions stay here alone: a table cannot enforce them without
- * triggers, and the guards need them at compile time.
+ * each model's rows equal these constants: a migration and a change here can
+ * only move together. Transitions stay here alone: a table cannot enforce them
+ * without triggers, and the guards need them at compile time.
  */
-export const EARN_EXECUTION_MODELS = ["custodial", "vault_direct"] as const;
+export const EARN_EXECUTION_MODELS = ["vault_direct"] as const;
 export type EarnExecutionModel = (typeof EARN_EXECUTION_MODELS)[number];
 
 /**
@@ -705,40 +665,19 @@ export const EARN_MOVEMENT_DIRECTIONS = ["deposit", "withdrawal"] as const;
 export type EarnMovementDirection = (typeof EARN_MOVEMENT_DIRECTIONS)[number];
 
 /**
- * Statuses per execution model, because the two lifecycles are genuinely
- * different rather than one lifecycle wearing two vocabularies:
- *
- * * `custodial` — a provider reports settlement, and can report a PARTIAL one
- *   or park a payout awaiting a customer approval stamp. This is 0055's
- *   vocabulary unchanged.
- * * `vault_direct` — a chain reports commitment, which is not settlement.
- *   `confirmed` is an optimistic commitment a fork can still drop; `finalized`
- *   is irreversible. `requested` is 0059's `pending` renamed, so that one word
- *   means one thing on both models: a signed transaction is durably recorded
- *   but is not known to be on the wire.
- *
- * So `completed` and `finalized` are not synonyms — they are different facts,
- * and keeping them keyed by model is what lets one column hold both honestly.
+ * A movement's statuses, per execution model. A chain reports commitment, which
+ * is not settlement: `confirmed` is an optimistic commitment a fork can still
+ * drop, and `finalized` is irreversible. `requested` means the signed
+ * transaction is durably recorded but not known to be on the wire.
  */
 export const EARN_MOVEMENT_STATUSES = {
-  custodial: EARN_PROGRAM_WITHDRAWAL_RECORD_STATUSES,
   vault_direct: ["requested", "submitted", "confirmed", "finalized", "failed"],
 } as const satisfies Record<EarnExecutionModel, readonly string[]>;
 
-export type EarnCustodialMovementStatus = (typeof EARN_MOVEMENT_STATUSES)["custodial"][number];
-export type EarnVaultDirectMovementStatus = (typeof EARN_MOVEMENT_STATUSES)["vault_direct"][number];
-export type EarnMovementStatus = EarnCustodialMovementStatus | EarnVaultDirectMovementStatus;
+export type EarnMovementStatus = (typeof EARN_MOVEMENT_STATUSES)[EarnExecutionModel][number];
 
-/**
- * Statuses a movement never moves on from, per model — the UNIFIED ledger's
- * answer, and the one new code should use.
- *
- * Not to be confused with `EARN_TERMINAL_VAULT_MOVEMENT_STATUSES` above, which
- * is the legacy `earn_vault_movements` vocabulary and calls `confirmed`
- * terminal. See that constant's note for why the disagreement is intentional.
- */
+/** Statuses a movement never moves on from, per execution model. */
 export const EARN_TERMINAL_MOVEMENT_STATUSES = {
-  custodial: EARN_TERMINAL_WITHDRAWAL_STATUSES,
   // `confirmed` is deliberately absent, unlike 0059's terminal set: the sweep's
   // job does not end at chain commitment now that finalization is a state.
   vault_direct: ["finalized", "failed"],
@@ -748,19 +687,14 @@ export const EARN_TERMINAL_MOVEMENT_STATUSES = {
 
 /**
  * Legal transitions, keyed by TARGET status to the statuses it may be reached
- * from — the shape both legacy guards already used.
+ * from.
  *
  * Two properties make terminal-state regression unrepresentable rather than
- * merely discouraged: terminal statuses appear in NO source list, and neither
- * model's insert state (`requested`) is a target at all. Repositories apply
+ * merely discouraged: terminal statuses appear in NO source list, and the
+ * insert state (`requested`) is not a target at all. Repositories apply
  * these as a database-level compare-and-swap (`status IN (...)` in the same
  * statement as the write), so a concurrent writer that already advanced a row
  * makes the loser match zero rows instead of overwriting it.
- *
- * `custodial` self-transitions are intentional: a same-status observation still
- * refreshes amounts, fees and provider_data, and `processing → processing` is
- * the common poll case. `pending_approval ↔ processing` is a legitimate
- * park/unpark cycle.
  *
  * `vault_direct` allows `submitted → finalized` directly, because a sweep whose
  * first observation is already finalized must be able to record the truth
@@ -771,10 +705,10 @@ export const EARN_TERMINAL_MOVEMENT_STATUSES = {
  * ── Who enforces this, and when ───────────────────────────────────────────
  * Both halves are enforced NOW, by a single guard. `allowedSourceStatuses` in
  * `earn-movements.repository.ts` derives every compare-and-swap's legal source
- * states from this matrix, for both execution models, so there is no second
- * copy to drift from. Naming a target the matrix does not carry throws; a
- * source it does not allow is refused by the CAS matching zero rows, which is
- * the answer a lost race already gave. The conformance test in
+ * states from this matrix, so there is no second copy to drift from. Naming a
+ * target the matrix does not carry throws; a source it does not allow is
+ * refused by the CAS matching zero rows, which is the answer a lost race
+ * already gave. The conformance test in
  * `earn-movements.repository.test.ts` pins the matrix against
  * `earn_movement_statuses`.
  *
@@ -782,14 +716,6 @@ export const EARN_TERMINAL_MOVEMENT_STATUSES = {
  * constraints, not merely with itself — see the `vault_direct` notes below.
  */
 export const EARN_MOVEMENT_TRANSITIONS = {
-  custodial: {
-    processing: ["requested", "processing", "pending_approval"],
-    pending_approval: ["requested", "processing", "pending_approval"],
-    completed: ["requested", "processing", "pending_approval"],
-    partially_completed: ["requested", "processing", "pending_approval"],
-    failed: ["requested", "processing", "pending_approval"],
-    cancelled: ["requested", "processing", "pending_approval"],
-  },
   vault_direct: {
     submitted: ["requested"],
     // From `requested` too, not only `submitted`: a broadcast whose response was
@@ -973,7 +899,7 @@ export const EARN_VAULT_WITHDRAWAL_REQUEST_TRANSITIONS = {
  * vault-direct movement lifecycle: the same statuses and transitions.
  */
 export const EARN_VAULT_WITHDRAWAL_ACTION_STATUSES = EARN_MOVEMENT_STATUSES.vault_direct;
-export type EarnVaultWithdrawalActionStatus = EarnVaultDirectMovementStatus;
+export type EarnVaultWithdrawalActionStatus = EarnMovementStatus;
 
 /** Actions whose transaction may still land. */
 export const EARN_IN_FLIGHT_VAULT_WITHDRAWAL_ACTION_STATUSES = [

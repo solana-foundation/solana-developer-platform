@@ -2834,21 +2834,6 @@ describe("projected errors and statuses", () => {
     });
   });
 
-  it("refuses a custodial movement as an operation's evidence", async () => {
-    movementOperation("finalized");
-    mocks.movement.mockResolvedValue({
-      environment: scope.environment,
-      project_id: scope.projectId,
-      provider_data: {},
-      position_id: "position",
-      status: "cancelled",
-      chain_finalized_at: null,
-    });
-    await expect(scoped(() => projectEarnOperation(env, scope, claim.operation))).rejects.toThrow(
-      "Operation movement is not a vault transaction"
-    );
-  });
-
   it.each([
     ["creating", "submitted", "Waiting for transaction confirmation", null],
     ["pending", "settling", "Waiting for provider settlement", null],

@@ -1,8 +1,8 @@
 import { DVP_TRADE_STATUSES } from "@sdp/types/dvp";
+import { EARN_MOVEMENT_STATUSES } from "@sdp/types/earn";
 import { PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { TOKEN_TRANSACTION_STATUSES } from "@sdp/types/tokens";
 import {
-  EARN_TRANSACTION_MODULE_STATUSES,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
 } from "@sdp/types/unified-transactions";
@@ -14,12 +14,22 @@ describe("unified transaction contract", () => {
       PAYMENT_TRANSFER_STATUSES
     );
     expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.earn.moduleStatuses).toBe(
-      EARN_TRANSACTION_MODULE_STATUSES
+      EARN_MOVEMENT_STATUSES.vault_direct
     );
     expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.dvp.moduleStatuses).toBe(DVP_TRADE_STATUSES);
     expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.issuance.moduleStatuses).toBe(
       TOKEN_TRANSACTION_STATUSES
     );
+  });
+
+  it("lists only the statuses an Earn movement can reach", () => {
+    expect(UNIFIED_TRANSACTION_MODULE_CONTRACTS.earn.moduleStatuses).toEqual([
+      "requested",
+      "submitted",
+      "confirmed",
+      "finalized",
+      "failed",
+    ]);
   });
 
   it("parses one row per module", () => {

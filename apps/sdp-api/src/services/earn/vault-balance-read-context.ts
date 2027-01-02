@@ -85,7 +85,7 @@ export async function resolveVaultBalanceReadContext(
   for (const movementId of afterMovementIds) {
     const movement = byId.get(movementId);
     if (
-      movement?.execution_model !== "vault_direct" ||
+      movement === undefined ||
       movement.environment !== environment ||
       movement.project_id !== input.projectId ||
       (input.position !== undefined &&
