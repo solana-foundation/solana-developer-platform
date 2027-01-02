@@ -150,6 +150,9 @@ describe("statusFromDelegation", () => {
     ["a resume", delegation(0n), "canceling", "active"],
     ["a cancel ahead", delegation(NOW_S + 60n), "active", "canceling"],
     ["a cancel that took effect", delegation(NOW_S - 1n), "canceling", "canceled"],
+    ["a cancel ahead, paused by SDP", delegation(NOW_S + 60n), "paused", "paused"],
+    ["a cancel that took effect, paused by SDP", delegation(NOW_S - 1n), "paused", "canceled"],
+    ["no delegation, paused by SDP", { exists: false } as never, "paused", "canceled"],
   ])("maps %s", (_label, account, current, expected) => {
     expect(statusFromDelegation(account, current as never, NOW_S).status).toBe(expected);
   });
@@ -196,6 +199,21 @@ describe("reconcileDirectSubscription", () => {
       status: "canceling",
       cancelAt: new Date(Number(NOW_S + 3600n) * 1000).toISOString(),
       expectedStatus: "active",
+    });
+  });
+
+  it("keeps a collection pause over a subscriber's cancel, recording when it takes effect", async () => {
+    chain.delegation = { expiresAtTs: NOW_S + 3600n };
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: subscription("paused"),
+      plan,
+    });
+    expect(updates[0]).toMatchObject({
+      status: "paused",
+      cancelAt: new Date(Number(NOW_S + 3600n) * 1000).toISOString(),
+      expectedStatus: "paused",
     });
   });
 

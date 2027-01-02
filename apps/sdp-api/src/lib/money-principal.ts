@@ -12,8 +12,9 @@ import { AppError } from "@/lib/errors";
  *
  * Handlers never pass a principal, so none can name a more privileged one.
  * Only the entry points that authenticated it establish the ambient identity:
- * the API-key and Clerk auth middleware, the recurring-payment job (as the
- * mandate it collects), and `/pay` (as the payment request its link names).
+ * the API-key and Clerk auth middleware, the recurring-payment and
+ * direct-subscription jobs (as the mandate each collects), and `/pay` (as the
+ * payment request its link names).
  * `pnpm check:value-movement` pins {@link runAsMoneyPrincipal} to those files.
  * The pending-proposal worker alone may restore a durable transfer's recorded
  * identity through {@link runAsRecordedMoneyPrincipal}, then read its authority
@@ -26,6 +27,8 @@ import { AppError } from "@/lib/errors";
  *   actions; signs with every wallet in the project.
  * - `mandate`: a recurring payment (APE-343), admitted by its own row (status,
  *   source wallet), never by whoever created or activated it.
+ * - `subscription_mandate`: a direct subscription (PRO-2493), admitted the same
+ *   way by its own row and its plan's (status, collector wallet).
  * - `payment_request`: a `/pay` link, admitted by its own open request.
  */
 const moneyPrincipalIdSchema = z
@@ -41,6 +44,10 @@ export const moneyPrincipalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("api_key"), apiKeyId: moneyPrincipalIdSchema }),
   z.strictObject({ kind: z.literal("member"), userId: moneyPrincipalIdSchema }),
   z.strictObject({ kind: z.literal("mandate"), recurringPaymentId: moneyPrincipalIdSchema }),
+  z.strictObject({
+    kind: z.literal("subscription_mandate"),
+    subscriptionId: moneyPrincipalIdSchema,
+  }),
   z.strictObject({ kind: z.literal("payment_request"), paymentRequestId: moneyPrincipalIdSchema }),
 ]);
 
@@ -58,6 +65,8 @@ function principalId(principal: MoneyPrincipal): string {
       return principal.userId;
     case "mandate":
       return principal.recurringPaymentId;
+    case "subscription_mandate":
+      return principal.subscriptionId;
     case "payment_request":
       return principal.paymentRequestId;
     default: {

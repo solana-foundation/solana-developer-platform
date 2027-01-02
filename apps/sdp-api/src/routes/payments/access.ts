@@ -7,6 +7,7 @@ import type {
 import { createPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { notFound, walletNotFound } from "@/lib/errors";
+import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { AuthorizeInput } from "@/middleware/authorize";
 import { paymentRequestParamsSchema } from "@/routes/payments/payment-requests/schemas";
@@ -162,17 +163,30 @@ export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: Auth
   return plan;
 }
 
-/** Plan activation: the plan in the caller's project and its owner wallet, which signs. */
+/**
+ * Plan activation: the plan in the caller's project, its owner wallet, which signs now, and its
+ * collector, which the collect job signs with later under each subscription's mandate. Both must
+ * be in the caller's wallet scope, refused before the Idempotency-Key is claimed.
+ */
 export async function authorizeSubscriptionPlanActivate(c: AppContext, input: AuthorizeInput) {
+  const auth = getAuth(c);
   const plan = await getDirectPlanById(c, {
     planId: planIdParam(input),
-    organizationId: getAuth(c).organizationId,
+    organizationId: auth.organizationId,
     projectId: requireProjectId(c),
   });
   if (!plan) {
     throw notFound("Subscription plan");
   }
-  await authorizePlanWallets(c, plan.owner_wallet_id, null);
+  const walletIds = [plan.owner_wallet_id];
+  if (plan.puller_wallet_id !== null) walletIds.push(plan.puller_wallet_id);
+  const wallets = await Promise.all(
+    walletIds.map((walletId) => findRetainedPaymentWalletByWalletId(c, walletId))
+  );
+  for (const wallet of wallets) {
+    if (wallet === null) throw walletNotFound();
+    assertCallerWalletInScope(auth, wallet.id);
+  }
   return plan;
 }
 
@@ -193,6 +207,28 @@ export async function authorizeExistingSubscription(c: AppContext, input: Author
   // A recurring payment's subscription is not the direct routes': a 404, as the reads answer.
   if (!subscription || owned) {
     throw notFound("Subscription");
+  }
+  return subscription;
+}
+
+/**
+ * Collect: the subscription in the caller's project, and its plan's collector wallet in the
+ * caller's wallet scope, refused before the Idempotency-Key is claimed or an attempt is written.
+ */
+export async function authorizeSubscriptionCollect(c: AppContext, input: AuthorizeInput) {
+  const subscription = await authorizeExistingSubscription(c, input);
+  const plan = await getPaymentSubscriptionsRepository(c).getPlanById({
+    planId: subscription.plan_id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+  });
+  if (!plan) {
+    throw notFound("Subscription plan");
+  }
+  // A plan with no collector was never activated (or is a recurring payment's): the handler
+  // refuses it before anything signs, so there is no wallet to check here.
+  if (plan.puller_custody_wallet_id !== null) {
+    assertCallerWalletInScope(getAuth(c), plan.puller_custody_wallet_id);
   }
   return subscription;
 }
