@@ -17,7 +17,7 @@
     "@sdp/redaction": "workspace:*",
     "@sdp/types": "workspace:*",
     "@solana/addresses": "catalog:",
-    "hono": "4.13.16",
+    "hono": "4.13.26",
     "jose": "6.2.13",
     "pino": "10.4.0",
     "zod": "4.6.7"
