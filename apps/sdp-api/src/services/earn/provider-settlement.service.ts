@@ -24,6 +24,7 @@ import {
   type EarnMovementsRepository,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
+import { EARN_MINUTE_SWEEP_BUDGET_MS } from "@/db/repositories/earn-observation-claims";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { resolveEarnExecutionClient } from "./execution-registry";
@@ -128,9 +129,10 @@ export async function reconcileEarnProviderOrders(env: Env): Promise<void> {
   if (clients.size === 0) return;
   const ledger = createPostgresEarnMovementsRepository(getDb(env));
   const failures: Error[] = [];
+  const stopAtMs = Date.now() + EARN_MINUTE_SWEEP_BUDGET_MS;
   // Claim only the item about to be processed. A stalled provider cannot consume
   // another item's lease; crashes retry at the next check with no signing or sending.
-  for (let count = 0; count < 128; count++) {
+  for (let count = 0; count < 128 && Date.now() < stopAtMs; count++) {
     const [movement] = await ledger.claimProviderOrderMovements({
       environment,
       providers: [...clients.keys()],

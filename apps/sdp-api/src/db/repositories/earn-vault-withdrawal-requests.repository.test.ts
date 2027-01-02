@@ -3204,6 +3204,49 @@ describe("Earn queued withdrawal repository", () => {
     expect(retried.map(({ id }) => id)).toContain(created.request.id);
   });
 
+  it("claims a request due a moment after the minute tick, once, for two minutes", async () => {
+    const { action, request } = await createRequest();
+    await repository.advanceAction({
+      actionId: action.id,
+      organizationId: ORG,
+      toStatus: "submitted",
+    });
+    const due = () => repository.listDueRequestIds({ environment: "sandbox", limit: 1 });
+    // A worker claims the ids it listed, however long ago it listed them.
+    const claim = (requestIds?: string[]) =>
+      repository.claimOpenRequests({ environment: "sandbox", limit: 1, requestIds });
+    const claimDueIn = async (wait: string) => {
+      await getDb(env).execute(
+        `UPDATE earn_vault_withdrawal_requests
+            SET next_check_at = sdp_format_timestamp(now() + ?::interval) WHERE id = ?`,
+        [wait, request.id]
+      );
+      expect(await claim(["another-request"])).toEqual([]);
+      expect(await due()).toEqual(wait === "1 second" ? [request.id] : []);
+      return claim([request.id]);
+    };
+    expect(await claimDueIn("30 seconds")).toEqual([]);
+    // As text, a time stored without its offset sorts before every one with it.
+    await getDb(env).execute(
+      `UPDATE earn_vault_withdrawal_requests
+          SET next_check_at = to_char(now() AT TIME ZONE 'UTC' + interval '30 seconds', 'YYYY-MM-DD HH24:MI:SS')
+        WHERE id = ?`,
+      [request.id]
+    );
+    expect(await claim()).toEqual([]);
+    expect((await claimDueIn("1 second")).map(({ id }) => id)).toEqual([request.id]);
+    expect(await claim([request.id])).toEqual([]);
+    expect(await claim()).toEqual([]);
+    expect(
+      await getDb(env).queryOne(
+        `SELECT sdp_try_parse_timestamp(next_check_at) - now()
+                  BETWEEN interval '115 seconds' AND interval '120 seconds' AS held
+           FROM earn_vault_withdrawal_requests WHERE id = ?`,
+        [request.id]
+      )
+    ).toEqual({ held: true });
+  });
+
   it("preserves the claim lease when a nonterminal advance omits the next check", async () => {
     const created = await createRequest();
     await repository.advanceAction({
@@ -3291,6 +3334,7 @@ describe("Earn queued withdrawal repository", () => {
     await repository.recordIndexError({
       withdrawalRequestId: failed.id,
       error: "provider timed out",
+      claimedUntil: failed.next_check_at,
       retryAt: "2099-01-01T00:00:00.000Z",
     });
 
@@ -3308,6 +3352,36 @@ describe("Earn queued withdrawal repository", () => {
       next_check_at: "2099-01-01T00:00:00.000Z",
     });
   });
+
+  it("gives back a failed read's lease, but never a check set since", async () => {
+    const { action, request } = await createRequest();
+    await repository.advanceAction({
+      actionId: action.id,
+      organizationId: ORG,
+      toStatus: "submitted",
+    });
+    const [claimed] = await repository.claimOpenRequests({ environment: "sandbox", limit: 1 });
+    if (!claimed) throw new Error("Expected one due queued withdrawal");
+    const fail = async (retryAt: string) => {
+      await repository.recordIndexError({
+        withdrawalRequestId: request.id,
+        error: "provider timed out",
+        claimedUntil: claimed.next_check_at,
+        retryAt,
+      });
+      const row = await repository.getById({
+        organizationId: ORG,
+        environment: "sandbox",
+        withdrawalRequestId: request.id,
+      });
+      return row?.next_check_at;
+    };
+    const inOneMinute = new Date(Date.now() + 60_000).toISOString();
+    expect(await fail(inOneMinute)).toBe(inOneMinute);
+    // The row no longer holds that claim's lease, so a late failure leaves its check alone.
+    expect(await fail("2099-01-01T00:00:00.000Z")).toBe(inOneMinute);
+  });
+
   it("expands observed payout keys without rewriting historical rows and can rerun", async () => {
     const created = await createRequest();
     await repository.advanceRequest({

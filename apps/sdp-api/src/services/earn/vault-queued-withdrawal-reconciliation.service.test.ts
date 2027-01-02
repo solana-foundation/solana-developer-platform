@@ -757,15 +757,17 @@ describe("queued withdrawal reconciliation", () => {
 
   it("claims each open request only when the prior request has finished", async () => {
     const events: string[] = [];
-    const due = [request({ id: "request-1" }), request({ id: "request-2" })];
-    const claimOpenRequests = vi.fn(async () => {
-      events.push("claim");
-      return due.splice(0, 1);
+    const listDueRequestIds = vi.fn(async () => ["request-1", "taken", "request-2"]);
+    // Another worker claims the second one first.
+    const claimOpenRequests = vi.fn(async ({ requestIds }: { requestIds?: readonly string[] }) => {
+      const [id] = requestIds ?? [];
+      events.push(`claim:${id}`);
+      return id === "taken" ? [] : [request({ id })];
     });
 
     await expect(
       inSandboxScope(() =>
-        visitOpenRequestsJustInTime({ claimOpenRequests }, 3, async (row) => {
+        visitOpenRequestsJustInTime({ claimOpenRequests, listDueRequestIds }, 3, async (row) => {
           events.push(`start:${row.id}`);
           await Promise.resolve();
           events.push(`finish:${row.id}`);
@@ -773,17 +775,43 @@ describe("queued withdrawal reconciliation", () => {
       )
     ).resolves.toBe(2);
 
-    expect(claimOpenRequests).toHaveBeenCalledTimes(3);
-    expect(claimOpenRequests).toHaveBeenCalledWith({ environment: "sandbox", limit: 1 });
+    expect(listDueRequestIds).toHaveBeenCalledExactlyOnceWith({ environment: "sandbox", limit: 3 });
+    expect(claimOpenRequests).toHaveBeenCalledWith({
+      environment: "sandbox",
+      limit: 1,
+      requestIds: ["request-1"],
+    });
     expect(events).toEqual([
-      "claim",
+      "claim:request-1",
       "start:request-1",
       "finish:request-1",
-      "claim",
+      "claim:taken",
+      "claim:request-2",
       "start:request-2",
       "finish:request-2",
-      "claim",
     ]);
+  });
+
+  it("stops claiming after 45 seconds, before a request it checked first is due again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const startedAt = Date.now();
+    const claimedAtMs: number[] = [];
+    const listDueRequestIds = async () => Array.from({ length: 128 }, (_, index) => `due-${index}`);
+    const claimOpenRequests = async () => {
+      claimedAtMs.push(Date.now() - startedAt);
+      return [request()];
+    };
+
+    await inSandboxScope(() =>
+      visitOpenRequestsJustInTime({ claimOpenRequests, listDueRequestIds }, 128, async () => {
+        vi.advanceTimersByTime(10_000);
+      })
+    );
+
+    expect(claimedAtMs).toEqual([0, 10_000, 20_000, 30_000, 40_000]);
   });
 
   function offlineVeda() {

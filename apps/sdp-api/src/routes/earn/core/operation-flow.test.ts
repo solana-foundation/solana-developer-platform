@@ -79,6 +79,7 @@ import {
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
 import * as networkFees from "@/db/repositories/earn-network-fees.repository";
+import { claimOwnerTransactionScans } from "@/db/repositories/earn-owner-transaction-scans";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
   generateEarnVaultWithdrawalRequestId,
@@ -2728,6 +2729,39 @@ describe("Earn customer balances", () => {
     expect(mocks.readPositions).not.toHaveBeenCalled();
     expect(clusterRpc.calls.filter(({ method }) => method === "getEpochInfo")).toHaveLength(1);
   });
+
+  it.each([
+    {
+      lane: "owner scan",
+      table: "operations",
+      nextCheck: "owner_scan_at",
+      claim: claimOwnerTransactionScans,
+    },
+    {
+      lane: "customer watch",
+      table: "earn_customer_routes",
+      nextCheck: "next_check_at",
+      claim: claimCustomerRoutes,
+    },
+  ])(
+    "runs a new preparation's $lane once on every minute tick",
+    async ({ table, nextCheck, claim }) => {
+      await prepare();
+      const db = getDb(env);
+      for (let tick = 0; tick < 3; tick++) {
+        expect(await claim(db, "sandbox", false)).toHaveLength(1);
+        expect(await claim(db, "sandbox", false)).toEqual([]);
+        expect(
+          await db.queryOne(
+            `SELECT ${nextCheck} - now() BETWEEN interval '55 seconds' AND interval '1 minute' AS held
+               FROM ${table}`
+          )
+        ).toEqual({ held: true });
+        // The next tick comes a moment less than a minute after this claim.
+        await db.execute(`UPDATE ${table} SET ${nextCheck} = ${nextCheck} - interval '59 seconds'`);
+      }
+    }
+  );
 
   it("prioritizes new preparations over a full backlog and backs off funded watches", async () => {
     await prepare();

@@ -368,7 +368,7 @@ one slow signer cannot block free consumers. A dedicated PostgreSQL listener
 wakes consumers after commit, on startup and after reconnection. Hints contain
 only the environment, never execution authority. A two-second recovery wake
 covers missed notifications. Error-free operations in SDP's execution pipeline
-recheck every two seconds for the first two minutes after acceptance. Older
+recheck every four seconds for the first two minutes after acceptance. Older
 pending states back off from 15 seconds to five minutes; `sign_in_provider`
 waits cap at one minute.
 Status progress resets the delay to 15 seconds. Terminal operations are

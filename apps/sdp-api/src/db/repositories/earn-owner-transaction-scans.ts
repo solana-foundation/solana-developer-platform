@@ -14,6 +14,7 @@ import { EARN_ATOMIC_DEPOSIT_PROVIDERS } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { pendingDepositIntervalSql } from "./earn-customer-routes.repository";
+import { EARN_MINUTE_CHECK_DUE_BY_SQL } from "./earn-observation-claims";
 import { earnOrganizationIdsSql } from "./earn-organizations";
 
 const due = "COALESCE(o.owner_scan_at, sdp_try_parse_timestamp(o.created_at))";
@@ -112,7 +113,7 @@ export function claimOwnerTransactionScans(
          JOIN projects p ON p.id = o.project_id AND p.organization_id = o.organization_id
                         AND p.environment = o.environment
         WHERE o.environment = ? AND ${preparedOwnerTransaction}
-          AND ${due} <= now()
+          AND ${due} <= ${EARN_MINUTE_CHECK_DUE_BY_SQL}
           AND (o.claim_until IS NULL OR o.claim_until <= now())
           AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
           AND o.organization_id IN (${earnOrganizationIdsSql(previewOnly)})

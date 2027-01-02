@@ -27,6 +27,7 @@ import { earnProviderUsesSingleShareAccount } from "@sdp/types/provider-access";
 import { address, type Signature, signature as transactionSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
+  EARN_MINUTE_SWEEP_BUDGET_MS,
   EARN_RECOVERY_LEASE_SECONDS,
   earnObservationDelay,
   releaseEarnObservation,
@@ -328,6 +329,7 @@ export async function reconcileEarnVaultQueuedWithdrawals(env: Env): Promise<voi
         await ledger.recordIndexError({
           withdrawalRequestId: request.id,
           error: describeError(error),
+          claimedUntil: request.next_check_at,
           retryAt: new Date(Date.now() + OPEN_REQUEST_POLL_MS).toISOString(),
         });
         getLogger().error(
@@ -505,19 +507,29 @@ async function reconcileClaimedActions(
  *
  * Pre-claiming the whole tick lets a fixed lease expire while later rows wait
  * in memory behind action and provider work. One-at-a-time claims keep the
- * lease attached to active work while the max count still bounds each tick.
+ * lease attached to active work while the max count and the sweep budget still
+ * bound each tick.
  */
 export async function visitOpenRequestsJustInTime(
-  ledger: Pick<QueueLedger, "claimOpenRequests">,
+  ledger: Pick<QueueLedger, "claimOpenRequests" | "listDueRequestIds">,
   maxRequests: number,
   visit: (request: EarnVaultWithdrawalRequestRow) => Promise<void>
 ): Promise<number> {
   const { environment } = currentClusterScope();
+  const stopAtMs = Date.now() + EARN_MINUTE_SWEEP_BUDGET_MS;
+  // Read once: finding what is due parses the time of every open request.
+  const due = await ledger.listDueRequestIds({ environment, limit: maxRequests });
   let claimed = 0;
-  while (claimed < maxRequests) {
+  for (const requestId of due) {
+    if (Date.now() >= stopAtMs) break;
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- claiming immediately before serial provider work keeps the durable lease fresh.
-    const [request] = await ledger.claimOpenRequests({ environment, limit: 1 });
-    if (!request) break;
+    const [request] = await ledger.claimOpenRequests({
+      environment,
+      limit: 1,
+      requestIds: [requestId],
+    });
+    // Another worker has it, or has checked it since.
+    if (!request) continue;
     claimed += 1;
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- serial pacing protects provider and RPC capacity.
     await visit(request);

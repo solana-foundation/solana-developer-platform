@@ -577,8 +577,9 @@ Operation recovery claims from the `(environment, next_check_at, id)` partial
 index with four competing consumers per environment. PostgreSQL commit hints,
 startup/reconnect scans and a two-second fallback wake the same consumers;
 notifications contain no authority. Lease only work ready to start.
-Error-free execution work rechecks every two seconds for the first two minutes
-after acceptance. Older pending work backs off from 15 to 300 seconds, capped
+Error-free execution work is due two seconds after each check for the first two
+minutes after acceptance. The fallback wake lands just before that, so a recheck
+comes every four. Older pending work backs off from 15 to 300 seconds, capped
 at 60 seconds for `sign_in_provider`; status progress resets it to 15 seconds.
 Observe existing movement/request ledgers before resolving transaction builds.
 Within a 25 ms observation window, share a lazy RPC client and observations

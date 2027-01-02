@@ -49,6 +49,7 @@ import { AppError, conflict } from "@/lib/errors";
 import { withdrawalNotCancellable } from "@/services/earn/vault-refusals";
 import {
   claimSelectedEarnObservations,
+  EARN_MINUTE_CHECK_DUE_BY_SQL,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
@@ -132,6 +133,22 @@ function cancelRequestedAtSql(excludeAttempt = false) {
         AND release.release_creation_signature = earn_vault_withdrawal_requests.creation_signature)
   ) AS cancel_requested_at`;
 }
+
+/** When an open request is due for its next provider read. */
+const REQUEST_CHECK_DUE_AT_SQL =
+  "sdp_try_parse_timestamp(COALESCE(request.next_check_at, request.updated_at))";
+/** One environment's open requests that are due for a provider read. */
+const DUE_OPEN_REQUESTS_SQL = `FROM earn_vault_withdrawal_requests request
+  WHERE request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
+    AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
+    AND request.environment = ?
+    AND ${REQUEST_CHECK_DUE_AT_SQL} <= ${EARN_MINUTE_CHECK_DUE_BY_SQL}
+    AND EXISTS (
+      SELECT 1 FROM earn_vault_withdrawal_request_actions action
+       WHERE action.withdrawal_request_id = request.id
+         AND action.action = 'request'
+         AND action.status IN (${sqlLiteralList(EARN_LANDED_VAULT_WITHDRAWAL_ACTION_STATUSES)})
+    )`;
 
 /** Competing reviews have different operation ids. Serialize them on the request itself. */
 export async function acceptQueuedWithdrawalWithin(
@@ -547,6 +564,8 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
   recordIndexError(input: {
     withdrawalRequestId: string;
     error: string;
+    /** The check its claim set, which `retryAt` replaces. One set since then stands. */
+    claimedUntil: string | null;
     /** Earliest time this failed request may be claimed again. */
     retryAt: string;
   }): Promise<void>;
@@ -576,10 +595,13 @@ export interface EarnVaultWithdrawalRequestsRepository extends CurrentRedemption
     environment: SdpEnvironment;
     limit: number;
   }): Promise<EarnVaultWithdrawalRequestActionRow[]>;
-  /** One environment's open requests that are due for a provider read. */
+  /** One environment's open requests due for a provider read, longest overdue first. */
+  listDueRequestIds(params: { environment: SdpEnvironment; limit: number }): Promise<string[]>;
+  /** Claim open requests that are due, among `requestIds` when given. */
   claimOpenRequests(params: {
     environment: SdpEnvironment;
     limit: number;
+    requestIds?: readonly string[];
   }): Promise<EarnVaultWithdrawalRequestRow[]>;
   /** Drop one environment's expired, never-broadcast reservations and free PDA leases. */
   cleanupExpiredReservations(params: { environment: SdpEnvironment }): Promise<number>;
@@ -1966,14 +1988,16 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         .prepare(
           `UPDATE earn_vault_withdrawal_requests
               SET last_index_error = ?,
-                  next_check_at = CASE
-                    WHEN next_check_at IS NULL OR next_check_at < ? THEN ?
-                    ELSE next_check_at
-                  END,
+                  next_check_at = CASE WHEN next_check_at = ? THEN ? ELSE next_check_at END,
                   updated_at = sdp_iso_now()
             WHERE id = ?`
         )
-        .bind(input.error.slice(0, 500), input.retryAt, input.retryAt, input.withdrawalRequestId)
+        .bind(
+          input.error.slice(0, 500),
+          input.claimedUntil,
+          input.retryAt,
+          input.withdrawalRequestId
+        )
         .run();
     },
 
@@ -2033,26 +2057,26 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       return result.results.map(mapAction);
     },
 
-    async claimOpenRequests({ environment, limit }) {
+    async listDueRequestIds({ environment, limit }) {
+      const rows = await db.queryMany<{ id: string }>(
+        `SELECT request.id ${DUE_OPEN_REQUESTS_SQL}
+          ORDER BY ${REQUEST_CHECK_DUE_AT_SQL}, request.id
+          LIMIT ?`,
+        [environment, limit]
+      );
+      return rows.map(({ id }) => id);
+    },
+
+    async claimOpenRequests({ environment, limit, requestIds }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
         throw new Error("Queued withdrawal request claim limit must be from 1 to 256");
       }
       const result = await db
         .prepare(
           `WITH candidates AS MATERIALIZED (
-             SELECT request.id
-               FROM earn_vault_withdrawal_requests request
-              WHERE request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
-                AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
-                AND request.environment = ?
-                AND COALESCE(request.next_check_at, request.updated_at) <= sdp_iso_now()
-                AND EXISTS (
-                  SELECT 1 FROM earn_vault_withdrawal_request_actions action
-                   WHERE action.withdrawal_request_id = request.id
-                     AND action.action = 'request'
-                     AND action.status IN (${sqlLiteralList(EARN_LANDED_VAULT_WITHDRAWAL_ACTION_STATUSES)})
-                )
-              ORDER BY COALESCE(request.next_check_at, request.updated_at), request.id
+             SELECT request.id ${DUE_OPEN_REQUESTS_SQL}
+                ${requestIds === undefined ? "" : "AND request.id = ANY(?::text[])"}
+              ORDER BY ${REQUEST_CHECK_DUE_AT_SQL}, request.id
               LIMIT ?
               FOR UPDATE SKIP LOCKED
            )
@@ -2063,7 +2087,12 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             WHERE request.id = candidates.id
             RETURNING request.*`
         )
-        .bind(environment, limit, new Date(Date.now() + 2 * 60_000).toISOString())
+        .bind(
+          environment,
+          ...(requestIds === undefined ? [] : [requestIds]),
+          limit,
+          new Date(Date.now() + 2 * 60_000).toISOString()
+        )
         .all<Record<string, unknown>>();
       return result.results.map(mapRequest);
     },

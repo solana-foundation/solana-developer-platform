@@ -367,6 +367,16 @@ describe("Unified earn movement ledger (postgres)", () => {
       expect(await claimedAfter("61 seconds")).toBe(1);
     });
 
+    it("checks an open order once on every minute tick", async () => {
+      const order = await openOrder();
+      for (let tick = 0; tick < 3; tick++) {
+        // Each tick comes a moment less than a minute after the check before it.
+        await setLastCheck(order.movementId, "59 seconds");
+        expect(await ledger.claimProviderOrderMovements(claimInput)).toHaveLength(1);
+        expect(await ledger.claimProviderOrderMovements(claimInput)).toEqual([]);
+      }
+    });
+
     it("claims the most overdue order first, across both intervals and first checks", async () => {
       const hourly = await openOrder();
       const everyMinute = await openOrder();

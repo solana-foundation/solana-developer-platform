@@ -40,6 +40,7 @@ import { conflict, internalError } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
+  EARN_MINUTE_CHECK_DUE_BY_SQL,
   EARN_OPEN_PROVIDER_ORDER_SQL,
   EARN_PROVIDER_ORDER_DUE_AT_SQL,
   EARN_PROVIDER_REPORT_STATUS_SQL,
@@ -2582,7 +2583,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .prepare(`WITH candidates AS (
         SELECT id FROM earn_movements WHERE ${EARN_OPEN_PROVIDER_ORDER_SQL}
           AND environment=? AND provider=ANY(?::text[])
-          AND (reconciliation_attempted_at IS NULL OR ${EARN_PROVIDER_ORDER_DUE_AT_SQL} <= now())
+          AND (reconciliation_attempted_at IS NULL
+            OR ${EARN_PROVIDER_ORDER_DUE_AT_SQL} <= ${EARN_MINUTE_CHECK_DUE_BY_SQL})
         ORDER BY ${EARN_PROVIDER_ORDER_DUE_AT_SQL}, id
         LIMIT ? FOR UPDATE SKIP LOCKED
       ) UPDATE earn_movements m SET reconciliation_attempted_at=sdp_iso_now()

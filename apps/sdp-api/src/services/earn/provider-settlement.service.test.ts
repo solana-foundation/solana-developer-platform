@@ -341,7 +341,10 @@ describe("WisdomTree provider delivery evidence", () => {
 });
 
 describe("provider settlement reconciliation diagnostics", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   function collaborators() {
     const client = executionRegistry.resolveEarnExecutionClient(
@@ -366,10 +369,12 @@ describe("provider settlement reconciliation diagnostics", () => {
       position_id: "position",
       provider_data: {},
     };
-    vi.spyOn(ledger, "claimProviderOrderMovements")
-      .mockResolvedValueOnce([record])
-      .mockResolvedValue([]);
     return {
+      record,
+      claim: vi
+        .spyOn(ledger, "claimProviderOrderMovements")
+        .mockResolvedValueOnce([record])
+        .mockResolvedValue([]),
       read: vi.spyOn(client, "readProviderSettlement"),
       hold: vi.spyOn(ledger, "holdProviderOrderMovement").mockResolvedValue(record),
       advance: vi.spyOn(ledger, "advanceVaultMovement"),
@@ -428,4 +433,25 @@ describe("provider settlement reconciliation diagnostics", () => {
       expect(mocks.advance).not.toHaveBeenCalled();
     }
   );
+
+  it("stops claiming after 45 seconds, before an order it checked first is due again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const mocks = collaborators();
+    mocks.claim.mockResolvedValue([mocks.record]);
+    const startedAt = Date.now();
+    const readAtMs: number[] = [];
+    mocks.read.mockImplementation(async () => {
+      readAtMs.push(Date.now() - startedAt);
+      vi.advanceTimersByTime(10_000);
+      return {
+        ...candidate,
+        destinationSignature: null,
+        observation: { reason: "not_visible", httpStatus: 404 },
+      };
+    });
+
+    await reconcileEarnProviderOrders(env);
+
+    expect(readAtMs).toEqual([0, 10_000, 20_000, 30_000, 40_000]);
+  });
 });
