@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { contextAwareRpcFetch } from "@sdp/rpc/read-context";
 import { markRpcAttemptDeadline } from "@sdp/rpc/telemetry";
+import { rpcHttpError } from "@sdp/rpc/transient";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { getSolanaErrorFromJsonRpcError } from "@solana/kit";
 import { RPC_READ_TIMEOUT_MS } from "./constants";
 import { SdpHastraError, type SdpHastraErrorCode } from "./errors";
 import type { HastraRuntime } from "./types";
@@ -39,12 +41,15 @@ export async function rpcRequest<T>(
   if (!response.ok) {
     throw new SdpHastraError(
       code,
-      `The Solana RPC answered HTTP ${response.status} while ${description}.`
+      `The Solana RPC answered HTTP ${response.status} while ${description}.`,
+      { cause: rpcHttpError(response) }
     );
   }
   const body = (await response.json()) as { result?: T; error?: unknown };
   if (body.error !== undefined || body.result === undefined) {
-    throw new SdpHastraError(code, `The Solana RPC returned an error while ${description}.`);
+    throw new SdpHastraError(code, `The Solana RPC returned an error while ${description}.`, {
+      cause: getSolanaErrorFromJsonRpcError(body.error),
+    });
   }
   return body.result;
 }
