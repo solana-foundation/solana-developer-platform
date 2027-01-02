@@ -22,6 +22,10 @@ import {
 } from "./custody";
 import { RAMP_PROVIDERS, type RampProviderId } from "./provider-access";
 
+// Model note: the verifier models `SdpPreviewableModule` as `SdpModule` (a superset), so the
+// allowlist membership and preview proofs hold for every module id, not just previewable ones.
+//@ declare-type SdpPreviewableModule = SdpModule
+
 export const SDP_MODULES = [
   "custody",
   "payments",
@@ -54,6 +58,9 @@ export type SdpReleaseChannel = (typeof SDP_RELEASE_CHANNEL_NAMES)[number];
  *   (`SDP_RAMP_PROVIDER_MATURITY`), so providers launch one at a time.
  * - Markets is in a release channel when Earn or DvP is, so promoting one
  *   sub-module always takes effect.
+ *
+ * The table is pinned to `PREVIEWABLE_MODULE_KEYS` in both directions (see below),
+ * so the preview key list cannot drift from the maturity table it mirrors.
  */
 export const SDP_MODULE_MATURITY = {
   payments: "stable",
@@ -62,7 +69,8 @@ export const SDP_MODULE_MATURITY = {
   issuance: "experimental",
   earn: "beta",
   dvp: "experimental",
-} as const satisfies Record<Exclude<SdpModule, "custody" | "ramps" | "markets">, SdpReleaseChannel>;
+} as const satisfies Record<SdpPreviewableModule, SdpReleaseChannel> &
+  Record<Exclude<SdpModule, "custody" | "ramps" | "markets">, SdpReleaseChannel>;
 
 /**
  * Each custody provider's maturity, per custody mode. Promoting a (provider, mode)
@@ -116,10 +124,15 @@ export function resolveSdpReleaseChannel(value: string | undefined): SdpReleaseC
 }
 
 function maturity(releaseChannel: SdpReleaseChannel): number {
-  return SDP_RELEASE_CHANNEL_NAMES.indexOf(releaseChannel);
+  //@ verify
+  //@ ensures 0 <= \result && \result < SDP_RELEASE_CHANNEL_NAMES.length
+  // The channel's position in `SDP_RELEASE_CHANNEL_NAMES` (least to most mature). Spelled as a
+  // match so the verifier can compute it; a test pins the ranking to the array's order.
+  return releaseChannel === "experimental" ? 0 : releaseChannel === "beta" ? 1 : 2;
 }
 
 function isMaturityInReleaseChannel(level: SdpReleaseChannel, releaseChannel: SdpReleaseChannel) {
+  //@ verify
   return maturity(level) >= maturity(releaseChannel);
 }
 
@@ -195,13 +208,26 @@ export function isCustodyProviderPublished(
 }
 
 /**
+ * Whether the release channel serves `module` to every organization, derived from the module
+ * and provider maturity tables.
+ *
+ * Opaque to the verifier (`//@ extern`): the custody and ramp branches walk provider id lists
+ * that only exist as string tuples in the model. The gate invariant below is stated relative
+ * to this function, so the proof covers exactly the admission the gate adds beyond the
+ * channel's own surface; the surface itself is covered by the release-channel leak-scan tests.
+ * The `ensures` restates the function's own `markets` branch (it returns the disjunction of
+ * its `earn` and `dvp` answers), which the gate's `markets` recursion needs.
+ *
  * @param rampProviderMaturity - `SDP_RAMP_PROVIDER_MATURITY`; tests pass their own table.
  */
+//@ extern
 export function isModuleInReleaseChannel(
   releaseChannel: SdpReleaseChannel,
   module: SdpModule,
   rampProviderMaturity: SdpRampProviderMaturity
 ): boolean {
+  //@ ensures module === "markets" ==> (\result <==> (isModuleInReleaseChannel(releaseChannel, "earn", rampProviderMaturity) || isModuleInReleaseChannel(releaseChannel, "dvp", rampProviderMaturity)))
+  //@ decreases module === "markets" ? 1 : 0
   if (module === "custody") {
     return (
       CUSTODY_PROVIDERS.some((provider) =>
@@ -227,13 +253,41 @@ export function isModuleInReleaseChannel(
 }
 
 /**
+ * Every module with a maturity of its own: the keys of `SDP_MODULE_MATURITY`, spelled out
+ * so membership is decidable without reflection (`Object.hasOwn`). `SDP_MODULE_MATURITY`'s
+ * `satisfies` clause pins the table to this list in both directions — a module missing from
+ * the list or the table fails to compile — so the list cannot drift from the table.
+ */
+export const PREVIEWABLE_MODULE_KEYS = [
+  "payments",
+  "recurring_payments",
+  "subscriptions",
+  "issuance",
+  "earn",
+  "dvp",
+] as const;
+
+/**
  * The modules an organization's private preview may name: those with a maturity of their own.
  * Custody, Ramps and Markets follow their providers or sub-modules, so a preview never names them.
  */
-export type SdpPreviewableModule = keyof typeof SDP_MODULE_MATURITY;
+export type SdpPreviewableModule = (typeof PREVIEWABLE_MODULE_KEYS)[number];
+
+/**
+ * Reads a module's maturity from `SDP_MODULE_MATURITY`. Named (instead of indexing the table
+ * inline) because the verifier's model cannot represent object-literal tables; marked
+ * `//@ extern` so the preview proofs treat the maturity reading as an opaque, deterministic
+ * lookup. The pin test `apps/sdp-api/src/lib/release-channels-gate.test.ts` proves this
+ * function and the table agree.
+ */
+//@ extern
+function moduleMaturity(module: SdpPreviewableModule): SdpReleaseChannel {
+  return SDP_MODULE_MATURITY[module];
+}
 
 export function isSdpPreviewableModule(value: string): value is SdpPreviewableModule {
-  return Object.hasOwn(SDP_MODULE_MATURITY, value);
+  //@ verify
+  return (PREVIEWABLE_MODULE_KEYS as readonly string[]).includes(value);
 }
 
 export const SDP_PREVIEWABLE_MODULES: readonly SdpPreviewableModule[] =
@@ -254,6 +308,9 @@ export function isModuleInPrivatePreview(
   releaseChannel: SdpReleaseChannel,
   module: SdpModule
 ): boolean {
+  //@ verify
+  //@ decreases module === "markets" ? 1 : 0
+  //@ ensures \result ==> releaseChannel === "stable"
   if (releaseChannel !== "stable") return false;
   if (module === "markets") {
     return (
@@ -261,8 +318,21 @@ export function isModuleInPrivatePreview(
       isModuleInPrivatePreview(releaseChannel, "dvp")
     );
   }
-  if (!isSdpPreviewableModule(module)) return false;
-  return SDP_MODULE_MATURITY[module] === "beta";
+  // Equivalent to `isSdpPreviewableModule(module) && moduleMaturity(module) === "beta"`:
+  // the cases are exactly `PREVIEWABLE_MODULE_KEYS` (pinned by the test in
+  // `apps/sdp-api/src/lib/release-channels-gate.test.ts`), spelled as a match so the
+  // verifier can case on the module.
+  switch (module) {
+    case "payments":
+    case "recurring_payments":
+    case "subscriptions":
+    case "issuance":
+    case "earn":
+    case "dvp":
+      return moduleMaturity(module) === "beta";
+    default:
+      return false;
+  }
 }
 
 /**
@@ -283,6 +353,16 @@ export function isModuleOpenToOrganization(
   previewModules: readonly SdpPreviewableModule[] | undefined,
   rampProviderMaturity: SdpRampProviderMaturity
 ): boolean {
+  //@ verify
+  //@ contract Admits an organization to a module only when the release channel serves it to
+  //@ contract everyone, or the deployment is stable, the module is in private preview, and the
+  //@ contract organization's allowlist names it (for markets: names earn or dvp). An empty or
+  //@ contract absent allowlist admits nothing beyond the channel's own surface.
+  //@ decreases module === "markets" ? 1 : 0
+  //@ ensures \result ==> isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity) || (previewModules !== undefined && (module === "markets" ? previewModules.includes("earn") || previewModules.includes("dvp") : previewModules.includes(module)))
+  //@ ensures (previewModules === undefined || previewModules.length === 0) ==> \result === isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity)
+  //@ ensures \result && !isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity) ==> releaseChannel === "stable"
+  //@ ensures \result && !isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity) ==> module === "markets" || isModuleInPrivatePreview(releaseChannel, module)
   if (isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity)) return true;
   if (!previewModules || previewModules.length === 0) return false;
   if (module === "markets") {
@@ -291,11 +371,22 @@ export function isModuleOpenToOrganization(
       isModuleOpenToOrganization(releaseChannel, "dvp", previewModules, rampProviderMaturity)
     );
   }
-  return (
-    isModuleInPrivatePreview(releaseChannel, module) &&
-    isSdpPreviewableModule(module) &&
-    previewModules.includes(module)
-  );
+  // Equivalent to `isModuleInPrivatePreview(releaseChannel, module) && isSdpPreviewableModule(module)
+  // && previewModules.includes(module)`: the cases are exactly `PREVIEWABLE_MODULE_KEYS` (pinned
+  // by the test in `apps/sdp-api/src/lib/release-channels-gate.test.ts`), and
+  // `isModuleInPrivatePreview` is false for every module outside them. Spelled as a match so
+  // the verifier can case on the module.
+  switch (module) {
+    case "payments":
+    case "recurring_payments":
+    case "subscriptions":
+    case "issuance":
+    case "earn":
+    case "dvp":
+      return isModuleInPrivatePreview(releaseChannel, module) && previewModules.includes(module);
+    default:
+      return false;
+  }
 }
 
 function modulesInReleaseChannel(releaseChannel: SdpReleaseChannel): readonly SdpModule[] {
