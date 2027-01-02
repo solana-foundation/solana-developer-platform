@@ -771,3 +771,43 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     });
   });
 });
+
+describe("KaminoVaultDirectClient with one read refused", () => {
+  const vault = { providerReference: VAULT };
+  const quoteVaultDeposit = (kamino: KaminoVaultDirectClient) =>
+    kamino.quoteVaultDeposit(ctx, { ...vault, amount: "1" });
+  const buildVaultDeposit = (kamino: KaminoVaultDirectClient) =>
+    kamino.buildVaultDeposit(ctx, { ...vault, owner: HOLDER_A, amount: "1.5" });
+  const quoteVaultWithdrawal = (kamino: KaminoVaultDirectClient) =>
+    kamino.quoteVaultWithdrawal(ctx, { ...vault, shares: "0.5" });
+  const buildVaultWithdrawal = (kamino: KaminoVaultDirectClient) =>
+    kamino.buildVaultWithdrawal(ctx, { ...vault, owner: HOLDER_A, shares: "0.4" });
+  const readVaultPositions = (kamino: KaminoVaultDirectClient) =>
+    kamino.readVaultPositions(ctx, { owner: HOLDER_A, providerReferences: [VAULT] });
+
+  it.each([
+    { operation: quoteVaultDeposit, read: "getSlot" },
+    { operation: quoteVaultDeposit, read: "getAccountInfo" },
+    { operation: quoteVaultDeposit, read: "getMultipleAccounts" },
+    { operation: buildVaultDeposit, read: "getAccountInfo" },
+    { operation: buildVaultDeposit, read: "getMultipleAccounts" },
+    { operation: quoteVaultWithdrawal, read: "getSlot" },
+    { operation: quoteVaultWithdrawal, read: "getAccountInfo" },
+    { operation: quoteVaultWithdrawal, read: "getMultipleAccounts" },
+    { operation: buildVaultWithdrawal, read: "getSlot" },
+    { operation: buildVaultWithdrawal, read: "getAccountInfo" },
+    { operation: buildVaultWithdrawal, read: "getMultipleAccounts" },
+    { operation: buildVaultWithdrawal, read: "getTokenAccountsByOwner" },
+    { operation: readVaultPositions, read: "getSlot" },
+    { operation: readVaultPositions, read: "getMultipleAccounts" },
+    { operation: readVaultPositions, read: "getTokenAccountsByOwner" },
+  ])("$operation.name is unreadable without $read, and keeps why", async ({ operation, read }) => {
+    const sent = chain({ fail: ({ method }) => method === read });
+
+    await expect(operation(client(runtime().rpcUrl))).rejects.toMatchObject({
+      code: "VAULT_UNREADABLE",
+      cause: expect.any(Error),
+    });
+    expect(sent.map((request) => request.method)).toContain(read);
+  });
+});

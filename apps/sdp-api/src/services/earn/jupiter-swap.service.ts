@@ -56,13 +56,16 @@ import type { VaultDeadline } from "./vault-deadline";
  * ── Credentials ─────────────────────────────────────────────────────────────
  * `JUPITER_SWAP_API_KEY` (Portal key, `x-api-key` header), with
  * `JUPITER_SWAP_API_URL` defaulting to the keyed production base. Fail-closed
- * like every provider credential: no key, no network call, a 503 that names
- * the configuration gap. NEVER log or echo the key.
+ * like every provider credential: no key, no network call, a 503 that says swaps
+ * aren't available, and the missing variable in the log. NEVER log or echo the key.
  */
 
 const DEFAULT_JUPITER_SWAP_API_URL = "https://api.jup.ag/swap/v2";
 
 const REQUEST_TIMEOUT_MS = 10_000;
+
+/** What the caller reads when Jupiter can't build a swap. The log says what happened. */
+const SWAP_SERVICE_UNAVAILABLE = "The swap service is temporarily unavailable. Try again shortly.";
 
 /**
  * Account headroom asked of Jupiter's router, below its 64 default: the swap
@@ -273,9 +276,8 @@ interface ExpectedSwapAccounts {
 function resolveJupiterSwapConfig(env: Env): { url: string; apiKey: string } {
   const apiKey = env.JUPITER_SWAP_API_KEY?.trim();
   if (!apiKey) {
-    throw providerNotConfigured(
-      "Earn swaps are not configured: JUPITER_SWAP_API_KEY is not set for this deployment"
-    );
+    getLogger().warn("jupiter swap: JUPITER_SWAP_API_KEY is not set for this deployment");
+    throw providerNotConfigured("Swaps aren't available in this environment.");
   }
   return {
     url: (env.JUPITER_SWAP_API_URL?.trim() || DEFAULT_JUPITER_SWAP_API_URL).replace(/\/+$/, ""),
@@ -809,12 +811,19 @@ export async function fetchJupiterSwapLeg(
   if (request.sponsored) query.set("dexes", JUPITER_SWAP_SPONSORED_DEXES);
   if (request.maxBytes !== undefined) query.set("maxBytes", String(request.maxBytes));
 
-  const response = await deadline.run("Building the Jupiter swap leg", () =>
-    fetch(`${url}/build?${query.toString()}`, {
-      headers: { "x-api-key": apiKey, accept: "application/json" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
-  );
+  let response: Response;
+  try {
+    response = await deadline.run("Building the Jupiter swap leg", () =>
+      fetch(`${url}/build?${query.toString()}`, {
+        headers: { "x-api-key": apiKey, accept: "application/json" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    );
+  } catch (cause) {
+    // `/build` only returns instructions, so nothing happened that a retry could repeat.
+    getLogger().error({ error: cause, action: "route" }, "jupiter swap request failed upstream");
+    throw new SdpEarnError("PROVIDER_UNAVAILABLE", SWAP_SERVICE_UNAVAILABLE, undefined, { cause });
+  }
 
   await requireJupiterBuildResponse(response);
 
@@ -987,9 +996,7 @@ async function requireJupiterBuildResponse(response: Response): Promise<void> {
     { status: response.status, action: "route" },
     "jupiter swap request failed upstream"
   );
-  throw providerUnavailable("The swap service is temporarily unavailable. Try again shortly.", {
-    status: response.status,
-  });
+  throw providerUnavailable(SWAP_SERVICE_UNAVAILABLE, { status: response.status });
 }
 
 const jupiterErrorBody = z.object({ error: z.string().trim().min(1) });

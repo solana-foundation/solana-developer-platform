@@ -91,13 +91,7 @@ import {
   parRedemptionSource,
   parseParLifecycleEvents,
 } from "./redemption";
-import {
-  decodeRpcAccount,
-  decodeRpcAccounts,
-  getAccount,
-  getMultipleAccounts,
-  getMultipleAccountWires,
-} from "./rpc";
+import { getAccount, getMultipleAccounts } from "./rpc";
 import {
   assertExistingOwnerTokenUsable,
   assertOwnerTokenUsable,
@@ -232,10 +226,7 @@ export class HastraVaultDirectClient
           );
         }
 
-        const [userUsdcAccount, userWyldsAccount, userPrimeAccount] = decodeRpcAccounts(
-          extra,
-          ownerAccounts
-        );
+        const [userUsdcAccount, userWyldsAccount, userPrimeAccount] = extra;
         assertOwnerTokenUsable(
           userUsdcAccount ?? null,
           "Owner USDC token account",
@@ -386,10 +377,7 @@ export class HastraVaultDirectClient
         const short = stakeVaultShortIssue(state, wyldsAtoms);
         if (short) throw new SdpHastraError("WITHDRAW_REFUSED", short.message);
 
-        const [userWyldsAccount, userPrimeAccount, userUsdcAccount] = decodeRpcAccounts(
-          extra,
-          ownerAccounts
-        );
+        const [userWyldsAccount, userPrimeAccount, userUsdcAccount] = extra;
         assertOwnerTokenUsable(
           userPrimeAccount ?? null,
           "Owner PRIME token account",
@@ -413,7 +401,7 @@ export class HastraVaultDirectClient
           "WITHDRAW_REFUSED"
         );
         const legacyTicket = await decodeLegacyTicket(
-          decodeRpcAccount(extra[ownerAccounts.length] ?? null, ticket),
+          extra[ownerAccounts.length] ?? null,
           config,
           owner
         );
@@ -756,10 +744,7 @@ export class HastraVaultDirectClient
         if (short) throw new SdpHastraError("REDEMPTION_REFUSED", short.message);
 
         const { request, prefund } = await admitParRequest({ runtime, config, owner, sponsor });
-        const [userWyldsAccount, userPrimeAccount, userUsdcAccount] = decodeRpcAccounts(
-          extra,
-          ownerAccounts
-        );
+        const [userWyldsAccount, userPrimeAccount, userUsdcAccount] = extra;
         if (source.kind === "shares") {
           assertOwnerTokenUsable(
             userPrimeAccount ?? null,
@@ -797,7 +782,7 @@ export class HastraVaultDirectClient
         let conversion: EarnVaultInstruction[] = [];
         if (source.kind === "shares") {
           const legacyTicket = await decodeLegacyTicket(
-            decodeRpcAccount(extra[ownerAccounts.length] ?? null, ticket),
+            extra[ownerAccounts.length] ?? null,
             config,
             owner
           );
@@ -895,14 +880,14 @@ export class HastraVaultDirectClient
         // The owner's wYLDS rides the request read; both were REQUEST_UNREADABLE reads.
         const [stateRead, requestRead] = await Promise.allSettled([
           loadHastraState(runtime, config, addresses),
-          getMultipleAccountWires(runtime, [request, userWylds], "REQUEST_UNREADABLE"),
+          getMultipleAccounts(runtime, [request, userWylds], "REQUEST_UNREADABLE"),
         ]);
-        // The identity request went first, so a full outage stays PROGRAM_MISMATCH.
+        // The identity request went first, so a full outage stays VAULT_UNREADABLE.
         if (stateRead.status === "rejected") throw stateRead.reason;
         if (requestRead.status === "rejected") throw requestRead.reason;
         const state = stateRead.value;
-        const [requestWire, userWyldsWire] = requestRead.value;
-        const account = openRequestAccount(decodeRpcAccount(requestWire ?? null, request));
+        const [requestAccount, userWyldsAccount] = requestRead.value;
+        const account = openRequestAccount(requestAccount ?? null);
         if (!account) {
           throw new SdpHastraError(
             "WITHDRAWAL_REQUEST_NOT_FOUND",
@@ -917,7 +902,7 @@ export class HastraVaultDirectClient
           );
         }
         assertExistingOwnerTokenUsable(
-          decodeRpcAccount(userWyldsWire ?? null, userWylds),
+          userWyldsAccount ?? null,
           "Owner wYLDS token account",
           config.deployment.wYldsMint,
           owner,

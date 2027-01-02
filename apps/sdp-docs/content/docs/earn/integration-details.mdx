@@ -235,6 +235,17 @@ SDP rechecks the credential, `earn.execute`, project membership and wallet
 access before each new signing or broadcast step. Without access it takes no
 new steps, so keep tracking anything that may already have been sent.
 
+### Outages
+
+If Solana RPC, the provider or the swap service is down, preparing, refreshing
+or cancelling returns one of these. SDP hasn't signed or sent anything.
+
+| Error | What to do |
+| --- | --- |
+| `503 RPC_UNAVAILABLE` | Wait for `Retry-After`, then retry with the same key and body. |
+| `503 PROVIDER_UNAVAILABLE`, `502 SOLANA_RPC_ERROR` | Retry with the same key and body, waiting longer each time. |
+| `503 PROVIDER_NOT_CONFIGURED` | Not an outage. SDP isn't set up for this provider or swap, so contact support with `meta.requestId`. |
+
 ### Transaction expiry
 
 SDP can accept a signed transaction after its blockhash expires because

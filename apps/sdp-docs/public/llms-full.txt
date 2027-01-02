@@ -812,7 +812,8 @@ or `5xx` can follow a committed change. Check the endpoint's
 | `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | This key is blocked until expiry. Confirm the original didn't run before starting a new request. |
 | `503 RPC_UNAVAILABLE` | For `details.reason` of `upstream_unavailable`, wait for `Retry-After`. Report `not_configured` or `cluster_mismatch` with `meta.requestId`. |
 | `503 SERVICE_UNAVAILABLE` | A transient outage can include `Retry-After`. When present, wait at least that many seconds before retrying. |
-| `503 PROVIDER_NOT_CONFIGURED` | Check provider setup for the project's environment. Include `meta.requestId` when reporting the error. |
+| `503 PROVIDER_UNAVAILABLE` | A provider is down or gave no usable answer. Retry later, following the endpoint's [retry rules](/docs/developing-with-sdp/idempotency). |
+| `503 PROVIDER_NOT_CONFIGURED` | A retry won't help. Check provider setup for the project's environment. Include `meta.requestId` when reporting the error. |
 | Other `5xx` | For money movements, keep the same key and body. A replay can return the original error. Check the current state before starting another operation. |
 
 ---
@@ -1472,7 +1473,8 @@ Give each `POST` its own `Idempotency-Key`. Reuse it only when
 Success responses include `data` and `meta.requestId`. For errors, check
 `error.code` and `error.message`. When present, `error.details` explains
 [preparation errors](#preparation-errors) and
-[operation conflicts](/docs/earn/integration-details#refresh-and-cancel).
+[operation conflicts](/docs/earn/integration-details#refresh-and-cancel). For a
+`502` or `503`, see [outages](/docs/earn/integration-details#outages).
 
 ## Preparation errors
 
@@ -2066,7 +2068,7 @@ If `walletId` names a wallet you can't access or one that doesn't exist,
 SDP returns `404`. To include recent movements, pass up to 100
 comma-separated `earn.movement` IDs in
 `afterMovementIds`. A missing movement or one outside the selected scope
-returns `404`. If SDP can't verify confirmation, it returns `503`.
+returns `404`. If SDP can't verify confirmation, it returns `502` or `503`.
 
 Holdings sort by `createdAt` (UTC), newest first, then by descending position
 ID. Closed holdings drop off the list. Set `limit` to 1–100 (default 20) and
@@ -2384,9 +2386,9 @@ request expires, and you [cancel it](#cancel-a-pending-withdrawal) to get the
 shares back.
 
 SDP skips routes that can't pay. If none can, `400 BAD_REQUEST` lists why. If
-SDP can't check the preferred route you get `503 PROVIDER_UNAVAILABLE`, so
-retry with the same key and body. For `transaction_too_large`, retry without
-`feePayer` if you set one.
+SDP can't check the preferred route you get a `502` or `503`, so
+[retry with the same key and body](/docs/earn/integration-details#outages).
+For `transaction_too_large`, retry without `feePayer` if you set one.
 
 The owner and any `feePayer` must be wallets that can sign, or you get the
 [field error](/docs/earn/integration-details#field-errors)
@@ -2996,6 +2998,17 @@ and check its [failure code](#failure-codes) first.
 SDP rechecks the credential, `earn.execute`, project membership and wallet
 access before each new signing or broadcast step. Without access it takes no
 new steps, so keep tracking anything that may already have been sent.
+
+### Outages
+
+If Solana RPC, the provider or the swap service is down, preparing, refreshing
+or cancelling returns one of these. SDP hasn't signed or sent anything.
+
+| Error | What to do |
+| --- | --- |
+| `503 RPC_UNAVAILABLE` | Wait for `Retry-After`, then retry with the same key and body. |
+| `503 PROVIDER_UNAVAILABLE`, `502 SOLANA_RPC_ERROR` | Retry with the same key and body, waiting longer each time. |
+| `503 PROVIDER_NOT_CONFIGURED` | Not an outage. SDP isn't set up for this provider or swap, so contact support with `meta.requestId`. |
 
 ### Transaction expiry
 
@@ -38140,7 +38153,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Same fields as `401`.
 
-- **`503`** Service Unavailable
+- **`502`** SDP couldn't read from Solana. Retry the same request.
+
+  Same fields as `401`.
+
+- **`503`** SDP couldn't confirm an `afterMovementIds` entry. Retry later.
 
   Same fields as `401`.
 
@@ -38529,6 +38546,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
   Same fields as `401`.
 
 - **`500`** Internal Server Error
+
+  Same fields as `401`.
+
+- **`502`** SDP couldn't read from Solana. Retry the same request.
 
   Same fields as `401`.
 
@@ -39324,7 +39345,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`503`** SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.
+- **`502`** SDP couldn't read from Solana. Retry the same request.
+
+  Same fields as `401`.
+
+- **`503`** The provider or Solana RPC is unavailable, or SDP couldn't verify eligibility, limits or a swap route. Retry with the same key and body, unless `error.code` is `PROVIDER_NOT_CONFIGURED`.
 
   Same fields as `401`.
 
@@ -39334,7 +39359,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `200`, `202`, `404`, `500`, `501`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -40328,7 +40353,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`503`** SDP couldn't verify a withdrawal route. Retry with the same key and body.
+- **`502`** SDP couldn't read from Solana. Retry the same request.
+
+  Same fields as `401`.
+
+- **`503`** The provider or Solana RPC is unavailable, or SDP couldn't verify a withdrawal route. Retry with the same key and body, unless `error.code` is `PROVIDER_NOT_CONFIGURED`.
 
   Same fields as `401`.
 
@@ -40338,7 +40367,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `200`, `202`, `404`, `500`, `501`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -43713,7 +43742,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       Request identifier for tracing.
 
-- **`503`** SDP couldn't verify eligibility or prepare the new terms.
+- **`502`** SDP couldn't read from Solana. Retry the same request.
+
+  Same fields as `401`.
+
+- **`503`** The provider or Solana RPC is unavailable, or SDP couldn't verify eligibility. Retry with the same key and body, unless `error.code` is `PROVIDER_NOT_CONFIGURED`.
 
   Same fields as `401`.
 
@@ -43723,7 +43756,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `202`, `404`, `500`, `501`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 
@@ -44542,7 +44575,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       Request identifier for tracing.
 
-- **`503`** Service Unavailable
+- **`502`** SDP couldn't read from Solana. Retry the same request.
+
+  Same fields as `401`.
+
+- **`503`** The provider or Solana RPC is unavailable. Retry with the same key and body, unless `error.code` is `PROVIDER_NOT_CONFIGURED`.
 
   Same fields as `401`.
 
@@ -44552,7 +44589,7 @@ See [rate limit headers](/docs/reference/conventions/rate-limits#reading-the-hea
 
 - **`Idempotent-Replayed`** · `boolean` · always `true`
 
-  May appear on `200`, `202`, `404`, `500`, `501`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
+  May appear on `200`, `202`, `404`, `500`, `501`, `502`, `503`. Present only when SDP answers a retry with the same `Idempotency-Key` from a saved response or the original record. A saved error can replay too. A key mismatch never replays.
 
 - **`Retry-After`** · `integer` · min 1
 

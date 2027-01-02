@@ -18,6 +18,7 @@ import {
   signatureStatusesReply,
   signatureStatusesReplyAt,
 } from "@/test/helpers/cluster-rpc";
+import { fetchFailedError } from "@/test/helpers/rpc-errors";
 import { createOperationObservationRpc } from "./operation-observation-rpc";
 
 const scope: OperationScope = {
@@ -134,6 +135,18 @@ describe("scoped operation observations", () => {
       );
       expect(requestsFor("getBlockHeight")).toHaveLength(3);
       expect(clients).toHaveBeenCalledTimes(2);
+    }));
+
+  it("answers a dropped height read as unavailable RPC, not SDP's own failure", async () =>
+    scoped(async () => {
+      rpc.respond("getBlockHeight", () => {
+        throw fetchFailedError();
+      });
+      await expect(createOperationObservationRpc().confirmedHeight(scope)).rejects.toMatchObject({
+        code: "RPC_UNAVAILABLE",
+        statusCode: 503,
+        reason: "upstream_unavailable",
+      });
     }));
 
   it("does not cache missing signatures or failed status reads", async () =>

@@ -32,7 +32,8 @@ Give each `POST` its own `Idempotency-Key`. Reuse it only when
 Success responses include `data` and `meta.requestId`. For errors, check
 `error.code` and `error.message`. When present, `error.details` explains
 [preparation errors](#preparation-errors) and
-[operation conflicts](/docs/earn/integration-details#refresh-and-cancel).
+[operation conflicts](/docs/earn/integration-details#refresh-and-cancel). For a
+`502` or `503`, see [outages](/docs/earn/integration-details#outages).
 
 ## Preparation errors
 

@@ -54,6 +54,9 @@ const SHARE_MINT = "AVfVedaQueueShare111111111111111111111111111";
 const REQUEST_ADDRESS = "QueueRequestAddress11111111111111111111";
 const PAR_REQUEST_ADDRESS = "11111111111111111111111111111111";
 const INTERMEDIATE_MINT = "BVfHastraWylds1111111111111111111111111111";
+/** What a landed `AccountNotFound` is recorded as. */
+const FEE_PAYER_HAS_NO_SOL =
+  "the fee payer holds no SOL, so it cannot pay the network fee. It needs SOL before this can be retried.";
 
 function request(
   overrides: Partial<EarnVaultWithdrawalRequestRow> = {}
@@ -190,9 +193,11 @@ function signedRequestInput(
   };
 }
 
+type ChainError = string | { InstructionError: [number, { Custom: number }] };
+
 function historicalTransaction(
   blockTime = 1_700_000_000,
-  err: string | null = null,
+  err: ChainError | null = null,
   signature = action().signature
 ) {
   return {
@@ -1138,7 +1143,9 @@ describe("queued withdrawal reconciliation", () => {
         expect.objectContaining({
           actionId: "earn_vault_withdrawal_action_test",
           failureCode: code,
-          ...(receipt ? { failureReason: "AccountNotFound" } : { nonce: "7", quotedAssets: "9.9" }),
+          ...(receipt
+            ? { failureReason: FEE_PAYER_HAS_NO_SOL }
+            : { nonce: "7", quotedAssets: "9.9" }),
         })
       );
       expect(ledger.advanceAction).not.toHaveBeenCalled();
@@ -1479,7 +1486,8 @@ describe("queued withdrawal reconciliation", () => {
 
   it("handles a finalized rejection with one atomic action/request transition", async () => {
     const ledger = fakeLedger(request());
-    const { transaction, ...receipt } = historicalTransaction(1_700_000_000, "AccountNotFound");
+    const err: ChainError = { InstructionError: [2, { Custom: 6001 }] };
+    const { transaction, ...receipt } = historicalTransaction(1_700_000_000, err);
     clusterRpc.answer("getTransaction", {
       ...receipt,
       transaction: { ...transaction, message: { ...transaction.message, accountKeys: [OWNER] } },
@@ -1493,7 +1501,7 @@ describe("queued withdrawal reconciliation", () => {
           {
             slot: 123n,
             confirmations: null,
-            err: "AccountNotFound",
+            err,
             confirmationStatus: "finalized",
           },
           { rpc: createClusterRpc({ corroborateFinalizedReceipts: true }), currentHeight: 2n }
@@ -1504,7 +1512,8 @@ describe("queued withdrawal reconciliation", () => {
       actionId: "earn_vault_withdrawal_action_test",
       organizationId: "org_test",
       failureCode: "TRANSACTION_FAILED",
-      failureReason: "AccountNotFound",
+      failureReason:
+        "instruction at index 2 was rejected: the program rejected it with error code 6001",
     });
     expect(ledger.advanceAction).not.toHaveBeenCalled();
     expect(ledger.advanceRequest).not.toHaveBeenCalled();
@@ -1694,7 +1703,7 @@ describe("queued withdrawal reconciliation", () => {
     {
       receipt: historicalTransaction(1_700_000_000, "AccountNotFound"),
       code: "TRANSACTION_FAILED",
-      reason: "AccountNotFound",
+      reason: FEE_PAYER_HAS_NO_SOL,
     },
   ])(
     "classifies an unknown par cancellation as $code when its PDA remains live",

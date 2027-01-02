@@ -2,6 +2,7 @@ import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcTimeoutError, RpcUnavailableError, SdpRpcError } from "@sdp/rpc/errors";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
+import { fetchFailedError } from "@/test/helpers/rpc-errors";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
 
 class TestProviderError extends Error {
@@ -134,6 +135,8 @@ describe("rethrowVaultProviderFailure", () => {
   it("preserves unknown failures for the global error boundary", () => {
     const cause = new TestProviderError("NEW_PROVIDER_FAILURE", "unexpected provider failure");
     expect(() => rethrowVaultProviderFailure(cause)).toThrow(cause);
+    const bug = new TypeError("Cannot read properties of undefined (reading 'amount')");
+    expect(() => rethrowVaultProviderFailure(bug)).toThrow(bug);
   });
 
   it.each([
@@ -141,6 +144,8 @@ describe("rethrowVaultProviderFailure", () => {
       cluster: "devnet",
     }),
     new RpcTimeoutError(100),
+    fetchFailedError(),
+    new DOMException("The operation was aborted due to timeout", "TimeoutError"),
   ])("maps a raw $name to a sanitized retryable 503", (error) => {
     expect(() => rethrowVaultProviderFailure(error)).toThrow(
       expect.objectContaining({

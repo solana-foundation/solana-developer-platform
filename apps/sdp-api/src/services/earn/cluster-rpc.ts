@@ -1,9 +1,10 @@
 import { providerNotConfigured, type SdpEarnError } from "@sdp/earn/errors";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 // biome-ignore-start lint/style/noRestrictedImports: Earn's provider packages take endpoint URLs until they take clients (HOO-1881)
-import { earnClusterEndpointUrls, proveEarnClusterEndpoint } from "@sdp/rpc/factory";
+import { earnClusterEndpointUrls, isKeyRefusal, proveEarnClusterEndpoint } from "@sdp/rpc/factory";
 // biome-ignore-end lint/style/noRestrictedImports: the URL helpers' one importer ends here
 import { GENESIS_HASH_BY_CLUSTER, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import { getLogger } from "@/runtime/logger";
 
 /**
  * Earn's endpoint URLs for its provider packages. Every other Earn read and send goes through
@@ -33,14 +34,20 @@ function clusterEnvSuffix(cluster: SolanaCluster): string {
   return cluster === "devnet" ? "DEVNET" : "MAINNET";
 }
 
+/** The refusal for a wrong setup. A caller can't fix it, so only the log says what to change. */
+function endpointNotConfigured(problem: string, options?: ErrorOptions): SdpEarnError {
+  getLogger().error(`earn rpc: ${problem}`);
+  return providerNotConfigured("Solana RPC is not available for this environment.", options);
+}
+
 /**
  * The refusal for a provider operation on a cluster whose managed pool has no endpoint.
  *
  * @param cluster - The cluster the operation runs on.
- * @returns A `PROVIDER_NOT_CONFIGURED` error naming the pool keys to set.
+ * @returns A `PROVIDER_NOT_CONFIGURED` error; the log names the pool keys to set.
  */
 export function earnPoolNotConfigured(cluster: SolanaCluster): SdpEarnError {
-  return providerNotConfigured(
+  return endpointNotConfigured(
     `No Solana RPC endpoint is configured for ${cluster}. Configure its managed pool ` +
       `(SOLANA_RPC_<PROVIDER>_${clusterEnvSuffix(cluster)}_API_KEY_URL).`
   );
@@ -55,29 +62,35 @@ export function earnPoolNotConfigured(cluster: SolanaCluster): SdpEarnError {
  * position read. The proof shares the managed pool's genesis cache, so an endpoint the pool proved
  * in the last 30 s costs no probe here.
  *
+ * A failed probe keeps its error as the cause, so the provider failover can tell a transient one
+ * and try the next endpoint; a cluster mismatch carries none and stops it.
+ *
  * @param cluster - The cluster the endpoint must serve.
  * @param rpcUrl - One of `earnProviderEndpointUrls(cluster)`.
- * @throws SdpEarnError `PROVIDER_NOT_CONFIGURED` when the probe fails or the endpoint serves
- * another cluster. A failed probe keeps its error as the cause, so the provider failover can
- * tell a transient one (node unhealthy, timeout) and try the next endpoint; a cluster mismatch
- * carries none and stops it.
+ * @throws SdpEarnError `PROVIDER_NOT_CONFIGURED` when the setup is wrong: the endpoint serves another
+ * cluster, is not in the pool, or refuses SDP's key.
+ * @throws RpcUnavailableError `upstream_unavailable` when the probe failed any other way, which says
+ * nothing about the setup.
  */
 export async function assertClusterEndpoint(cluster: SolanaCluster, rpcUrl: string): Promise<void> {
   try {
     await proveEarnClusterEndpoint(cluster, rpcUrl);
   } catch (cause) {
     if (cause instanceof RpcUnavailableError && cause.reason === "cluster_mismatch") {
-      throw providerNotConfigured(
+      throw endpointNotConfigured(
         `The RPC endpoint configured for ${cluster} reports genesis ` +
           `${String(cause.details?.genesisHash)}, not ${GENESIS_HASH_BY_CLUSTER[cluster]}. ` +
           "Building against it would address the wrong chain, so SDP refuses. Point " +
           `SOLANA_RPC_<PROVIDER>_${clusterEnvSuffix(cluster)}_API_KEY_URL at a ${cluster} endpoint.`
       );
     }
-    throw providerNotConfigured(
-      `Could not verify that the configured ${cluster} RPC endpoint serves ${cluster}: ` +
-        `${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause }
-    );
+    const unverified = `Could not verify that the configured ${cluster} RPC endpoint serves ${cluster}`;
+    if (cause instanceof RpcUnavailableError || isKeyRefusal(cause)) {
+      throw endpointNotConfigured(
+        `${unverified}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause }
+      );
+    }
+    throw new RpcUnavailableError("upstream_unavailable", unverified, { cluster }, { cause });
   }
 }

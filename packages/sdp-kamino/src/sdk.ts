@@ -734,7 +734,10 @@ export async function buildKaminoWithdrawPlan(
         { mint: assetIdentity.shareMint },
         { encoding: "jsonParsed" }
       )
-      .send(),
+      .send()
+      .catch((cause: unknown) => {
+        throw vaultUnreadable(input.vault, runtime.cluster, cause);
+      }),
     readAccountBatch(rpc, [
       ...vaultReserves(client, state),
       globalConfigAddress,

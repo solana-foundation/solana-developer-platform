@@ -55,6 +55,7 @@ import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
 } from "@/services/earn/vault-recovery-observation";
+import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
 import { custodyRecoverySignatures, legacyCustodySignatures } from "./async-custody-observation";
 
@@ -575,7 +576,7 @@ export async function reconcileAction(
     if (!receipt?.meta || receipt.meta.err === undefined) return "unchanged";
     await recordActionFee(env, actionRow, receipt);
     if (receipt.meta.err !== null) {
-      await failAction(ledger, actionRow, describeError(receipt.meta.err));
+      await failAction(ledger, actionRow, receipt.meta.err);
       return "failed";
     }
     await ledger.advanceAction({
@@ -880,7 +881,7 @@ async function recoverFinalizedReceipt(
   }
   await recordActionFee(env, actionRow, transaction);
   if (transaction.meta.err !== null) {
-    await failAction(ledger, actionRow, describeError(transaction.meta.err));
+    await failAction(ledger, actionRow, transaction.meta.err);
     return "failed";
   }
   await projectFinalizedAction(env, ledger, actionRow, rpc, transaction);
@@ -929,16 +930,22 @@ async function recoverAbsentCreation(
   return recovered === null ? "unchanged" : "failed";
 }
 
+/** Record a transaction that landed and failed. `cause` is the chain's own `TransactionError`. */
 async function failAction(
   ledger: QueueLedger,
   actionRow: EarnVaultWithdrawalRequestActionRow,
-  reason: string
+  cause: unknown
 ): Promise<void> {
+  const verdict = describeVaultSimulationError(cause);
+  getLogger().warn(
+    { actionId: actionRow.id, signature: actionRow.signature, raw: verdict.raw },
+    "earn queued withdrawal action failed on chain"
+  );
   await ledger.failActionAndRecoverRequest({
     actionId: actionRow.id,
     organizationId: actionRow.organization_id,
     failureCode: "TRANSACTION_FAILED",
-    failureReason: reason,
+    failureReason: verdict.message,
   });
 }
 

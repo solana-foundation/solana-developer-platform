@@ -1,3 +1,4 @@
+import { RpcTimeoutError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
@@ -7,6 +8,7 @@ import { getDb } from "@/db/client";
 import * as movementsRepository from "@/db/repositories/earn-movements.repository";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
+import { fetchFailedError } from "@/test/helpers/rpc-errors";
 import {
   FINALIZED_SIGNATURE_STATUS_TTL_MS,
   resetFinalizedSignatureStatuses,
@@ -273,8 +275,12 @@ describe("finalized signature statuses are read once", () => {
 
   it("never remembers a failed read or a status the checks refuse", async () => {
     const single = { ...input, movementIds: ["one"] };
-    mocks.statuses.mockRejectedValueOnce(new Error("RPC request timed out after 3000ms"));
+    mocks.statuses.mockRejectedValueOnce(new RpcTimeoutError(3_000));
     await expect(resolveInScope(single, "sandbox")).rejects.toThrow("timed out");
+    mocks.statuses.mockRejectedValueOnce(fetchFailedError());
+    await expect(resolveInScope(single, "sandbox")).rejects.toMatchObject({
+      reason: "upstream_unavailable",
+    });
 
     chain.set("sig-one", { ...finalized(100n), err: { InstructionError: [0, "Custom"] } });
     for (let poll = 0; poll < 2; poll += 1) {
@@ -283,7 +289,7 @@ describe("finalized signature statuses are read once", () => {
       });
     }
 
-    expect(mocks.statuses).toHaveBeenCalledTimes(3);
+    expect(mocks.statuses).toHaveBeenCalledTimes(4);
   });
 
   it("reads a finalized status again after its window, and on another cluster", async () => {

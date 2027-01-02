@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
+import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
@@ -1018,6 +1019,15 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     });
   });
 
+  /** A swap whose price moved, as Mainnet simulates it: Jupiter logs 6001 as a bare number. */
+  const movedPrice = {
+    ok: false,
+    fault: "caller",
+    error: "instruction at index 2 was rejected: the program rejected it with error code 6001",
+    raw: '{"InstructionError":["2",{"Custom":"6001"}]}',
+  };
+  const jupiterFailed = `Program ${JUPITER_AGGREGATOR_PROGRAM_ID} failed: custom program error: 0x1771`;
+
   it.each([1, 2])(
     "returns an actionable swap slippage refusal at simulation %s",
     async (simulationNumber) => {
@@ -1027,10 +1037,14 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         simulateVaultPlan.mockImplementationOnce(async ({ plan }) => simulatedPlan(plan, 400_000n));
       }
       simulateVaultPlan.mockResolvedValueOnce({
-        ok: false,
-        fault: "caller",
-        error: "custom program error: 0x1771",
-        logs: ["Program log: AnchorError. Error Code: SlippageToleranceExceeded."],
+        ...movedPrice,
+        logs: [
+          `Program ${JUPITER_AGGREGATOR_PROGRAM_ID} invoke [2]`,
+          `Program ${JUPITER_AGGREGATOR_PROGRAM_ID} consumed 91 of 1316461 compute units`,
+          `Program ${JUPITER_AGGREGATOR_PROGRAM_ID} success`,
+          `Program ${JUPITER_AGGREGATOR_PROGRAM_ID} consumed 79528 of 1395512 compute units`,
+          jupiterFailed,
+        ],
       });
 
       await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
@@ -1047,6 +1061,25 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       expect(await countRows("earn_wallet_transactions")).toBe(0);
     }
   );
+
+  it("doesn't call an exchange's own error 6001 a moved price", async () => {
+    fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+    buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+    // The runtime repeats the exchange's code for Jupiter, which called it.
+    simulateVaultPlan.mockResolvedValueOnce({
+      ...movedPrice,
+      logs: [
+        "Program whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc failed: custom program error: 0x1771",
+        jupiterFailed,
+      ],
+    });
+
+    await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
+      statusCode: 400,
+      details: { simulation: movedPrice.raw },
+      message: `Swap-funded deposit simulation failed: ${movedPrice.error}. No funds were swapped or deposited.`,
+    });
+  });
 
   it("prepends the swap, sizes the deposit to the floor, and pins a probed CU limit", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());

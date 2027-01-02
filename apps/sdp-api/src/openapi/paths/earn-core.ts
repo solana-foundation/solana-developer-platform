@@ -31,6 +31,7 @@ import {
   earnDepositConflictResponse,
   earnErrorResponses,
   earnPreparationExamples,
+  outageRetry,
   preparationRefusals,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
@@ -66,12 +67,14 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     },
   });
   const positionErrors = earnErrorResponses(
-    [400, 401, 403, 404, 429, 500, 503],
+    [400, 401, 403, 404, 429, 500, 502, 503],
     "ownerAddress",
     EARN_QUOTAS.positions
   );
   positionErrors[404].description =
     "The custody wallet is missing or inaccessible, or an `afterMovementIds` entry doesn't match the selected scope.";
+  positionErrors[503].description =
+    "SDP couldn't confirm an `afterMovementIds` entry. Retry later.";
   registry.registerPath({
     ...common,
     method: "get",
@@ -93,7 +96,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     },
   });
   const positionDetailErrors = earnErrorResponses(
-    [400, 401, 403, 404, 429, 500, 503],
+    [400, 401, 403, 404, 429, 500, 502, 503],
     "positionId",
     EARN_QUOTAS.positions
   );
@@ -128,7 +131,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
     const errors = earnErrorResponses(
-      [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 503],
+      [400, 401, 403, 404, 409, 413, 422, 429, 500, 501, 502, 503],
       "amount.value",
       direction === "deposit" ? EARN_QUOTAS.deposit : undefined
     );
@@ -140,12 +143,14 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         description: `${earnDepositConflictResponse.description} If the wallet already has a different \`externalId\`, omit it or repeat the original one. For \`PARTNER_DEPOSIT_LIMIT\` in \`error.code\` (API keys, \`source.ownerAddress\`), wait for [project capacity](/docs/earn/deposits#project-limits), then retry with the same key and body. For \`VAULT_EXPOSURE_CAP\` in \`error.code\`, deposit less or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
       };
       errors[503].description =
-        "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
+        "The provider or Solana RPC is unavailable, or SDP couldn't verify eligibility, limits or a swap route." +
+        outageRetry;
     } else {
       errors[409].description =
         "Usually an earlier withdrawal request from this wallet is still being prepared, pending or closing. Submit it or wait for it to finish, then retry. For other conflicts, follow `error.message`.";
       errors[503].description =
-        "SDP couldn't verify a withdrawal route. Retry with the same key and body.";
+        "The provider or Solana RPC is unavailable, or SDP couldn't verify a withdrawal route." +
+        outageRetry;
     }
     registry.registerPath({
       ...common,

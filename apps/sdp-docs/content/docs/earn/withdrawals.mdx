@@ -156,9 +156,9 @@ request expires, and you [cancel it](#cancel-a-pending-withdrawal) to get the
 shares back.
 
 SDP skips routes that can't pay. If none can, `400 BAD_REQUEST` lists why. If
-SDP can't check the preferred route you get `503 PROVIDER_UNAVAILABLE`, so
-retry with the same key and body. For `transaction_too_large`, retry without
-`feePayer` if you set one.
+SDP can't check the preferred route you get a `502` or `503`, so
+[retry with the same key and body](/docs/earn/integration-details#outages).
+For `transaction_too_large`, retry without `feePayer` if you set one.
 
 The owner and any `feePayer` must be wallets that can sign, or you get the
 [field error](/docs/earn/integration-details#field-errors)

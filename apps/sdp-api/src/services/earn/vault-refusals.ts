@@ -1,7 +1,7 @@
 import { type VaultDepositShortfall, vaultDepositShortfall } from "@sdp/earn/errors";
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
-import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
+import { isTransientRpcError } from "@sdp/rpc/transient";
 import { EARN_PREPARATION_REFUSAL } from "@sdp/types/earn";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
@@ -103,7 +103,8 @@ function isVaultProviderUnavailable(error: unknown): boolean {
     // that did not answer in time is the same retryable outage to the caller.
     error instanceof VaultDeadlineExceededError ||
     error instanceof RpcUnavailableError ||
-    isRpcUpstreamUnavailable(error)
+    // Everything a mapped call fetches is a provider or RPC read, so a bare network error is one too.
+    isTransientRpcError(error)
   );
 }
 

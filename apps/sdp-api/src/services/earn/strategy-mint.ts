@@ -4,6 +4,7 @@ import { address } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { fetchMaybeMint, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { badRequest } from "@/lib/errors";
+import { rethrowRpcReadFailure } from "@/lib/rpc-unavailable";
 
 const facts = new Map<string, { decimals: number; expiresAtMs: number }>();
 const reads = new Map<string, Promise<number>>();
@@ -18,7 +19,9 @@ export async function strategyShareDecimals(mint: string): Promise<number> {
   const pending = reads.get(key);
   if (pending !== undefined) return pending;
   const read = (async () => {
-    const account = await fetchMaybeMint(createClusterRpc(), address(mint));
+    const account = await fetchMaybeMint(createClusterRpc(), address(mint)).catch(
+      rethrowRpcReadFailure
+    );
     if (
       !account.exists ||
       !account.data.isInitialized ||

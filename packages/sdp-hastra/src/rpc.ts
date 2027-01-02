@@ -2,29 +2,41 @@ import { createHash } from "node:crypto";
 import { contextAwareRpcFetch } from "@sdp/rpc/read-context";
 import { markRpcAttemptDeadline } from "@sdp/rpc/telemetry";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
 import { RPC_READ_TIMEOUT_MS } from "./constants";
 import { SdpHastraError, type SdpHastraErrorCode } from "./errors";
 import type { HastraRuntime } from "./types";
 
-export interface RpcAccount {
-  data: Buffer;
-  executable: boolean;
-  owner: string;
-}
+/** A JSON-RPC reply. `result` has its own schema per method. */
+const rpcReplySchema = z.object({ error: z.unknown().optional(), result: z.unknown().optional() });
 
-export interface RpcAccountWire {
-  data?: [string, string] | string;
-  executable?: boolean;
-  owner?: string;
-}
+/** A slot or a lamport amount: a whole number JavaScript holds exactly. */
+export const rpcIntegerSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
+/** An account as a base64 read sends it, its data decoded. */
+const rpcAccountSchema = z.object({
+  data: z
+    .tuple([z.string(), z.literal("base64")])
+    .transform(([encoded]) => Buffer.from(encoded, "base64")),
+  executable: z.boolean(),
+  owner: z.string(),
+});
+
+export type RpcAccount = z.infer<typeof rpcAccountSchema>;
+
+/** One RPC read. A reply that never comes, or isn't what `resultSchema` says, fails with `code`. */
 export async function rpcRequest<T>(
   runtime: HastraRuntime,
   method: string,
   params: unknown[],
+  resultSchema: z.ZodType<T>,
   code: SdpHastraErrorCode,
   description: string
 ): Promise<T> {
+  const unreadable = (cause: unknown) =>
+    new SdpHastraError(code, `The Solana RPC returned an unreadable answer while ${description}.`, {
+      cause,
+    });
   let response: Response;
   try {
     response = await contextAwareRpcFetch(runtime.rpcUrl, {
@@ -42,94 +54,52 @@ export async function rpcRequest<T>(
       `The Solana RPC answered HTTP ${response.status} while ${description}.`
     );
   }
-  const body = (await response.json()) as { result?: T; error?: unknown };
-  if (body.error !== undefined || body.result === undefined) {
+  const reply = rpcReplySchema.safeParse(
+    await response.json().catch((cause: unknown) => {
+      throw unreadable(cause);
+    })
+  );
+  if (!reply.success) throw unreadable(reply.error);
+  if (reply.data.error !== undefined || reply.data.result === undefined) {
     throw new SdpHastraError(code, `The Solana RPC returned an error while ${description}.`);
   }
-  return body.result;
+  const result = resultSchema.safeParse(reply.data.result);
+  if (!result.success) throw unreadable(result.error);
+  return result.data;
 }
 
-export function decodeRpcAccount(value: RpcAccountWire | null, address: string): RpcAccount | null {
-  if (value === null) return null;
-  const encoded = Array.isArray(value.data) ? value.data[0] : value.data;
-  if (
-    typeof encoded !== "string" ||
-    typeof value.owner !== "string" ||
-    typeof value.executable !== "boolean"
-  ) {
-    throw new SdpHastraError(
-      "PROGRAM_MISMATCH",
-      `The Solana RPC returned malformed account data for ${address}.`
-    );
-  }
-  return { data: Buffer.from(encoded, "base64"), executable: value.executable, owner: value.owner };
-}
-
-export function decodeRpcAccounts(
-  values: readonly (RpcAccountWire | null)[],
-  addresses: readonly string[]
-): (RpcAccount | null)[] {
-  return addresses.map((address, index) => decodeRpcAccount(values[index] ?? null, address));
-}
-
-/** `getMultipleAccounts` left undecoded, so each account is decoded where it is checked. */
-export async function getMultipleAccountWires(
-  runtime: HastraRuntime,
-  addresses: readonly string[],
-  code: SdpHastraErrorCode
-): Promise<(RpcAccountWire | null)[]> {
-  const result = await rpcRequest<{ value?: (RpcAccountWire | null)[] }>(
-    runtime,
-    "getMultipleAccounts",
-    [addresses, { encoding: "base64", commitment: "confirmed" }],
-    code,
-    "reading Hastra accounts"
-  );
-  if (!Array.isArray(result.value) || result.value.length !== addresses.length) {
-    throw new SdpHastraError(code, "The Solana RPC returned an incomplete Hastra account set.");
-  }
-  return result.value;
-}
-
+/** The accounts at `addresses`, in that order. Null where an address has none. */
 export async function getMultipleAccounts(
   runtime: HastraRuntime,
   addresses: readonly string[],
-  code: SdpHastraErrorCode = "PROGRAM_MISMATCH"
+  code: SdpHastraErrorCode
 ): Promise<(RpcAccount | null)[]> {
-  return decodeRpcAccounts(await getMultipleAccountWires(runtime, addresses, code), addresses);
+  const { value } = await rpcRequest(
+    runtime,
+    "getMultipleAccounts",
+    [addresses, { encoding: "base64", commitment: "confirmed" }],
+    z.object({ value: z.array(rpcAccountSchema.nullable()).length(addresses.length) }),
+    code,
+    "reading Hastra accounts"
+  );
+  return value;
 }
 
 export async function getAccount(
   runtime: HastraRuntime,
   address: string,
-  code: SdpHastraErrorCode = "PROGRAM_MISMATCH",
+  code: SdpHastraErrorCode,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<RpcAccount | null> {
-  const result = await rpcRequest<{ value?: RpcAccountWire | null }>(
+  const { value } = await rpcRequest(
     runtime,
     "getAccountInfo",
     [address, { encoding: "base64", commitment }],
+    z.object({ value: rpcAccountSchema.nullable() }),
     code,
     `reading account ${address}`
   );
-  if (!("value" in result)) {
-    throw new SdpHastraError(code, `The Solana RPC omitted account ${address}.`);
-  }
-  return decodeRpcAccount(result.value ?? null, address);
-}
-
-export interface RpcSignatureHistoryEntry {
-  signature?: string;
-  slot?: number;
-  err?: unknown;
-}
-
-export interface RpcTransactionLifecycle {
-  meta?: { err?: unknown; logMessages?: string[] | null } | null;
-}
-
-export function nonNegativeSafeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return value;
 }
 
 /**
@@ -181,24 +151,18 @@ export async function rentExemptMinimum(
   }
 }
 
-async function readRentExemptMinimum(
+function readRentExemptMinimum(
   runtime: HastraRuntime,
   bytes: number,
   label: string
 ): Promise<number> {
-  const lamports = await rpcRequest<number>(
+  return rpcRequest(
     runtime,
     // biome-ignore lint/security/noSecrets: public Solana JSON-RPC method name, not a credential.
     "getMinimumBalanceForRentExemption",
     [bytes, { commitment: "confirmed" }],
-    "PROGRAM_MISMATCH",
+    rpcIntegerSchema,
+    "VAULT_UNREADABLE",
     `reading ${label} rent`
   );
-  if (!nonNegativeSafeInteger(lamports)) {
-    throw new SdpHastraError(
-      "PROGRAM_MISMATCH",
-      `The Solana RPC returned an invalid ${label} rent.`
-    );
-  }
-  return lamports;
 }

@@ -278,8 +278,9 @@ The API injects a read/build runner that retries transient nested RPC failures
 against genesis-verified alternatives from the cluster's managed pool within one
 shared workflow deadline; the URL it hands this package is always one of that
 cluster's pool endpoints. This runner never signs or broadcasts, and
-a stalled primary can exhaust the deadline before fallback. `VAULT_UNREADABLE`
-preserves its cause; an unreadable account alone does not prove a wrong cluster.
+a stalled primary can exhaust the deadline before fallback. Every failed read,
+the slot included, throws `VAULT_UNREADABLE` with its cause; an unreadable
+account alone does not prove a wrong cluster.
 
 ## Position reads batch and share requests
 

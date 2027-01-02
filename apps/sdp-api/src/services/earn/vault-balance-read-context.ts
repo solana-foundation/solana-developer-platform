@@ -5,6 +5,7 @@ import type { Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { notFound, providerUnavailable } from "@/lib/errors";
+import { rethrowRpcReadFailure } from "@/lib/rpc-unavailable";
 import type { Env } from "@/types/env";
 
 /** How long a finalized signature's status is reused before it is read again. */
@@ -114,7 +115,7 @@ export async function resolveVaultBalanceReadContext(
       rpc,
       unread.map(({ signature }) => signature),
       { searchTransactionHistory: true, retryDelaysMs: [] }
-    );
+    ).catch(rethrowRpcReadFailure);
     if (read.length !== unread.length) {
       throw providerUnavailable("Earn balance confirmation is unavailable");
     }

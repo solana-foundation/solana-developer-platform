@@ -28,8 +28,8 @@ import {
 } from "./constants";
 import { SdpHastraError } from "./errors";
 import { prefundOwnerRentInstruction } from "./instructions";
-import type { RpcAccount, RpcSignatureHistoryEntry, RpcTransactionLifecycle } from "./rpc";
-import { getAccount, nonNegativeSafeInteger, rentExemptMinimum, rpcRequest } from "./rpc";
+import type { RpcAccount } from "./rpc";
+import { getAccount, rentExemptMinimum, rpcIntegerSchema, rpcRequest } from "./rpc";
 import { assertOwned } from "./state";
 import type { HastraRuntime } from "./types";
 
@@ -66,7 +66,6 @@ export async function decodeLegacyTicket(
  * any older cycle has closed, and a close inside the window is seen before the
  * scan reaches its creation.
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the recent-block window and authenticated paged history form one fail-closed proof.
 async function assertRedemptionRequestReuseSafe(
   runtime: HastraRuntime,
   config: HastraClusterConfig,
@@ -81,43 +80,21 @@ async function assertRedemptionRequestReuseSafe(
       limit: SIGNATURE_HISTORY_PAGE_SIZE,
     };
     if (before) options.before = before;
-    const history = await rpcRequest<RpcSignatureHistoryEntry[]>(
+    const history = await rpcRequest(
       runtime,
       "getSignaturesForAddress",
       [requestAddress, options],
+      signatureHistorySchema,
       "REQUEST_UNREADABLE",
       "checking Hastra request-address history"
     );
-    if (!Array.isArray(history)) {
-      throw new SdpHastraError(
-        "REQUEST_UNREADABLE",
-        "The Solana RPC returned malformed Hastra request-address history."
-      );
-    }
 
     for (const entry of history) {
-      if (
-        !entry ||
-        typeof entry !== "object" ||
-        !Object.hasOwn(entry, "err") ||
-        !nonNegativeSafeInteger(entry.slot)
-      ) {
-        throw new SdpHastraError(
-          "REQUEST_UNREADABLE",
-          "The Solana RPC returned malformed Hastra request history."
-        );
-      }
       boundary ??= await recentBlockWindowStart(runtime);
       // Newest first: everything from here on is older than the window.
       if (entry.slot < boundary) return;
       if (entry.err !== null) continue;
-      if (typeof entry.signature !== "string" || entry.signature.length === 0) {
-        throw new SdpHastraError(
-          "REQUEST_UNREADABLE",
-          "The Solana RPC returned malformed successful Hastra request history."
-        );
-      }
-      const transaction = await rpcRequest<RpcTransactionLifecycle | null>(
+      const transaction = await rpcRequest(
         runtime,
         "getTransaction",
         [
@@ -128,14 +105,11 @@ async function assertRedemptionRequestReuseSafe(
             maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
           },
         ],
+        transactionLogsSchema,
         "REQUEST_UNREADABLE",
         "authenticating recent Hastra request history"
       );
-      if (
-        !transaction?.meta ||
-        transaction.meta.err !== null ||
-        !Array.isArray(transaction.meta.logMessages)
-      ) {
+      if (!transaction?.meta || transaction.meta.err !== null || !transaction.meta.logMessages) {
         // A successful finalized signature can only be classified as unrelated
         // after its complete logs are available; skipping it could hide a close
         // inside the window.
@@ -175,14 +149,7 @@ async function assertRedemptionRequestReuseSafe(
       }
     }
     if (history.length < SIGNATURE_HISTORY_PAGE_SIZE) return;
-    const last = history.at(-1);
-    if (typeof last?.signature !== "string" || last.signature.length === 0) {
-      throw new SdpHastraError(
-        "REQUEST_UNREADABLE",
-        "The Solana RPC returned an unpageable Hastra request history."
-      );
-    }
-    before = last.signature;
+    before = history.at(-1)?.signature;
   }
   throw new SdpHastraError(
     "REQUEST_UNREADABLE",
@@ -196,47 +163,46 @@ async function assertRedemptionRequestReuseSafe(
  * of the reuse window. Two requests, made only when the address has history.
  */
 async function recentBlockWindowStart(runtime: HastraRuntime): Promise<number> {
-  const tip = slotSchema.safeParse(
-    await rpcRequest<unknown>(
-      runtime,
-      "getSlot",
-      [{ commitment: "finalized" }],
-      "REQUEST_UNREADABLE",
-      "reading the finalized Solana slot"
-    )
+  const tip = await rpcRequest(
+    runtime,
+    "getSlot",
+    [{ commitment: "finalized" }],
+    rpcIntegerSchema,
+    "REQUEST_UNREADABLE",
+    "reading the finalized Solana slot"
   );
-  if (!tip.success) {
-    throw new SdpHastraError("REQUEST_UNREADABLE", "The Solana RPC returned a malformed slot.");
-  }
   const window = HASTRA_REQUEST_REUSE_COOLDOWN_BLOCKS + 1;
-  const blocks = recentBlocksSchema(tip.data, window).safeParse(
-    await rpcRequest<unknown>(
-      runtime,
-      "getBlocks",
-      [Math.max(0, tip.data - RECENT_BLOCK_SLOT_SPAN), tip.data, { commitment: "finalized" }],
-      "REQUEST_UNREADABLE",
-      "listing recent finalized Solana blocks"
-    )
+  const blocks = await rpcRequest(
+    runtime,
+    "getBlocks",
+    [Math.max(0, tip - RECENT_BLOCK_SLOT_SPAN), tip, { commitment: "finalized" }],
+    recentBlocksSchema(tip, window),
+    "REQUEST_UNREADABLE",
+    "listing the recent finalized blocks the reuse window needs"
   );
-  if (!blocks.success) {
-    throw new SdpHastraError(
-      "REQUEST_UNREADABLE",
-      "The Solana RPC could not list the recent finalized blocks the reuse window needs."
-    );
-  }
-  const start = blocks.data[blocks.data.length - window];
+  const start = blocks[blocks.length - window];
   if (start === undefined) {
     throw new SdpHastraError("REQUEST_UNREADABLE", "The recent-block window is empty.");
   }
   return start;
 }
 
-const slotSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/** `err` must be present: an entry without it doesn't say whether its transaction succeeded. */
+const signatureHistorySchema = z.array(
+  z.object({ err: z.json(), signature: z.string().min(1), slot: rpcIntegerSchema })
+);
+
+/** Null when the RPC no longer has the transaction, or kept it without its metadata or logs. */
+const transactionLogsSchema = z
+  .object({
+    meta: z.object({ err: z.json(), logMessages: z.array(z.string()).nullish() }).nullish(),
+  })
+  .nullable();
 
 /** `getBlocks` up to `tip`: strictly ascending slots, ending at `tip`, at least `window` of them. */
 const recentBlocksSchema = (tip: number, window: number) =>
   z
-    .array(slotSchema)
+    .array(rpcIntegerSchema)
     .min(window)
     .refine((slots) => slots.every((slot, index) => index === 0 || slot > (slots[index - 1] ?? -1)))
     .refine((slots) => slots.at(-1) === tip);

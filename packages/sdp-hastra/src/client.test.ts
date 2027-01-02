@@ -15,6 +15,7 @@ import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { type Address, address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { deriveHastraAddresses } from "./addresses";
 import { HastraVaultDirectClient } from "./client";
 import {
@@ -1708,6 +1709,18 @@ describe("Hastra RPC budget", () => {
     });
   }
 
+  /** Answers `method` with `answer`, and every other method as stubbed. */
+  function answerMethod(method: string, answer: () => Response): void {
+    const stub = vi.mocked(globalThis.fetch);
+    const healthy = stub.getMockImplementation();
+    if (!healthy) throw new Error("test premise: stubRpc installs the stub first");
+    const requestSchema = z.object({ method: z.string() });
+    stub.mockImplementation(async (url, init) => {
+      const request = requestSchema.parse(JSON.parse(String(init?.body)));
+      return request.method === method ? answer() : healthy(url, init);
+    });
+  }
+
   it("reads a position in three requests cold, then two once the vaults are remembered", async () => {
     const fixture = withPrime(fixtureState());
     const read = () =>
@@ -1964,19 +1977,35 @@ describe("Hastra RPC budget", () => {
     expect(requests()).toEqual([[...identity(fixture), ...vaults(fixture)], requestRead]);
   });
 
-  it("fails a full outage with PROGRAM_MISMATCH, as the identity read always did", async () => {
+  const unreadable = "The Solana RPC returned an unreadable answer while reading Hastra accounts.";
+
+  it.each([
+    {
+      outage: "HTTP 429",
+      answer: () => new Response("rate limited", { status: 429 }),
+      message: "The Solana RPC answered HTTP 429 while reading Hastra accounts.",
+    },
+    {
+      outage: "a page that isn't JSON",
+      answer: () => new Response("<html>maintenance</html>"),
+      message: unreadable,
+    },
+    { outage: "a null reply", answer: () => Response.json(null), message: unreadable },
+    { outage: "a null result", answer: () => Response.json({ result: null }), message: unreadable },
+    {
+      outage: "a short account list",
+      answer: () => Response.json({ result: { value: [null] } }),
+      message: unreadable,
+    },
+  ])("fails a full outage ($outage) with VAULT_UNREADABLE", async ({ answer, message }) => {
     const fixture = withPrime(fixtureState());
     const requestAddress = withOpenRequest(fixture);
-    const outage = {
-      code: "PROGRAM_MISMATCH",
-      message: "The Solana RPC answered HTTP 429 while reading Hastra accounts.",
-    };
+    const outage = { code: "VAULT_UNREADABLE", message };
     stubRpc(fixture.accounts);
     await makeClient().getParRedemptionOptions(CTX, reference);
     for (const remembered of [true, false]) {
       if (!remembered) resetHastraReadCaches();
-      stubRpc(fixture.accounts);
-      rateLimit(() => true);
+      vi.stubGlobal("fetch", async () => answer());
       const client = makeClient();
       await expect(
         client.readVaultPositions(CTX, { owner: OWNER, providerReferences: [] })
@@ -1991,6 +2020,49 @@ describe("Hastra RPC budget", () => {
         outage
       );
     }
+  });
+
+  it.each([
+    { sent: "half an account", account: { data: ["", "base64"] } },
+    {
+      sent: "another encoding",
+      account: { data: ["", "base58"], executable: false, owner: OWNER },
+    },
+  ])("reads $sent as unreadable, not as a changed program", async ({ account }) => {
+    const malformed = identity(fixtureState()).map(() => account);
+    vi.stubGlobal("fetch", async () => Response.json({ result: { value: malformed } }));
+    await expect(makeClient().getParRedemptionOptions(CTX, reference)).rejects.toMatchObject({
+      code: "VAULT_UNREADABLE",
+      message: unreadable,
+    });
+  });
+
+  it.each([
+    ["getAccountInfo", null, "REQUEST_UNREADABLE"],
+    ["getAccountInfo", {}, "REQUEST_UNREADABLE"],
+    ["getSignaturesForAddress", null, "REQUEST_UNREADABLE"],
+    ["getSignaturesForAddress", [{ err: null, slot: 900 }], "REQUEST_UNREADABLE"],
+    ["getTransaction", { meta: { err: null, logMessages: [1] } }, "REQUEST_UNREADABLE"],
+    ["getSlot", null, "REQUEST_UNREADABLE"],
+    ["getBlocks", null, "REQUEST_UNREADABLE"],
+    ["getMinimumBalanceForRentExemption", null, "VAULT_UNREADABLE"],
+  ])("refuses a par request when %s answers %j", async (method, result, code) => {
+    stubRpc(withPrime(fixtureState()).accounts, {
+      latestSlot: 900,
+      windowStart: 800,
+      lifecycle: "unrelated",
+    });
+    await expect(
+      makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
+    ).resolves.toBeDefined();
+    resetHastraReadCaches();
+    answerMethod(method, () => Response.json({ result }));
+    await expect(
+      makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
+    ).rejects.toMatchObject({
+      code,
+      message: expect.stringContaining("The Solana RPC returned an unreadable answer while"),
+    });
   });
 
   it("fails each request with the code its reads had, cold and warm", async () => {
@@ -2012,7 +2084,7 @@ describe("Hastra RPC budget", () => {
         withRequest.stakeVault,
         withRequest,
         () => client.readVaultPositions(CTX, { owner: OWNER, providerReferences: [] }),
-        failure("PROGRAM_MISMATCH"),
+        failure("VAULT_UNREADABLE"),
       ],
       [
         ata(OWNER, DEPLOYMENT.primeMint),
@@ -2024,7 +2096,7 @@ describe("Hastra RPC budget", () => {
         withRequest.stakeVault,
         withRequest,
         () => client.readParRedemptionRequest(CTX, { ...reference, requestAddress }),
-        failure("PROGRAM_MISMATCH"),
+        failure("VAULT_UNREADABLE"),
       ],
       [
         requestAddress,
@@ -2036,7 +2108,7 @@ describe("Hastra RPC budget", () => {
         withRequest.stakeVault,
         withRequest,
         () => client.buildParRedemptionCancel(CTX, { ...reference, owner: OWNER, requestAddress }),
-        failure("PROGRAM_MISMATCH"),
+        failure("VAULT_UNREADABLE"),
       ],
       [
         requestAddress,
@@ -2054,7 +2126,7 @@ describe("Hastra RPC budget", () => {
         free.stakeVault,
         free,
         () => client.buildParRedemptionRequest(CTX, sharesParRequest),
-        failure("PROGRAM_MISMATCH"),
+        failure("VAULT_UNREADABLE"),
       ],
       [
         REQUEST_PDA,
@@ -2066,14 +2138,14 @@ describe("Hastra RPC budget", () => {
         ata(OWNER, DEPLOYMENT.wYldsMint),
         free,
         () => client.buildParRedemptionRequest(CTX, sharesParRequest),
-        failure("PROGRAM_MISMATCH"),
+        failure("VAULT_UNREADABLE"),
       ],
-      [TICKET, free, () => client.buildVaultWithdrawal(CTX, dexExit), failure("PROGRAM_MISMATCH")],
+      [TICKET, free, () => client.buildVaultWithdrawal(CTX, dexExit), failure("VAULT_UNREADABLE")],
       [
         ata(OWNER, USDC),
         free,
         () => client.buildVaultDeposit(CTX, { ...reference, owner: OWNER, amount: "100" }),
-        failure("PROGRAM_MISMATCH"),
+        failure("VAULT_UNREADABLE"),
       ],
     ];
     for (const remembered of [false, true]) {
@@ -2094,7 +2166,7 @@ describe("Hastra RPC budget", () => {
     stubRpc(fixture.accounts);
     rateLimit((method) => method === "getMinimumBalanceForRentExemption");
     await expect(makeClient().buildVaultWithdrawal(CTX, dexExit)).rejects.toMatchObject({
-      code: "PROGRAM_MISMATCH",
+      code: "VAULT_UNREADABLE",
       message: "The Solana RPC answered HTTP 429 while reading classic token-account rent.",
     });
 
@@ -2123,7 +2195,7 @@ describe("Hastra RPC budget", () => {
     stubRpc(withPrime(fixtureState()).accounts);
     rateLimit((method) => method === "getMinimumBalanceForRentExemption");
     await expect(makeClient().buildVaultWithdrawal(CTX, dexExit)).rejects.toMatchObject({
-      code: "PROGRAM_MISMATCH",
+      code: "VAULT_UNREADABLE",
       message: "The Solana RPC answered HTTP 429 while reading classic token-account rent.",
     });
 
@@ -2132,7 +2204,7 @@ describe("Hastra RPC budget", () => {
     await expect(
       makeClient().buildParRedemptionRequest(CTX, sharesParRequest)
     ).rejects.toMatchObject({
-      code: "PROGRAM_MISMATCH",
+      code: "VAULT_UNREADABLE",
       message: "The Solana RPC answered HTTP 429 while reading redemption-request rent.",
     });
 

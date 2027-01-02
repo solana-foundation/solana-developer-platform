@@ -5,7 +5,9 @@ import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well
 import { address } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "@/runtime/logger";
 import { env } from "@/test/helpers/env";
+import { fetchFailedError } from "@/test/helpers/rpc-errors";
 import type { Env } from "@/types/env";
 import {
   addSwapLegToVaultPlan,
@@ -19,7 +21,7 @@ import {
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
 import { createJupiterSwapPort } from "./jupiter-swap-port";
-import { createVaultDeadline } from "./vault-deadline";
+import { createVaultDeadline, VaultDeadlineExceededError } from "./vault-deadline";
 
 /**
  * The Jupiter swap leg: request shape, credential fail-close, wire → plan
@@ -234,6 +236,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("fetchJupiterSwapLeg", () => {
@@ -246,14 +249,19 @@ describe("fetchJupiterSwapLeg", () => {
     expect(WELL_KNOWN_TOKENS).not.toHaveProperty("WYLDS");
   });
 
-  it("fails closed with PROVIDER_NOT_CONFIGURED when no API key is deployed", async () => {
+  it("fails closed when no API key is deployed, naming the variable only in the log", async () => {
+    const logged = vi.spyOn(getLogger(), "warn");
     await expect(
       fetchJupiterSwapLeg(
         swapEnv({ JUPITER_SWAP_API_KEY: undefined }),
         createVaultDeadline(),
         request()
       )
-    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
+    ).rejects.toMatchObject({
+      code: "PROVIDER_NOT_CONFIGURED",
+      message: "Swaps aren't available in this environment.",
+    });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("JUPITER_SWAP_API_KEY"));
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -734,6 +742,34 @@ describe("fetchJupiterSwapLeg", () => {
       details: { status },
     });
     await expect(result).rejects.not.toThrow("Private upstream detail");
+  });
+
+  it.each([
+    { name: "a dropped connection", cause: fetchFailedError("ECONNRESET") },
+    { name: "a timeout", cause: new DOMException("The operation timed out.", "TimeoutError") },
+  ])("answers $name while building as an outage", async ({ cause }) => {
+    fetchMock.mockRejectedValue(cause);
+
+    await expect(
+      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: "PROVIDER_UNAVAILABLE",
+      message: "The swap service is temporarily unavailable. Try again shortly.",
+      cause,
+    });
+  });
+
+  it("answers a build that outlives the deadline as an outage", async () => {
+    fetchMock.mockReturnValue(new Promise(() => undefined));
+
+    await expect(
+      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(25), request())
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: "PROVIDER_UNAVAILABLE",
+      cause: expect.any(VaultDeadlineExceededError),
+    });
   });
 
   it("refuses malformed amounts rather than scaling garbage", async () => {

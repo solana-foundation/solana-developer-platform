@@ -271,7 +271,10 @@ only when an operation uses them. Downstream code narrows through capabilities.
 Use `EarnVaultOperationRunner` and `EarnProvenRpcResolver` from
 `@sdp/earn/types` for the API-owned deadline and verified endpoint. Keep
 provider-specific deployment validation and error mapping in the adapter.
-Shared execution does not require a separate RWA superclass.
+Wrap every read that fails or comes back malformed in the package's
+`*_UNREADABLE` code and keep its `cause`: the API answers the code with a 503
+(a raw error can be a 500), and the failover reads the cause to try the next
+endpoint. Shared execution does not require a separate RWA superclass.
 
 For issuer orders or cross-chain delivery, implement
 `EarnProviderSettlementProvider.readProviderSettlement` with the shared

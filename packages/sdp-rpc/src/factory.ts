@@ -264,13 +264,13 @@ function withGenesisGuard(
 /**
  * Whether a provider's gateway refused SDP's key (HTTP 401 or 403), before any node saw the request.
  *
- * @param error - What the endpoint threw.
+ * @param cause - What the endpoint threw.
  * @returns `true` for kit's HTTP transport error with status 401 or 403.
  */
-function isKeyRefusal(error: unknown): boolean {
+export function isKeyRefusal(cause: unknown): boolean {
   return (
-    isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) &&
-    (error.context.statusCode === 401 || error.context.statusCode === 403)
+    isSolanaError(cause, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) &&
+    (cause.context.statusCode === 401 || cause.context.statusCode === 403)
   );
 }
 
