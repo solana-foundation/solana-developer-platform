@@ -35,7 +35,7 @@
     "@sdp/metadata-server": "workspace:*",
     "@sdp/types": "workspace:*",
     "@solana/kit": "catalog:",
-    "@solana/kora": "0.3.0-beta.3"
+    "@solana/kora": "0.3.1"
   },
   "devDependencies": {
     "@types/node": "26.6.5",
