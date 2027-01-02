@@ -6,25 +6,10 @@ import {
   withRpcReadContextFetch,
 } from "@sdp/rpc/read-context";
 import { fetchWithReadSocketRetry } from "@sdp/rpc/socket-retry";
-import { JUPITER_LEND_EARN_PROGRAM_IDS } from "@sdp/types/jupiter-lend-programs";
-import {
-  type Commitment,
-  Connection,
-  type GetProgramAccountsConfig,
-  type GetProgramAccountsResponse,
-  PublicKey,
-  type RpcResponseAndContext,
-} from "@solana/web3.js";
-import { LENDING_MARKETS } from "./markets";
+import { Connection } from "@solana/web3.js";
 
 /** Reads whose identical in-flight requests may share one response. */
-const SHARED_READ_METHODS = new Set([
-  "getAccountInfo",
-  "getMultipleAccounts",
-  "getProgramAccounts",
-  "getTokenAccountBalance",
-  "getTokenSupply",
-]);
+const SHARED_READ_METHODS = new Set(["getAccountInfo", "getMultipleAccounts"]);
 
 /**
  * How long after its send a shared read may still be joined. Identical reads in
@@ -124,78 +109,6 @@ export function withJupiterLendReadSharing(send: typeof fetch): typeof fetch {
   };
 }
 
-const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
-const LENDING_DISCRIMINATOR_BASE58 = "PiDuNSLmEPr";
-const LENDING_DISCRIMINATOR = Buffer.from([135, 199, 82, 16, 249, 131, 182, 241]);
-const LENDING_SHARE_MINT_OFFSET = 40;
-
-function isMemcmp(filter: unknown, offset: number, bytes: string): boolean {
-  if (filter === null || typeof filter !== "object") return false;
-  const { memcmp, ...rest } = filter as { memcmp?: unknown };
-  if (Object.keys(rest).length > 0 || memcmp === null || typeof memcmp !== "object") return false;
-  const fields = memcmp as Record<string, unknown>;
-  return Object.keys(fields).length === 2 && fields.offset === offset && fields.bytes === bytes;
-}
-
-/** Match only the SDK's exact lookup for an admitted market. */
-function lendingLookup(programId: PublicKey, config: GetProgramAccountsConfig) {
-  const { commitment: _commitment, filters, ...rest } = config;
-  if (
-    !(
-      programId.equals(LENDING_PROGRAM) &&
-      Object.keys(rest).length === 0 &&
-      Array.isArray(filters) &&
-      filters.length === 2 &&
-      isMemcmp(filters[0], 0, LENDING_DISCRIMINATOR_BASE58)
-    )
-  )
-    return undefined;
-  return LENDING_MARKETS.find((market) =>
-    isMemcmp(filters[1], LENDING_SHARE_MINT_OFFSET, market.shareMint)
-  );
-}
-
-/**
- * The read Connection handed to the SDK.
- *
- * `getLendingTokenDetails` finds an admitted lending account with a filtered
- * `getProgramAccounts`. Only the PDA [lending, asset, receipt] can match it:
- * `init_lending` creates every lending account at that seed, and the receipt is
- * itself the PDA [f_token_mint, asset]. That exact query is therefore answered
- * by one read of the PDA, checked against the same filters; any other query,
- * or a PDA that does not match, runs the real scan.
- */
-class JupiterLendConnection extends Connection {
-  override getProgramAccounts(
-    programId: PublicKey,
-    configOrCommitment: GetProgramAccountsConfig & Readonly<{ withContext: true }>
-  ): Promise<RpcResponseAndContext<GetProgramAccountsResponse>>;
-  override getProgramAccounts(
-    programId: PublicKey,
-    configOrCommitment?: GetProgramAccountsConfig | Commitment
-  ): Promise<GetProgramAccountsResponse>;
-  override async getProgramAccounts(
-    programId: PublicKey,
-    configOrCommitment?: GetProgramAccountsConfig | Commitment
-  ): Promise<GetProgramAccountsResponse | RpcResponseAndContext<GetProgramAccountsResponse>> {
-    const config = typeof configOrCommitment === "object" ? configOrCommitment : undefined;
-    const market = config ? lendingLookup(programId, config) : undefined;
-    if (config && market) {
-      const account = await this.getAccountInfo(market.lending, config.commitment);
-      if (
-        account?.owner.equals(LENDING_PROGRAM) &&
-        account.data.subarray(0, LENDING_DISCRIMINATOR.length).equals(LENDING_DISCRIMINATOR) &&
-        account.data
-          .subarray(LENDING_SHARE_MINT_OFFSET, LENDING_SHARE_MINT_OFFSET + 32)
-          .equals(market.share.toBuffer())
-      ) {
-        return [{ pubkey: market.lending, account }];
-      }
-    }
-    return super.getProgramAccounts(programId, configOrCommitment);
-  }
-}
-
 const CONNECTION_CAPACITY = 32;
 const connections = new Map<string, Connection>();
 
@@ -213,7 +126,7 @@ export function jupiterLendConnection(rpcUrl: string): Connection {
     connections.set(rpcUrl, known);
     return known;
   }
-  const connection = new JupiterLendConnection(rpcUrl, {
+  const connection = new Connection(rpcUrl, {
     commitment: "confirmed",
     fetch: withRpcReadContextFetch(withJupiterLendReadSharing(fetchWithReadSocketRetry)),
     httpAgent: false,

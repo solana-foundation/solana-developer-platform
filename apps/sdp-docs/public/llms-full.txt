@@ -1890,7 +1890,8 @@ or wait for vault capacity. For `provider_refused`, show `error.message`.
 
 - Kamino checks the amount after vault fees and share rounding. The minimum
   deposit and remaining capacity can change between requests.
-- Jupiter Lend accepts deposits from 0.00001 USDC or USDT.
+- Jupiter Lend accepts deposits from 0.00001 USDC or USDT, and can mint
+  slightly more shares than quoted.
 - A protected deposit must have a positive `terms.minimum` after rounding.
   If it rounds to zero, try a larger deposit.
 
@@ -2300,7 +2301,7 @@ withdrawal limits affect what you can take out now.
 - Kamino refuses a redemption below the vault's minimum, including any part
   split across reserves.
 - Jupiter Lend pays at least 0.00001 USDC or USDT, and can pay slightly more
-  or less than quoted.
+  than quoted.
 - A queue can require a minimum number of shares.
 
 Show `terms.inputAmount` as what the transaction spends, so a `token` request

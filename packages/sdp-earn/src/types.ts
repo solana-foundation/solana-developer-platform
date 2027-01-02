@@ -908,7 +908,11 @@ export interface EarnVaultDepositQuoteIssue {
 export interface EarnVaultDepositQuote {
   /** Charge included in the deposit, in deposit tokens. Use "0" only for a known zero. */
   providerFee?: string;
-  /** Shares the vault would mint right now, decimal string at share scale. */
+  /**
+   * Shares the vault would mint right now, decimal string at share scale. A provider whose share
+   * price grows every second may give the fewest it can mint before the transaction expires
+   * instead, as Jupiter Lend does.
+   */
   sharesOut: string;
   /** The share mint's decimals — the scale a floor must be quantized to. */
   shareDecimals: number;

@@ -1,4 +1,3 @@
-import { lendingPda } from "@jup-ag/lend";
 import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
@@ -14,16 +13,14 @@ import {
 } from "@solana/web3.js";
 import BN from "bn.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { LendingMarketState } from "./exchange-price";
+import * as marketState from "./market-state";
 
 const sdk = vi.hoisted(() => ({
   getDepositContext: vi.fn(),
   getWithdrawContext: vi.fn(),
-  getLendingTokenDetails: vi.fn(),
   getOrCreateATAInstruction: vi.fn(),
   getLendingProgram: vi.fn(),
-  getLiquidityProgramId: vi.fn(),
-  fetchReserve: vi.fn(),
-  fetchSupply: vi.fn(),
   depositWithMinAmountOut: vi.fn(),
   redeemWithMinAmountOut: vi.fn(),
 }));
@@ -87,13 +84,47 @@ describe("JupiterLendVaultDirectClient", () => {
     );
   }
 
-  function mockRates(assetsPerShare: number, sharesPerAsset: number) {
-    sdk.getLendingTokenDetails.mockResolvedValue({
-      address: shareMint,
-      asset: assetMint,
-      decimals: market.decimals,
-      convertToAssets: new BN(assetsPerShare),
-      convertToShares: new BN(sharesPerAsset),
+  /**
+   * A market whose shares were worth `sharePrice` at its last update, read
+   * `secondsLater`. Every borrower pays interest and none of it is kept, so
+   * `borrowRate` is what suppliers earn.
+   */
+  function mockMarket(
+    sharePrice: bigint,
+    changes: Partial<LendingMarketState["reserve"]> = {},
+    secondsLater = 0n
+  ) {
+    const updatedAt = 1_798_675_200n;
+    const reserve = {
+      supplyExchangePrice: 1_000_000_000_000n,
+      borrowExchangePrice: 1_000_000_000_000n,
+      borrowRate: 0n,
+      feeOnInterest: 0n,
+      lastUtilization: 10_000n,
+      lastUpdateTimestamp: updatedAt,
+      totalSupplyWithInterest: 1n,
+      totalSupplyInterestFree: 0n,
+      totalBorrowWithInterest: 1n,
+      totalBorrowInterestFree: 0n,
+      ...changes,
+    };
+    vi.spyOn(marketState, "readMarketState").mockResolvedValue({
+      timestamp: updatedAt + secondsLater,
+      shareSupply: 1_000_000n,
+      lending: {
+        liquidityExchangePrice: reserve.supplyExchangePrice,
+        tokenExchangePrice: sharePrice,
+        lastUpdateTimestamp: updatedAt,
+      },
+      reserve,
+      rewards: {
+        startTvl: 0n,
+        startTime: 0n,
+        duration: 0n,
+        yearlyReward: 0n,
+        nextDuration: 0n,
+        nextRewardAmount: 0n,
+      },
     });
   }
 
@@ -127,7 +158,7 @@ describe("JupiterLendVaultDirectClient", () => {
     };
     sdk.getDepositContext.mockResolvedValue(depositContext);
     sdk.getWithdrawContext.mockResolvedValue(withdrawContext);
-    mockRates(1_052_631, 950_000);
+    mockMarket(1_052_631_000_000n);
     sdk.getOrCreateATAInstruction.mockResolvedValue([instruction(ATA_PROGRAM)]);
     sdk.depositWithMinAmountOut.mockImplementation(() => ({
       accounts: vi.fn(() => ({
@@ -147,22 +178,7 @@ describe("JupiterLendVaultDirectClient", () => {
           ),
       })),
     }));
-    sdk.fetchReserve.mockResolvedValue({
-      mint: assetMint,
-      supplyExchangePrice: new BN("1000000000000"),
-      totalSupplyWithInterest: new BN(1),
-      totalSupplyInterestFree: new BN(0),
-    });
-    sdk.fetchSupply.mockResolvedValue({
-      mint: assetMint,
-      protocol: lendingPda.getLending(assetMint, "main"),
-      withInterest: 1,
-    });
     sdk.getLendingProgram.mockReturnValue({
-      account: {
-        tokenReserve: { fetch: sdk.fetchReserve },
-        userSupplyPosition: { fetch: sdk.fetchSupply },
-      },
       methods: {
         depositWithMinAmountOut: sdk.depositWithMinAmountOut,
         redeemWithMinAmountOut: sdk.redeemWithMinAmountOut,
@@ -176,22 +192,6 @@ describe("JupiterLendVaultDirectClient", () => {
   });
 
   describe("vault operations", () => {
-    it("refuses a deposit quote when the reserve or supply position no longer matches", async () => {
-      const request = { providerReference: market.assetMint, amount: "1" };
-      sdk.fetchReserve.mockResolvedValueOnce({ mint: owner, supplyExchangePrice: new BN(1) });
-      await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
-        code: "PROGRAM_MISMATCH",
-      });
-      sdk.fetchSupply.mockResolvedValueOnce({
-        mint: assetMint,
-        protocol: lendingPda.getLending(assetMint, "main"),
-        withInterest: 0,
-      });
-      await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
-        code: "PROGRAM_MISMATCH",
-      });
-    });
-
     it.each([
       "0.000009",
       "1152921504606.846976",
@@ -216,7 +216,7 @@ describe("JupiterLendVaultDirectClient", () => {
           minSharesOut: "0.000001",
         })
       ).rejects.toMatchObject({ code, message });
-      expect(sdk.getLendingTokenDetails).not.toHaveBeenCalled();
+      expect(marketState.readMarketState).not.toHaveBeenCalled();
       expect(sdk.getDepositContext).not.toHaveBeenCalled();
     });
 
@@ -243,18 +243,16 @@ describe("JupiterLendVaultDirectClient", () => {
       // by one trillionth exceeds the cap by a fraction of an atom.
       const request = { providerReference: market.assetMint, amount: "0.00001" };
       const reserve = {
-        mint: assetMint,
-        supplyExchangePrice: new BN("1100000000000"),
-        totalSupplyWithInterest: new BN(1),
-        totalSupplyInterestFree: new BN("1152921504606846964"),
+        supplyExchangePrice: 1_100_000_000_000n,
+        totalSupplyInterestFree: 1_152_921_504_606_846_964n,
       };
-      sdk.fetchReserve.mockResolvedValueOnce(reserve);
+      mockMarket(1_052_631_000_000n, reserve);
       await expect(client().quoteVaultDeposit(runtime, request)).resolves.toMatchObject({
         blockingIssues: [],
       });
-      sdk.fetchReserve.mockResolvedValueOnce({
+      mockMarket(1_052_631_000_000n, {
         ...reserve,
-        supplyExchangePrice: reserve.supplyExchangePrice.addn(1),
+        supplyExchangePrice: reserve.supplyExchangePrice + 1n,
       });
       await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
         code: "DEPOSIT_LIMIT_EXCEEDED",
@@ -274,7 +272,7 @@ describe("JupiterLendVaultDirectClient", () => {
           minAmountOut: "1",
         })
       ).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
-      expect(sdk.getLendingTokenDetails).not.toHaveBeenCalled();
+      expect(marketState.readMarketState).not.toHaveBeenCalled();
       expect(sdk.getWithdrawContext).not.toHaveBeenCalled();
     });
 
@@ -300,9 +298,10 @@ describe("JupiterLendVaultDirectClient", () => {
     });
 
     it("allows a possible exit but warns when the same remainder could pay too little", async () => {
-      // Both 1.1111110 and 1.1111112 yield these rates. Nine share atoms
-      // pay nine underlying atoms at the first price and ten at the second.
-      mockRates(1_111_111, 900_000);
+      // Nine share atoms pay nine underlying atoms at 1.111111 and ten at
+      // 1.1111113, the price once ten percent a year has accrued to the last
+      // second the exit can land.
+      mockMarket(1_111_111_000_000n, { borrowRate: 1_000n });
       const quote = (shares: string) =>
         client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares });
       await expect(quote("0.000008")).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
@@ -314,22 +313,17 @@ describe("JupiterLendVaultDirectClient", () => {
     });
 
     it.each([
-      // At the displayed 1.25, eight atoms appear sufficient. The live
-      // price could be 1.2499995, where the program pays only nine.
-      [1_250_000, 800_000, "0.000009"],
-      [1_250_001, 799_999, "0.000008"],
-    ] as const)(
-      "sizes the remainder at the lowest compatible price for %i and %i",
-      async (assets, shares, minimum) => {
-        mockRates(assets, shares);
-        await expect(
-          client().quoteVaultWithdrawal(runtime, {
-            providerReference: market.assetMint,
-            shares: "1",
-          })
-        ).resolves.toMatchObject({ minimumRemainingShares: minimum, blockingIssues: [] });
-      }
-    );
+      [1_249_999_999_999n, "0.000009"],
+      [1_250_000_000_000n, "0.000008"],
+    ])("sizes the remainder at the exact share price %s", async (sharePrice, minimum) => {
+      mockMarket(sharePrice);
+      await expect(
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares: "1",
+        })
+      ).resolves.toMatchObject({ minimumRemainingShares: minimum, blockingIssues: [] });
+    });
 
     it("fits a floored payout at the liquidity limit and rejects one atom more", async () => {
       mockJupiterLiquidity("10");
@@ -355,66 +349,62 @@ describe("JupiterLendVaultDirectClient", () => {
       ).resolves.toMatchObject([{ withdrawableShares: "0.00001" }]);
     });
 
-    it("requires liquidity for the highest possible payout and quotes Max consistently", async () => {
-      // 1.0526314 and its reciprocal round to the fixture's SDK rates.
-      // For 4.5 shares, the program pays 4.736841 despite a 4.736839 quote.
-      const quote = (shares: string) =>
-        client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares });
-      mockJupiterLiquidity("4736840");
-      await expect(quote("4.5")).resolves.toMatchObject({
+    it("requires liquidity for the highest possible payout", async () => {
+      // Twelve percent a year takes the price from 1.052631 to 1.05263156 by
+      // the last second the exit can land, so 4.5 shares quoted at 4.736839
+      // can pay 4.736842.
+      mockMarket(1_052_631_000_000n, { borrowRate: 1_200n });
+      const quote = () =>
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares: "4.5",
+        });
+      mockJupiterLiquidity("4736841");
+      await expect(quote()).resolves.toMatchObject({
         assetsOut: "4.736839",
         blockingIssues: [
           {
             code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
             message:
-              "Rounding could push the payout above the available 4.73684 USDT. Try a smaller amount.",
+              "Interest could push the payout above the available 4.736841 USDT. Try a smaller amount.",
           },
         ],
       });
-      await expect(
-        client().readVaultPositions(runtime, {
-          owner: owner.toBase58(),
-          providerReferences: [market.assetMint],
-        })
-      ).resolves.toMatchObject([{ withdrawableShares: "4.499999" }]);
-      await expect(quote("4.499999")).resolves.toMatchObject({ blockingIssues: [] });
-      mockJupiterLiquidity("4736841");
-      await expect(quote("4.5")).resolves.toMatchObject({ blockingIssues: [] });
+      mockJupiterLiquidity("4736842");
+      await expect(quote()).resolves.toMatchObject({ blockingIssues: [] });
     });
 
-    it("uses the SDK's reciprocal to avoid reserving an impossible extra atom", async () => {
-      mockRates(1_073_102, 931_878);
-      // The forward rate alone allows 21.462049 for 20 shares. The reciprocal
-      // narrows the highest compatible exchange price to 1.073102419577.
-      mockJupiterLiquidity("21462048");
-      const request = { providerReference: market.assetMint, shares: "20" };
-      await expect(client().quoteVaultWithdrawal(runtime, request)).resolves.toMatchObject({
-        blockingIssues: [],
+    it("keeps Max quotable for ten minutes after it is read", async () => {
+      const marketAfter = (seconds: bigint) =>
+        mockMarket(1_052_631_000_000n, { borrowRate: 1_200n }, seconds);
+      mockJupiterLiquidity("4736840");
+      marketAfter(0n);
+      const [position] = await client().readVaultPositions(runtime, {
+        owner: owner.toBase58(),
+        providerReferences: [market.assetMint],
       });
-      mockJupiterLiquidity("21462047");
-      await expect(client().quoteVaultWithdrawal(runtime, request)).resolves.toMatchObject({
-        blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY" }],
-      });
+      expect(position?.withdrawableShares).toBe("4.499988");
+      for (const seconds of [0n, 1n, 600n]) {
+        marketAfter(seconds);
+        await expect(
+          client().quoteVaultWithdrawal(runtime, {
+            providerReference: market.assetMint,
+            shares: "4.499988",
+          }),
+          `${seconds} s after Max was read`
+        ).resolves.toMatchObject({ blockingIssues: [] });
+      }
     });
 
-    it("never displays a payout above what both rounded rates permit", async () => {
-      // An exchange price of 1.00010051 rounds up to 1.000101, but its
-      // inverse rules out paying the 20.00202 that rate alone predicts.
-      mockRates(1_000_101, 999_900);
-      mockJupiterLiquidity("20002010");
+    it("quotes the payout at the exact price, never a rounded rate", async () => {
+      // To six digits 1.00010051 reads 1.000101, which would promise 20.00202.
+      mockMarket(1_000_100_510_000n);
       await expect(
         client().quoteVaultWithdrawal(runtime, {
           providerReference: market.assetMint,
           shares: "20",
         })
       ).resolves.toMatchObject({ assetsOut: "20.00201", blockingIssues: [] });
-    });
-
-    it("rejects rates that cannot come from the same Jupiter price", async () => {
-      mockRates(1_100_000, 950_000);
-      await expect(
-        client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares: "1" })
-      ).rejects.toMatchObject({ code: "PROGRAM_MISMATCH" });
     });
 
     it("shows nothing withdrawable when market liquidity cannot cover the minimum", async () => {
@@ -439,7 +429,7 @@ describe("JupiterLendVaultDirectClient", () => {
 
     it("hides Max if the liquidity cap leaves only a sub-minimum payout", async () => {
       mockJupiterLiquidity("10");
-      mockRates(1_100_000, 909_091);
+      mockMarket(1_100_000_000_000n);
       await expect(
         client().readVaultPositions(runtime, {
           owner: owner.toBase58(),
@@ -498,7 +488,7 @@ describe("JupiterLendVaultDirectClient", () => {
           amount: "5",
         })
       ).resolves.toEqual({
-        sharesOut: "4.75",
+        sharesOut: "4.750001",
         shareDecimals: 6,
         providerFee: "0",
         blockingIssues: [],
@@ -597,7 +587,7 @@ describe("JupiterLendVaultDirectClient", () => {
         expect.objectContaining({
           owner: owner.toBase58(),
           shares: "2000",
-          withdrawableShares: "95.000008",
+          withdrawableShares: "95.000053",
           tokenValue: "2105.262",
         }),
       ]);
@@ -820,22 +810,6 @@ describe("JupiterLendVaultDirectClient", () => {
       expect(sdk.depositWithMinAmountOut).not.toHaveBeenCalled();
     });
 
-    it("fails closed when the live quote resolves to another market", async () => {
-      sdk.getLendingTokenDetails.mockResolvedValue({
-        address: shareMint,
-        asset: owner,
-        decimals: 6,
-        convertToShares: new BN(1_000_000),
-        convertToAssets: new BN(1_000_000),
-      });
-      await expect(
-        client().quoteVaultDeposit(runtime, {
-          providerReference: market.assetMint,
-          amount: "1",
-        })
-      ).rejects.toMatchObject({ code: "PROGRAM_MISMATCH" });
-    });
-
     it("refuses a mixed position-reference request instead of returning a partial page", async () => {
       await expect(
         client().readVaultPositions(runtime, {
@@ -852,13 +826,6 @@ describe("JupiterLendVaultDirectClient", () => {
       sdk.getDepositContext.mockResolvedValue({
         fTokenMint: new PublicKey(usdc.shareMint),
         recipientTokenAccount: shareAta,
-      });
-      sdk.getLendingTokenDetails.mockResolvedValue({
-        address: new PublicKey(usdc.shareMint),
-        asset: new PublicKey(usdc.assetMint),
-        decimals: usdc.decimals,
-        convertToShares: new BN(950_000),
-        convertToAssets: new BN(1_052_631),
       });
       const plan = await client().buildVaultDeposit(runtime, {
         providerReference: usdc.assetMint,
