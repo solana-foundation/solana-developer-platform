@@ -51,7 +51,8 @@ INSERT INTO api_keys (
       'transfers.read', 'transfers.execute', 'transfer_batches.read', 'transfer_batches.execute',
       'payment_requests.read', 'payment_requests.manage', 'counterparties.read',
       'counterparties.manage', 'counterparties.execute', 'transactions.read', 'recurring.read',
-      'recurring.manage', 'recurring.execute', 'wallets.read', 'wallets.manage', 'wallets.execute',
+      'recurring.manage', 'recurring.execute', 'subscriptions.read',
+      'subscriptions.execute', 'wallets.read', 'wallets.manage', 'wallets.execute',
       'integrations.read'
     ])),
     'active'

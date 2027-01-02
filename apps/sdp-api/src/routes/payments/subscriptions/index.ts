@@ -26,40 +26,40 @@ export const subscriptions = new Hono<{ Bindings: Env }>();
 
 subscriptions.post(
   "/",
-  requireAction("recurring.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(createSubscriptionSchema),
   authorize(authorizeSubscriptionCreate),
   idempotent({ key: "accepted", serverErrors: "store" }),
   createSubscription
 );
-subscriptions.get("/", requireAction("recurring.read"), listSubscriptions);
+subscriptions.get("/", requireAction("subscriptions.read"), listSubscriptions);
 subscriptions.post(
   "/:subscriptionId/authorize/build-unsigned-transaction",
-  requireAction("recurring.execute"),
+  requireAction("subscriptions.execute"),
   validateBody(prepareSubscriptionAuthorizationSchema),
   prepareSubscriptionAuthorization
 );
 subscriptions.post(
   "/:subscriptionId/cancel/build-unsigned-transaction",
-  requireAction("recurring.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(prepareSubscriptionLifecycleSchema),
   prepareCancelSubscription
 );
 subscriptions.post(
   "/:subscriptionId/resume/build-unsigned-transaction",
-  requireAction("recurring.execute"),
+  requireAction("subscriptions.execute"),
   validateBody(prepareSubscriptionLifecycleSchema),
   prepareResumeSubscription
 );
 subscriptions.post(
   "/:subscriptionId/collect/build-unsigned-transaction",
-  requireAction("recurring.execute"),
+  requireAction("subscriptions.execute"),
   validateBody(prepareSubscriptionCollectionSchema),
   prepareSubscriptionCollection
 );
-subscriptions.get("/:subscriptionId", requireAction("recurring.read"), getSubscription);
+subscriptions.get("/:subscriptionId", requireAction("subscriptions.read"), getSubscription);
 subscriptions.get(
   "/:subscriptionId/collection-attempts",
-  requireAction("recurring.read"),
+  requireAction("subscriptions.read"),
   listSubscriptionCollectionAttempts
 );
