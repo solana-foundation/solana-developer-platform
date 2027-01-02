@@ -212,7 +212,7 @@ export function OverviewDashboard({
       <footer className="flex flex-wrap items-center gap-x-2 border-t pt-5 text-xs text-muted-foreground">
         <span className="flex items-center gap-2">
           <span className="status-dot text-success" />
-          Solana {wallet.cluster === "mainnet-beta" ? "mainnet" : "devnet"}
+          Solana {wallet.cluster === "mainnet" ? "mainnet" : "devnet"}
         </span>
         <Dot />
         Updated {formatTime(connection.checkedAt)}

@@ -1,5 +1,5 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { parseSolanaCluster, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { deployment } from "@/deployment";
 import { FIREBLOCKS } from "@/endpoints/fireblocks/routes";
@@ -143,7 +143,9 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
   if (!provider.success) return { allowed: false, code: "provider_not_allowed" };
   const declared = PROVIDER_DECLARATIONS[provider.data];
 
-  const cluster = deployment.allowedClusters.find((name) => name === request.cluster);
+  // An API revision from before the rename names mainnet by its legacy id, `mainnet-beta`.
+  const requested = parseSolanaCluster(request.cluster);
+  const cluster = deployment.allowedClusters.find((name) => name === requested);
   if (cluster === undefined) return { allowed: false, code: "cluster_not_allowed" };
   const host = declared.hosts[cluster];
   if (host === null) return { allowed: false, code: "cluster_not_allowed" };

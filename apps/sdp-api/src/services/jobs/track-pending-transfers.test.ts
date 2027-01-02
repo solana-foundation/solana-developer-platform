@@ -1031,7 +1031,7 @@ describe("trackPendingTransfers", () => {
 
     it("reads each project's processing transfers on its environment's cluster in one tick", async () => {
       rpc.respondSignatureStatuses((_signature, read) =>
-        read.cluster === "mainnet-beta"
+        read.cluster === "mainnet"
           ? { slot: 501, confirmations: 1, confirmationStatus: "confirmed", err: null }
           : { slot: 502, confirmations: null, confirmationStatus: "finalized", err: null }
       );
@@ -1057,7 +1057,7 @@ describe("trackPendingTransfers", () => {
       await runInEachClusterScope(() => trackPendingTransfers(env));
 
       expect(statusReads()).toContainEqual({
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         signatures: [TEST_SIG_1],
         searchTransactionHistory: false,
       });
@@ -1079,7 +1079,7 @@ describe("trackPendingTransfers", () => {
     it("applies one cluster's verdicts when the other cluster's status read fails", async () => {
       rpc.respond("getSignatureStatuses", (request) => {
         const read = signatureStatusesRead(request);
-        return read.cluster === "mainnet-beta"
+        return read.cluster === "mainnet"
           ? INTERNAL_ERROR
           : signatureStatusesReply(
               read.signatures.map(
@@ -1267,7 +1267,7 @@ describe("trackPendingTransfers", () => {
 
     it("polls each project's confirmed transfers for finality on its environment's cluster", async () => {
       rpc.respondSignatureStatuses((_signature, read) =>
-        read.cluster === "mainnet-beta"
+        read.cluster === "mainnet"
           ? { slot: 601, confirmations: null, confirmationStatus: "finalized", err: null }
           : { slot: 602, confirmations: 1, confirmationStatus: "confirmed", err: null }
       );
@@ -1292,7 +1292,7 @@ describe("trackPendingTransfers", () => {
       await runInEachClusterScope(() => trackPendingTransfers(env));
 
       expect(statusReads()).toContainEqual({
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         signatures: [TEST_SIG_1],
         searchTransactionHistory: true,
       });

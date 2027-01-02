@@ -19,13 +19,13 @@ import { describe, expect, it } from "vitest";
 describe("EARN_PROVIDER_DEPLOYED_CLUSTERS", () => {
   it("follows each provider's deployment table (PRO-1986)", () => {
     expect(EARN_PROVIDER_DEPLOYED_CLUSTERS).toEqual({
-      kamino: ["devnet", "mainnet-beta"],
-      veda: ["devnet", "mainnet-beta"],
+      kamino: ["devnet", "mainnet"],
+      veda: ["devnet", "mainnet"],
       upshift: [],
       perena: [],
-      jupiter_lend: ["mainnet-beta"],
-      ondo: ["mainnet-beta"],
-      hastra: ["mainnet-beta"],
+      jupiter_lend: ["mainnet"],
+      ondo: ["mainnet"],
+      hastra: ["mainnet"],
       wisdomtree: [],
       plume: [],
     });
@@ -36,7 +36,7 @@ describe("EARN_PROVIDER_DEPLOYED_CLUSTERS", () => {
   });
 
   it("opens a deposit only where the environment's cluster carries a deployment", () => {
-    // sandbox is devnet, production is mainnet-beta (CLUSTER_BY_SDP_ENVIRONMENT).
+    // sandbox is devnet, production is mainnet (CLUSTER_BY_SDP_ENVIRONMENT).
     expect(isVaultDirectDepositEnabled("sandbox", "kamino")).toBe(true);
     expect(isVaultDirectDepositEnabled("production", "kamino")).toBe(true);
     expect(isVaultDirectDepositEnabled("sandbox", "veda")).toBe(true);

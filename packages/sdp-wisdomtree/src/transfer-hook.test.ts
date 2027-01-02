@@ -29,14 +29,14 @@ import {
 import type { WisdomTreeRuntime } from "./types";
 
 const WTGXX = WISDOMTREE_FUNDS[0];
-const HOOK = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"] as string;
-const USDC = wellKnownMint("USDC", "mainnet-beta") as string;
+const HOOK = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"] as string;
+const USDC = wellKnownMint("USDC", "mainnet") as string;
 const TOKEN_2022 = SPL_TOKEN_PROGRAMS["token-2022"];
 
 const OWNER = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const ON_RECEIPT = "ComputeBudget111111111111111111111111111111";
 
-const runtime: WisdomTreeRuntime = { cluster: "mainnet-beta", rpcUrl: "http://offline.invalid" };
+const runtime: WisdomTreeRuntime = { cluster: "mainnet", rpcUrl: "http://offline.invalid" };
 const encoder = getAddressEncoder();
 
 /** PDA on the hook program from a literal seed plus the mint's account key (execute index 1). */

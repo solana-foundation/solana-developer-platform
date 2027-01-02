@@ -804,7 +804,7 @@ describe("queued withdrawal reconciliation", () => {
       vault_address: "DGeRAzJtHf3uCtTYq1juFdZA4WdmRGVaq68HYJmFVP86",
       request_address: "23yErkGLvhCD5HY1f9B7YhPnvFQpE8pKt1jp8TrhYWkY",
       owner_address: "DuaUxzjWuXb4thmBFcFwxawyCRjkyjwcQs6RsVcE5Mtt",
-      token_mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+      token_mint: WELL_KNOWN_TOKENS.USDC.mints.mainnet.address,
       nonce: "0",
       shares: "0.998522",
       quoted_assets: "0.999999",

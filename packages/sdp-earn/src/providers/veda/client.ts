@@ -177,7 +177,7 @@ export class VedaEarnClient extends StubEarnClient {
     // Veda's API covers its mainnet vaults only. A configured key must answer:
     // a failure throws, so the sync keeps the last good figures.
     const apiMetrics = new Map<string, VedaVaultApiMetrics>();
-    if (apiKey && cluster === "mainnet-beta") {
+    if (apiKey && cluster === "mainnet") {
       const reads = await Promise.all(
         entries.map(async (entry) => {
           const metrics = await readVedaVaultApiMetrics(apiKey, entry.vault.address);

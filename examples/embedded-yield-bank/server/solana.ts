@@ -12,7 +12,7 @@ import { z } from "zod";
 import { formatAtoms } from "../src/lib/decimal";
 import type { TokenBalance } from "../src/types";
 
-export type SolanaCluster = "devnet" | "mainnet-beta";
+export type SolanaCluster = "devnet" | "mainnet";
 
 const rpcEnvelopeSchema = z.object({
   result: z.unknown().optional(),
@@ -40,17 +40,17 @@ const tokenAccountsSchema = z.object({
 
 export const USDC_MINTS = {
   devnet: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-  "mainnet-beta": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  mainnet: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 } as const satisfies Record<SolanaCluster, string>;
 
 const GENESIS_HASHES = {
   devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
-  "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  mainnet: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
 } as const satisfies Record<SolanaCluster, string>;
 
 const KNOWN_TOKENS: Record<string, string> = {
   [USDC_MINTS.devnet]: "USDC",
-  [USDC_MINTS["mainnet-beta"]]: "USDC",
+  [USDC_MINTS["mainnet"]]: "USDC",
 };
 
 let verifiedRpc: { rpcUrl: string; cluster: SolanaCluster } | undefined;

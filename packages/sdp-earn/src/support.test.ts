@@ -9,9 +9,9 @@ const SUPPORT: EarnDeclaredStrategySupport = {
   depositTokens: ["USDC", "USDG"],
 };
 
-const USDC_MAINNET = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC_MAINNET = wellKnownMint("USDC", "mainnet") as string;
 const USDC_DEVNET = wellKnownMint("USDC", "devnet") as string;
-const USDT_MAINNET = wellKnownMint("USDT", "mainnet-beta") as string;
+const USDT_MAINNET = wellKnownMint("USDT", "mainnet") as string;
 
 describe("isStrategyWithinDeclaredSupport", () => {
   it("accepts declared tokens on either cluster", () => {

@@ -16,7 +16,7 @@ export const MANAGED_RPC_ENV_KEYS = {
     nodit: "SOLANA_RPC_NODIT_DEVNET_API_KEY_URL",
     default: "SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL",
   },
-  "mainnet-beta": {
+  mainnet: {
     triton: "SOLANA_RPC_TRITON_MAINNET_API_KEY_URL",
     helius: "SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL",
     alchemy: "SOLANA_RPC_ALCHEMY_MAINNET_API_KEY_URL",
@@ -44,7 +44,7 @@ export const MANAGED_RPC_HOSTS = {
     nodit: "solana-devnet.nodit.io",
     default: null,
   },
-  "mainnet-beta": {
+  mainnet: {
     triton: "*.mainnet.rpcpool.com",
     helius: "mainnet.helius-rpc.com",
     alchemy: "solana-mainnet.g.alchemy.com",
@@ -78,5 +78,5 @@ export function managedRpcSlotUrl(envKey: string): string | undefined {
 /** Each cluster's public Solana Labs endpoint hosts, which only that cluster's slots may name. */
 export const PUBLIC_CLUSTER_HOSTS = {
   devnet: ["api.devnet.solana.com"],
-  "mainnet-beta": ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"],
+  mainnet: ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"],
 } as const satisfies Record<SolanaCluster, readonly string[]>;

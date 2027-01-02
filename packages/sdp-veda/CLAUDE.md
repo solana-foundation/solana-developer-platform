@@ -440,7 +440,7 @@ pnpm --filter @sdp/veda test
 Run both production vaults against an isolated mainnet fork (never a mainnet send):
 
 ```bash
-VEDA_SURFPOOL_CLUSTER=mainnet-beta \
+VEDA_SURFPOOL_CLUSTER=mainnet \
 VEDA_SURFPOOL_MAINNET_RPC_URL=https://api.mainnet-beta.solana.com \
 scripts/kora-surfpool/e2e-veda.sh
 ```

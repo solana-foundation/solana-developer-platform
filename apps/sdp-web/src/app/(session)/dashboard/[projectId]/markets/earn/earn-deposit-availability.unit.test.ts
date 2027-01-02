@@ -37,13 +37,13 @@ describe("earnVaultDepositAvailability", () => {
     // the environment gate now bites a mainnet-only provider, Jupiter Lend,
     // from a sandbox project.
     expect(
-      earnVaultDepositAvailability({ ...strategy, hostCluster: "mainnet-beta" }, "production", {
+      earnVaultDepositAvailability({ ...strategy, hostCluster: "mainnet" }, "production", {
         kamino: { entitled: true, configured: true, enabled: true },
       })
     ).toBe("available");
     expect(
       earnVaultDepositAvailability(
-        { ...strategy, provider: "jupiter_lend", hostCluster: "mainnet-beta" },
+        { ...strategy, provider: "jupiter_lend", hostCluster: "mainnet" },
         "sandbox",
         { jupiter_lend: { entitled: true, configured: true, enabled: true } }
       )
@@ -77,7 +77,7 @@ describe("earnVaultDepositAvailability", () => {
       earnVaultDepositAvailability(
         {
           ...strategy,
-          hostCluster: "mainnet-beta",
+          hostCluster: "mainnet",
           capabilities: {
             deposit: false,
             withdraw: true,
@@ -96,7 +96,7 @@ describe("earnVaultDepositAvailability", () => {
     // cluster: the pause is transient, the instrument's home cluster is not.
     expect(
       earnVaultDepositAvailability(
-        { ...strategy, fundable: false, hostCluster: "mainnet-beta", status: "paused" },
+        { ...strategy, fundable: false, hostCluster: "mainnet", status: "paused" },
         "sandbox",
         { kamino: { entitled: true, configured: true, enabled: true } }
       )
@@ -114,7 +114,7 @@ describe("earnVaultDepositAvailability", () => {
     const jupiter = {
       ...strategy,
       provider: "jupiter_lend",
-      hostCluster: "mainnet-beta" as const,
+      hostCluster: "mainnet" as const,
     };
     const access = {
       jupiter_lend: { entitled: true, configured: true, enabled: true },
@@ -132,7 +132,7 @@ describe("earnVaultDepositAvailability", () => {
       ...earnStrategyParticipation("ondo"),
       provider: "ondo",
       sourceKind: "rwa" as const,
-      hostCluster: "mainnet-beta" as const,
+      hostCluster: "mainnet" as const,
       depositSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
       withdrawalSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
       // Ondo is off the Earn shelf, so discovery marks its row `catalogue_only`.

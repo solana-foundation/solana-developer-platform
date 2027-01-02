@@ -61,7 +61,7 @@ const simulationReplySchema = z.object({
  * EARN_SWAP_FORK_RPC_URL=http://127.0.0.1:8899 pnpm --filter @sdp/api verify:earn-payout:surfpool
  */
 
-const MAINNET = "mainnet-beta";
+const MAINNET = "mainnet";
 const JUPITER_BUILD_URL = "https://api.jup.ag/swap/v2";
 // biome-ignore lint/security/noSecrets: Public Jupiter program address.
 const JUPITER_SWAP_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
@@ -269,7 +269,7 @@ async function verifyPayout(env: Env, entry: (typeof cases)[number]) {
         label: entry.provider,
         exposureFigures: {
           provider: entry.provider,
-          host_cluster: "mainnet-beta",
+          host_cluster: "mainnet",
           environment: "production",
           figures_status: "awaiting_metrics",
           metrics_observed_at: null,

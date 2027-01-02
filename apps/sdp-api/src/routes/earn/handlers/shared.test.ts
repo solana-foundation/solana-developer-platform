@@ -6,9 +6,9 @@ import { resolveDepositSwapRequest } from "./shared";
 
 const DEVNET_USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const DEVNET_USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
-const MAINNET_USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const MAINNET_USDG = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
-const MAINNET_USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+const MAINNET_USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const MAINNET_USDG = WELL_KNOWN_TOKENS.USDG.mints["mainnet"].address;
+const MAINNET_USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
 
 /** Resolve funding under the same cluster scope as the deposit route. */
 function swapRequestIn(environment: SdpEnvironment, fundingMint: string, slippageBps?: number) {
@@ -40,7 +40,7 @@ describe("resolveDepositSwapRequest", () => {
     );
   });
 
-  it.each([DEVNET_USDG, WELL_KNOWN_TOKENS.OUSD.mints["mainnet-beta"].address])(
+  it.each([DEVNET_USDG, WELL_KNOWN_TOKENS.OUSD.mints["mainnet"].address])(
     "refuses mainnet swap funding from %s outside the pinned set",
     (sourceTokenMint) => {
       expect(() => swapRequestIn("production", sourceTokenMint)).toThrowError(

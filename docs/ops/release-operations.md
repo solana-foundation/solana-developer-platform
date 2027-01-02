@@ -416,7 +416,7 @@ sdp-infra sets these on the service. The deployed start (`src/server.ts`, the on
 | Setting                                            | Holds                                                                                                       |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `SDP_RELEASE_CHANNEL`                              | the release channel; it decides which providers are served, per mode (platform account or customer account) |
-| `SAFE_PROXY_ALLOWED_CLUSTERS`                      | comma-separated Solana clusters this deployment serves, such as `devnet`, `mainnet-beta` or both            |
+| `SAFE_PROXY_ALLOWED_CLUSTERS`                      | comma-separated Solana clusters this deployment serves, such as `devnet`, `mainnet` or both                 |
 | `SAFE_PROXY_PROVIDER_TIMEOUT_MS`                   | how long one provider call may take                                                                         |
 | `SAFE_PROXY_AUDIENCE`                              | the audience callers' identity tokens must name                                                             |
 | `SAFE_PROXY_API_CALLER`, `SAFE_PROXY_CRON_CALLER`  | the service accounts of sdp-api and of the cron service (they must differ)                                  |

@@ -44,8 +44,8 @@ if (!env.JUPITER_SWAP_API_KEY?.trim()) throw new Error("Missing JUPITER_SWAP_API
 const allowedVersion = process.argv.includes("--v1") ? 1 : 0;
 
 await runInEnvironmentClusterScope("production", async () => {
-  const sources = earnSwapSourceTokens("mainnet-beta");
-  for (const { provider, providerReference } of earnShelfEntries("mainnet-beta")) {
+  const sources = earnSwapSourceTokens("mainnet");
+  for (const { provider, providerReference } of earnShelfEntries("mainnet")) {
     const deadline = createVaultDeadline();
     const client = resolveVaultDirectClient(env, provider, deadline);
     if (!client) throw new Error(`Missing deposit client for ${provider}`);

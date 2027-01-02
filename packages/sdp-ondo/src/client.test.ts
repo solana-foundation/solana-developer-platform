@@ -12,10 +12,10 @@ import { SdpOndoError } from "./errors";
  * env-gated smoke test is the only exception, per the repo rule.
  */
 
-const MAINNET = ONDO_DEPLOYMENTS["mainnet-beta"];
+const MAINNET = ONDO_DEPLOYMENTS["mainnet"];
 if (!MAINNET) throw new Error("test premise: mainnet deployment filled in");
 const USDY = MAINNET.usdyMint;
-const USDC = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC = wellKnownMint("USDC", "mainnet") as string;
 const OWNER = "C4XGF8r1gQP7p2PeKcRAFNwGAU1gCxiinRufqddY1m98";
 const USDY_ATA = "AM5oZfoUpUUpokKFVQgE23hmPAVw3dtEQatFHnMNP8DP";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -159,7 +159,7 @@ describe("buildVaultDeposit", () => {
       minSharesOut: "87.0",
     });
 
-    expect(plan.cluster).toBe("mainnet-beta");
+    expect(plan.cluster).toBe("mainnet");
     // Locally-built compute-unit limit first, then the admitted leg.
     expect(plan.instructions[0]?.programAddress).toBe(
       "ComputeBudget111111111111111111111111111111"
@@ -308,7 +308,7 @@ describe("readVaultPositions", () => {
       {
         providerReference: USDY,
         owner: OWNER,
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         shares: "3.5",
         withdrawableShares: "1",
         tokenValue: "4.006",

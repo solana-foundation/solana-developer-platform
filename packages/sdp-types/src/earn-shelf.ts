@@ -135,11 +135,11 @@ export type EarnShelf = {
   };
 };
 
-const mainnetHastra = HASTRA_DEPLOYMENTS["mainnet-beta"];
+const mainnetHastra = HASTRA_DEPLOYMENTS["mainnet"];
 if (!mainnetHastra) throw new Error("Hastra PRIME is on the shelf but has no mainnet deployment");
 
 const EARN_SHELF = {
-  "mainnet-beta": {
+  mainnet: {
     // The V1 Kamino shelf (BD, 2026-08-25, PRO-1727): short on purpose, each
     // a recognizable curator. AUM is the 2026-08-31 census in
     // `docs/earn/kamino-catalogue-inventory.md`, order of magnitude only.
@@ -171,9 +171,9 @@ const EARN_SHELF = {
     veda: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
     jupiter_lend: [
       // USDT: the original admitted Jupiter Lend market.
-      WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
+      WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address,
       // USDC: the admitted mainnet market with direct deposits and withdrawals.
-      WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+      WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
     ],
     // Hastra PRIME (Figure Democratized Prime): on 2026-12-18 after STRIDE
     // (2026-12-08), the jurisdiction rule and a Mainnet-fork run of deposit,

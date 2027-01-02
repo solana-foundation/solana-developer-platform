@@ -97,7 +97,7 @@ const mocks = vi.hoisted(() => ({
   canWrite: true,
   environment: "sandbox" as "sandbox" | "production",
   // Every cluster value useEarnStrategies was asked for, across renders.
-  strategiesClusterRequests: [] as Array<"devnet" | "mainnet-beta" | undefined>,
+  strategiesClusterRequests: [] as Array<"devnet" | "mainnet" | undefined>,
   refreshStrategies: vi.fn(),
   refreshPositions: vi.fn(),
   positionsAfterMovementIds: [] as string[],
@@ -220,13 +220,13 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   ...(await importOriginal<
     typeof import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data")
   >()),
-  useEarnStrategies: (options?: { cluster?: "devnet" | "mainnet-beta" }) =>
+  useEarnStrategies: (options?: { cluster?: "devnet" | "mainnet" }) =>
     withDiscoveryCapabilities(
       (() => {
         mocks.strategiesClusterRequests.push(options?.cluster);
         // The Strategies tab's mainnet preview shelf. Rows arrive `fundable: false`,
         // exactly as the API derives them for a sandbox project.
-        if (options?.cluster === "mainnet-beta") {
+        if (options?.cluster === "mainnet") {
           const mainnetUnavailable =
             mocks.mainnetStrategiesUnavailable || mocks.mainnetStrategiesLoading;
           return {
@@ -252,7 +252,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                     riskMetadata: { tvlUsd: 32_000_000 },
                     liquidityTerm: "instant",
                     status: "active",
-                    hostCluster: "mainnet-beta",
+                    hostCluster: "mainnet",
                     fundable: false,
                     createdAt: "2026-08-18T00:00:00.000Z",
                     updatedAt: "2026-08-18T00:00:00.000Z",
@@ -274,7 +274,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                     riskMetadata: { tvlUsd: 40_000_000 },
                     liquidityTerm: "instant",
                     status: "active",
-                    hostCluster: "mainnet-beta",
+                    hostCluster: "mainnet",
                     fundable: false,
                     createdAt: "2026-08-18T00:00:00.000Z",
                     updatedAt: "2026-08-18T00:00:00.000Z",
@@ -293,7 +293,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                     riskMetadata: { tvlUsd: 18_000_000 },
                     liquidityTerm: "instant",
                     status: "active",
-                    hostCluster: "mainnet-beta",
+                    hostCluster: "mainnet",
                     fundable: false,
                     createdAt: "2026-08-18T00:00:00.000Z",
                     updatedAt: "2026-08-18T00:00:00.000Z",
@@ -1378,7 +1378,7 @@ describe("EarnHoldingsWorkspace", () => {
   ] as const)(
     "values a held %s by its own mint in both tables, naming it where the mark can't",
     (symbol, value, figure, note, spokenOnly) => {
-      mocks.livePositionTokenMint = requiredWellKnownMint(symbol, "mainnet-beta");
+      mocks.livePositionTokenMint = requiredWellKnownMint(symbol, "mainnet");
       mocks.livePositionTokenValue = value;
       renderWorkspace();
 
@@ -1649,7 +1649,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.walletBalances = [
       {
         token: "PYUSD",
-        mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address,
+        mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address,
         amount: "40000000",
         uiAmount: "40",
         decimals: 6,
@@ -2549,7 +2549,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
       .closest("section");
     expect(section).not.toBeNull();
     const catalogue = within(section as HTMLElement);
-    expect(mocks.strategiesClusterRequests).toContain("mainnet-beta");
+    expect(mocks.strategiesClusterRequests).toContain("mainnet");
     expect(catalogue.queryByRole("switch")).toBeNull();
 
     const mainnetRow = catalogue.getByText("Kamino JLP Vault").closest("tr");
@@ -2581,7 +2581,7 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
 
     expect(screen.queryByRole("switch")).toBeNull();
     // Production's default shelf is already mainnet, so no explicit cluster is needed.
-    expect(mocks.strategiesClusterRequests).not.toContain("mainnet-beta");
+    expect(mocks.strategiesClusterRequests).not.toContain("mainnet");
   });
 
   it("shows the whole curated devnet shelf in Sandbox, whatever the mainnet shelf lists", () => {

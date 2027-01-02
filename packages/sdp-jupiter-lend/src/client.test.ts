@@ -134,7 +134,7 @@ describe("JupiterLendVaultDirectClient", () => {
         instruction: vi
           .fn()
           .mockResolvedValue(
-            instruction(new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"] as string))
+            instruction(new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"] as string))
           ),
       })),
     }));
@@ -143,7 +143,7 @@ describe("JupiterLendVaultDirectClient", () => {
         instruction: vi
           .fn()
           .mockResolvedValue(
-            instruction(new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"] as string))
+            instruction(new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"] as string))
           ),
       })),
     }));
@@ -527,7 +527,7 @@ describe("JupiterLendVaultDirectClient", () => {
         {
           providerReference: market.assetMint,
           owner: owner.toBase58(),
-          cluster: "mainnet-beta",
+          cluster: "mainnet",
           shares: "4.5",
           withdrawableShares: "4.5",
           tokenValue: "4.736839",
@@ -877,7 +877,7 @@ describe("JupiterLendVaultDirectClient", () => {
         new BN(2_000_000)
       );
       expect(plan.instructions.at(-1)?.programAddress).toBe(
-        JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]
+        JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"]
       );
     });
   });

@@ -143,7 +143,7 @@ function buildApp() {
   });
   app.all(RPC_CLUSTER_MISMATCH_PATH, () => {
     throw new RpcUnavailableError("cluster_mismatch", "serves a different cluster", {
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
       genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
     });
   });
@@ -356,10 +356,10 @@ describe("createApp onError", () => {
 
   // HOO-1886: every way RPC can be unavailable is one 503 with a reason.
   it.each([
-    [RPC_RATE_LIMITED_PATH, { reason: "upstream_unavailable", cluster: "mainnet-beta" }, "2"],
+    [RPC_RATE_LIMITED_PATH, { reason: "upstream_unavailable", cluster: "mainnet" }, "2"],
     [RPC_TIMEOUT_PATH, { reason: "upstream_unavailable" }, "2"],
     [RPC_NOT_CONFIGURED_PATH, { reason: "not_configured", cluster: "devnet" }, null],
-    [RPC_CLUSTER_MISMATCH_PATH, { reason: "cluster_mismatch", cluster: "mainnet-beta" }, null],
+    [RPC_CLUSTER_MISMATCH_PATH, { reason: "cluster_mismatch", cluster: "mainnet" }, null],
   ])("answers %s with 503 RPC_UNAVAILABLE and its reason", async (path, details, retryAfter) => {
     const app = buildApp();
 

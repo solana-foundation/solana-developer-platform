@@ -120,7 +120,7 @@ describe("Earn submission toast", () => {
         positionId: "position-1",
         signature: "5ignature",
         source: { walletId: "wallet-1" },
-        settledAmount: { mint: requiredWellKnownMint("USDC", "mainnet-beta"), value: "250" },
+        settledAmount: { mint: requiredWellKnownMint("USDC", "mainnet"), value: "250" },
         settlementOutcome: "delivered",
       },
     });

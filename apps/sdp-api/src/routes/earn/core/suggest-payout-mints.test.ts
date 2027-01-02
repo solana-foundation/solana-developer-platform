@@ -10,8 +10,8 @@ import * as executionRegistry from "@/services/earn/execution-registry";
 import { env as testEnv } from "@/test/helpers/env";
 import { attachPayoutSuggestions, suggestPayoutMints } from "./payout-suggestion";
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
 const offered = { ...testEnv, EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: "key" };
 const INSTANT = new Set(["kamino", "veda"]);
 const QUEUED = new Set(["veda"]);

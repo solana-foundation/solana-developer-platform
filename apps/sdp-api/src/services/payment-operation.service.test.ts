@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { normalizePaymentToken, rampTransferTokenMint } from "@/services/payment-operation.service";
 
 const USDC_MINT_BY_ENVIRONMENT = [
-  ["production", WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address],
+  ["production", WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address],
   ["sandbox", WELL_KNOWN_TOKENS.USDC.mints.devnet.address],
 ] as const satisfies readonly (readonly [SdpEnvironment, string])[];
 
@@ -32,12 +32,12 @@ describe("normalizePaymentToken", () => {
       "sandbox",
       "devnet",
       WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
-      WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+      WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
     ],
     [
       "production",
-      "mainnet-beta",
-      WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+      "mainnet",
+      WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
       WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
     ],
   ] as const satisfies readonly (readonly [SdpEnvironment, SolanaCluster, string, string])[])(

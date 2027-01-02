@@ -1391,7 +1391,7 @@ describe("deposit sync coverage", () => {
 
   it("does not take a catalogue address on a cluster where it holds another mint", async () => {
     // The mainnet USDS address holds an unrelated mint on devnet.
-    const usds = WELL_KNOWN_TOKENS.USDS.mints["mainnet-beta"].address;
+    const usds = WELL_KNOWN_TOKENS.USDS.mints["mainnet"].address;
     setHistory([sig(1)]);
     chain.movements.set(sig(1), [deposit(sig(1), "0", "7", usds), deposit(sig(1), "1", "8")]);
 

@@ -2262,7 +2262,7 @@ describe("payment transfer batches", () => {
     );
   });
 
-  it("builds a Production project's USDC batch on mainnet-beta with the mainnet mint", async () => {
+  it("builds a Production project's USDC batch on mainnet with the mainnet mint", async () => {
     await seedProductionPrivyWallet({
       custodyWalletId: "cwlt_batch_production",
       publicKey: source.address,
@@ -2278,10 +2278,10 @@ describe("payment transfer batches", () => {
     );
 
     expect(rpc.calls).toContainEqual({
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
       method: "getAccountInfo",
     });
-    expect(rpc.calls.filter((call) => call.cluster !== "mainnet-beta")).toEqual([]);
+    expect(rpc.calls.filter((call) => call.cluster !== "mainnet")).toEqual([]);
     expect(created.batch.token).toBe(MAINNET_USDC_MINT);
     expect(created.transfers.map((t) => t.token)).toEqual([MAINNET_USDC_MINT]);
   });

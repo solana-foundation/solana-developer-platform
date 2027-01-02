@@ -4,9 +4,9 @@ import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { earnAmountLabel, earnRowAmount } from "./earn-row-amount";
 import type { EarnUnit } from "./earn-unit";
 
-const USDC = { mint: requiredWellKnownMint("USDC", "mainnet-beta") };
-const USDG = { mint: requiredWellKnownMint("USDG", "mainnet-beta") };
-const USDY = { mint: requiredWellKnownMint("USDY", "mainnet-beta") };
+const USDC = { mint: requiredWellKnownMint("USDC", "mainnet") };
+const USDG = { mint: requiredWellKnownMint("USDG", "mainnet") };
+const USDY = { mint: requiredWellKnownMint("USDY", "mainnet") };
 
 /** An amount on a row whose mark shows USDC. */
 function rowAmount(

@@ -206,7 +206,7 @@ describe("withJupiterLendReadSharing", () => {
 });
 
 describe("jupiterLendConnection", () => {
-  const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
+  const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"]);
   // The SDK's PDA [lending, USDT, jlUSDT] for the admitted market.
   const LENDING_PDA = "F7tLdeF2YZZex9MR8HgGggyFiz7UU2UgUube2tmfwNPE";
   const lookup = {

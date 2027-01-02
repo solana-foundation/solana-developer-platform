@@ -3,7 +3,7 @@ import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { sumByUnit } from "./earn-unit";
 
 const mint = (symbol: "USDC" | "USDT" | "USDG" | "EURC" | "SOL") =>
-  requiredWellKnownMint(symbol, "mainnet-beta");
+  requiredWellKnownMint(symbol, "mainnet");
 
 describe("sumByUnit", () => {
   it("adds every USD stablecoin into one dollar total, which leads the other tokens", () => {

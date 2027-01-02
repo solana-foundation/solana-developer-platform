@@ -17,7 +17,7 @@ import { checkWisdomTreeConnectApproval, resetWisdomTreeTokenCache } from "./con
 const client = new WisdomTreeEarnClient();
 
 const WTGXX = WISDOMTREE_FUNDS[0];
-const MAINNET_USDC = wellKnownMint("USDC", "mainnet-beta");
+const MAINNET_USDC = wellKnownMint("USDC", "mainnet");
 
 const credential = JSON.stringify({
   clientId: "client-id",
@@ -153,7 +153,7 @@ describe("listStrategies", () => {
       underlyingSource: "wtgxx",
       depositMints: [MAINNET_USDC],
       shareMint: WTGXX.mint,
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       apyType: "variable",
       liquidityTerm: "delayed",
       redemptionDelayDays: 1,

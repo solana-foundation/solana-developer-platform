@@ -36,9 +36,7 @@ describe("devnet discovery", () => {
         (url) => url.startsWith(devnet.docsUrl) || url === `${devnet.apiUrl}/openapi.json`
       )
     );
-    assert.ok(
-      skill.includes("| Production (mainnet-beta) | `https://platform.solana.com/docs.md`")
-    );
+    assert.ok(skill.includes("| Production (mainnet) | `https://platform.solana.com/docs.md`"));
   });
 });
 

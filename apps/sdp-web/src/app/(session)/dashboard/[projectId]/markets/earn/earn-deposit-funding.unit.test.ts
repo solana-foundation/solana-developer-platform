@@ -8,9 +8,9 @@ import {
   walletSpendable,
 } from "./earn-deposit-funding";
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const USDG = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
-const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const USDG = WELL_KNOWN_TOKENS.USDG.mints["mainnet"].address;
+const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
 const FUNDING_MINTS = [USDC, USDG, PYUSD];
 
 describe("walletFundingMints", () => {
@@ -72,7 +72,7 @@ describe("fundingMintDecimals", () => {
   it("takes the wallet's own row, else the curated catalogue, else nothing", () => {
     expect(fundingMintDecimals({ balances: [testTokenBalance(USDC, "1", 9)] }, USDC)).toBe(9);
     expect(fundingMintDecimals({ balances: [] }, PYUSD)).toBe(
-      WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].decimals
+      WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].decimals
     );
     expect(fundingMintDecimals({ balances: [] }, "unlisted-mint")).toBeUndefined();
   });

@@ -63,7 +63,7 @@ describe("rethrowVaultProviderFailure", () => {
   });
 
   it("requires a direct deposit and the proven source mint before attributing a shortfall", () => {
-    const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const mint = WELL_KNOWN_TOKENS.USDC.mints.mainnet.address;
     const error = Object.assign(
       new TestProviderError("DEPOSIT_REFUSED", "Missing deposit source"),
       {

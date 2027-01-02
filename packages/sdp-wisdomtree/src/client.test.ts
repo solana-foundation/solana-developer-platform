@@ -28,7 +28,7 @@ import {
 import { deriveExtraAccountMetasAddress } from "./transfer-hook";
 
 const WTGXX = WISDOMTREE_FUNDS[0];
-const USDC = wellKnownMint("USDC", "mainnet-beta") as string;
+const USDC = wellKnownMint("USDC", "mainnet") as string;
 const TOKEN_2022 = SPL_TOKEN_PROGRAMS["token-2022"];
 
 const OWNER = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
@@ -84,7 +84,7 @@ describe("capability shape", () => {
 
   it("declares the same programs the output guard enforces", () => {
     const client = offlineClient(fakeReader({}));
-    const mainnet = client.sponsoredPrograms("mainnet-beta");
+    const mainnet = client.sponsoredPrograms("mainnet");
     expect(mainnet).toContain("F4wFSShcdmaHWGRRXhCHinNTt8spgdh26Wi8hbN2Rzbh");
     // Devnet declares no WisdomTree-specific program — nothing is deployed there.
     expect(client.sponsoredPrograms("devnet")).not.toContain(
@@ -141,7 +141,7 @@ describe("buildVaultDeposit", () => {
       amount: "100.25",
     });
 
-    expect(plan.cluster).toBe("mainnet-beta");
+    expect(plan.cluster).toBe("mainnet");
     expect(plan.assetIdentity).toEqual({ depositTokenMint: USDC, shareMint: WTGXX.mint });
     expect(plan.accepted).toEqual({ amount: "100.25" });
     await assertFireblocksProposal(plan, OWNER);
@@ -230,11 +230,11 @@ describe("buildVaultWithdrawal", () => {
       // Hook resolution needs the live ExtraAccountMetaList: one literal extra.
       [String(
         await deriveExtraAccountMetasAddress(
-          address(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"] as string),
+          address(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"] as string),
           address(WTGXX.mint)
         )
       )]: {
-        owner: WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"] as string,
+        owner: WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"] as string,
         data: extraAccountMetaListAccount([literalHookEntry(USDC)]),
       },
     });
@@ -258,7 +258,7 @@ describe("buildVaultWithdrawal", () => {
     expect(params.get("currency")).toBe("USDC");
     expect(params.get("blockchain")).toBe("Solana");
 
-    expect(plan.cluster).toBe("mainnet-beta");
+    expect(plan.cluster).toBe("mainnet");
     expect(plan.accepted).toEqual({ shares: "12.5" });
     await assertFireblocksProposal(plan, OWNER);
     expect(plan.assetIdentity).toEqual({ depositTokenMint: USDC, shareMint: WTGXX.mint });
@@ -317,7 +317,7 @@ describe("readVaultPositions", () => {
       {
         providerReference: WTGXX.mint,
         owner: OWNER,
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         shares: "37.969751026",
         withdrawableShares: "37.969751026",
         tokenMint: USDC,

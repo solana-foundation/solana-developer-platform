@@ -34,7 +34,7 @@ import { jupiterLendConnection } from "./rpc";
 const RPC = "https://rpc.coupling.invalid";
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
-const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
+const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet"]);
 const LIQUIDITY_PROGRAM = getLiquidityProgramId("main");
 const REWARDS_PROGRAM = new PublicKey("jup7TthsMgcR9Y3L277b8Eo9uboVSmu1utkuXHNUKar");
 const LENDING_DISCRIMINATOR = "PiDuNSLmEPr";
@@ -394,7 +394,7 @@ function recordingMints(fields: Set<string>) {
 }
 
 it("declares the SDK's Liquidity program for mainnet sponsorship only", () => {
-  expect(client().sponsoredPrograms("mainnet-beta")).toEqual([
+  expect(client().sponsoredPrograms("mainnet")).toEqual([
     ATA_PROGRAM.toBase58(),
     LENDING_PROGRAM.toBase58(),
     LIQUIDITY_PROGRAM.toBase58(),

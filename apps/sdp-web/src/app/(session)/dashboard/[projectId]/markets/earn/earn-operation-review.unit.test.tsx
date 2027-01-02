@@ -535,7 +535,7 @@ describe("Earn operation review", () => {
   it.each(["6.999000", null])(
     "shows a verified payout of %s without substituting the quote",
     (paid) => {
-      const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+      const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
       const finished = operation({
         kind: "earn.withdraw",
         intent: {
@@ -579,8 +579,8 @@ describe("Earn operation review", () => {
 
   it("reads a funding swap as one Swap row before submission", () => {
     const step = operation();
-    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
     step.terms.inputAmount = { mint: usdc, value: "100" };
     step.terms.swap = {
       quotedOutput: { mint: pyusd, value: "99.874531" },
@@ -598,8 +598,8 @@ describe("Earn operation review", () => {
   });
 
   it("shows a payout swap's terms before a withdrawal opened from Activity can be confirmed", () => {
-    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
     const withdrawal = operation({
       kind: "earn.withdraw",
       intent: {

@@ -132,7 +132,7 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
 }
 
 it("a mainnet deployment holding no platform credentials refuses devnet and platform custody before reading a credential, and forwards a customer's on mainnet", async (t) => {
-  t.mock.property(deployment, "allowedClusters", ["mainnet-beta"]);
+  t.mock.property(deployment, "allowedClusters", ["mainnet"]);
   const { store } = await localFileStore(t);
   await store.create(CREDENTIAL_ID, "privy", JSON.stringify(CUSTOMER_PRIVY), NO_DEADLINE);
   const reads = t.mock.method(store, "read");
@@ -485,7 +485,7 @@ it("refuses a provider outside the release channel on any cluster and still forw
   const answers = [
     await answerOf(await forwardApp.send(refusedPath)),
     await answerOf(await forwardApp.send(ALLOWED_ENDPOINTS[offered].path)),
-    await answerOf(await forwardApp.send(refusedPath.replace(SERVED_CLUSTER, "mainnet-beta"))),
+    await answerOf(await forwardApp.send(refusedPath.replace(SERVED_CLUSTER, "mainnet"))),
   ];
 
   const error = "sdp_safe_proxy_provider_not_in_release_channel";

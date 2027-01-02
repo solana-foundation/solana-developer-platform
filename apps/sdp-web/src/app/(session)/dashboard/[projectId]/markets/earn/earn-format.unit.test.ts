@@ -24,9 +24,9 @@ import {
   formatUsd,
 } from "./earn-format";
 
-const USDC_MINT = requiredWellKnownMint("USDC", "mainnet-beta");
-const USDY_MINT = requiredWellKnownMint("USDY", "mainnet-beta");
-const SOL_MINT = requiredWellKnownMint("SOL", "mainnet-beta");
+const USDC_MINT = requiredWellKnownMint("USDC", "mainnet");
+const USDY_MINT = requiredWellKnownMint("USDY", "mainnet");
+const SOL_MINT = requiredWellKnownMint("SOL", "mainnet");
 const t = (key: string) => key.split(".").at(-1) ?? key;
 
 describe("Earn operation amounts", () => {
@@ -285,7 +285,7 @@ describe("earnStrategyLiquidityLabel", () => {
       status: "active",
       depositSlippage: null,
       withdrawalSlippage: null,
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       fundable: true,
       feeSponsored: false,
       createdAt: "2026-12-01T00:00:00.000Z",

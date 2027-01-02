@@ -4,7 +4,8 @@ import {
   SAFE_PROXY_PROVIDERS,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
-import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import { solanaClusterSchema } from "@sdp/types/solana-cluster-schema";
+import { LEGACY_MAINNET_CLUSTER, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { JsonValue } from "@/lib/idempotency";
 
@@ -15,13 +16,14 @@ const TEST_SAFE_PROXY_ORIGIN = `http://127.0.0.1:${TEST_SAFE_PROXY_PORT}`;
 
 /** Where the API sends `provider`'s requests on `cluster`, before the provider's own path. */
 export function safeProxyBase(provider: SafeProxyProvider, cluster: SolanaCluster): string {
-  return `${TEST_SAFE_PROXY_ORIGIN}/${provider}/${cluster}`;
+  // The API still names mainnet `mainnet-beta` to Safe Proxy (see `createSafeProxySender`).
+  return `${TEST_SAFE_PROXY_ORIGIN}/${provider}/${cluster === "mainnet" ? LEGACY_MAINNET_CLUSTER : cluster}`;
 }
 
 const proxiedPathSchema = z.tuple([
   z.literal(""),
   z.enum(SAFE_PROXY_PROVIDERS),
-  z.enum(SOLANA_CLUSTERS),
+  solanaClusterSchema,
 ]);
 
 /** One request the API sent through Safe Proxy, as Safe Proxy reads it. */

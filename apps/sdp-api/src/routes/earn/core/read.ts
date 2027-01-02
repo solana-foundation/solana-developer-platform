@@ -30,6 +30,7 @@ import { getAuth, requireProjectId } from "@/lib/auth";
 import { internalError, notFound } from "@/lib/errors";
 import { invalidField } from "@/lib/field-errors";
 import { success } from "@/lib/response";
+import { wireCluster } from "@/lib/wire-cluster";
 import type { ValidatedContext } from "@/middleware/validate";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
@@ -215,7 +216,14 @@ export async function readEarnDiscovery(
 export async function listEarnDiscovery(
   c: ValidatedContext<{ query: typeof earnDashboardDiscoveryQuerySchema }>
 ) {
-  return success(c, await readEarnDiscovery(c, c.req.valid("query")));
+  const discovery = await readEarnDiscovery(c, c.req.valid("query"));
+  return success(c, {
+    ...discovery,
+    strategies: discovery.strategies.map((strategy) => ({
+      ...strategy,
+      hostCluster: wireCluster(strategy.hostCluster),
+    })),
+  });
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {

@@ -21,7 +21,7 @@ import { isStrategyWithinDeclaredSupport } from "#/support";
 import { HastraEarnClient } from "./client";
 
 const client = new HastraEarnClient();
-const MAINNET = HASTRA_DEPLOYMENTS["mainnet-beta"];
+const MAINNET = HASTRA_DEPLOYMENTS["mainnet"];
 assert.ok(MAINNET, "test premise: Hastra's verified mainnet deployment is registered");
 const MAINNET_PRIME_MINT = MAINNET.primeMint;
 
@@ -58,20 +58,20 @@ describe("Hastra deployment registry", () => {
   });
 
   it("admits only mainnet USDC as a deposit mint", () => {
-    const mainnetUsdc = wellKnownMint("USDC", "mainnet-beta");
+    const mainnetUsdc = wellKnownMint("USDC", "mainnet");
     const devnetUsdc = wellKnownMint("USDC", "devnet");
     assert.ok(mainnetUsdc);
     assert.ok(devnetUsdc);
-    assert.deepEqual(hastraDepositMints("mainnet-beta"), [mainnetUsdc]);
-    assert.equal(isHastraDepositMint(mainnetUsdc, "mainnet-beta"), true);
-    assert.equal(isHastraDepositMint(devnetUsdc, "mainnet-beta"), false);
+    assert.deepEqual(hastraDepositMints("mainnet"), [mainnetUsdc]);
+    assert.equal(isHastraDepositMint(mainnetUsdc, "mainnet"), true);
+    assert.equal(isHastraDepositMint(devnetUsdc, "mainnet"), false);
   });
 });
 
 describe("Hastra provider policy", () => {
   it("registers a dormant mainnet-only vault-direct provider", () => {
     assert.equal(EARN_PROVIDER_DEPOSIT_STYLE.hastra, "vault_direct");
-    assert.deepEqual(EARN_PROVIDER_DEPLOYED_CLUSTERS.hastra, ["mainnet-beta"]);
+    assert.deepEqual(EARN_PROVIDER_DEPLOYED_CLUSTERS.hastra, ["mainnet"]);
   });
 
   it("states atomic ordinary settlement and the executable slippage contracts", () => {
@@ -104,9 +104,9 @@ describe("HastraEarnClient", () => {
     assert.equal(snapshot.name, "Hastra PRIME");
     assert.equal(snapshot.sourceKind, "rwa");
     assert.equal(snapshot.underlyingSource, "figure-democratized-prime-home-equity");
-    assert.deepEqual(snapshot.depositMints, [wellKnownMint("USDC", "mainnet-beta")]);
+    assert.deepEqual(snapshot.depositMints, [wellKnownMint("USDC", "mainnet")]);
     assert.equal(snapshot.shareMint, MAINNET.primeMint);
-    assert.equal(snapshot.hostCluster, "mainnet-beta");
+    assert.equal(snapshot.hostCluster, "mainnet");
     assert.equal(snapshot.apyType, "variable");
     assert.equal(snapshot.currentApy, "0.061336");
     assert.equal(snapshot.liquidityTerm, "delayed");

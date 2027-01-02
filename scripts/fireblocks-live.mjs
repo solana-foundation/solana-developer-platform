@@ -30,12 +30,12 @@ export function validateConfig(config) {
   assert(/^[a-zA-Z0-9_-]{1,128}$/.test(config.custodyWalletId), "Invalid custodyWalletId");
   if (config.feePayer !== undefined)
     assert(ADDRESS.test(config.feePayer), "Invalid fee payer address");
-  assert.equal(config.network, "mainnet-beta", "This runner is explicitly for mainnet-beta");
+  assert.equal(config.network, "mainnet", "This runner is explicitly for mainnet");
   return {
     baseUrl: base.origin,
     rpcUrl: rpc.href,
     custodyWalletId: config.custodyWalletId,
-    network: "mainnet-beta",
+    network: "mainnet",
     feePayer: config.feePayer,
     payment: config.payment,
   };
@@ -244,13 +244,13 @@ export async function runLive(rawConfig, mode, options = {}) {
       ],
     ]);
   const [genesis, accounts] = await rpc(preflightReads);
-  assert.equal(genesis, MAINNET_GENESIS, "RPC is not Solana mainnet-beta");
+  assert.equal(genesis, MAINNET_GENESIS, "RPC is not Solana mainnet");
   const payerLamports = mode === "signer" ? (accounts.value[1]?.lamports ?? 0) : null;
   const sourceLamports = mode === "status" ? null : (accounts.value[0]?.lamports ?? 0);
   log(
     JSON.stringify({
       check: "preflight",
-      network: "mainnet-beta",
+      network: "mainnet",
       wallet: wallet.publicKey,
       feePayer: config.feePayer,
       feePayerLamports: payerLamports,

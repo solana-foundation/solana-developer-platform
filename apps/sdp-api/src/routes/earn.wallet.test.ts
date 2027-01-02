@@ -393,7 +393,7 @@ describe("core deposit preparation replaces legacy deposit builds", () => {
   it("refuses an unknown or wrong-cluster strategy before building", async () => {
     await seedAuth();
     expect((await prepareDeposit(depositBody("missing"))).status).toBe(404);
-    const strategy = await seedStrategy({ hostCluster: "mainnet-beta" });
+    const strategy = await seedStrategy({ hostCluster: "mainnet" });
     expect((await prepareDeposit(depositBody(strategy.id))).status).toBe(400);
     expect(spies.deposit).not.toHaveBeenCalled();
   });

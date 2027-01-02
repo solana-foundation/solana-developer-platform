@@ -39,7 +39,7 @@ const position: EarnVaultPosition = {
   providerReference: "vault",
   label: "Treasury holding",
   custodyWalletId: "wallet-1",
-  tokenMint: requiredWellKnownMint("USDC", "mainnet-beta"),
+  tokenMint: requiredWellKnownMint("USDC", "mainnet"),
   shareMint: TEST_SHARE_MINT,
   feeSponsored: false,
   createdAt: "2026-11-01T00:00:00Z",

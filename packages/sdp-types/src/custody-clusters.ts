@@ -25,7 +25,7 @@ export const CUSTODY_CLUSTER_CONFIG = {
     ibm_haven: { origin: "https://api.digitalassets.ibm.com", network: "SolanaDevnet" },
     utila: { origin: "https://api.utila.io", network: "networks/solana-devnet" },
   },
-  "mainnet-beta": {
+  mainnet: {
     fireblocks: { origin: "https://api.fireblocks.io", nativeAsset: "SOL" },
     privy: { origin: "https://api.privy.io/v1" },
     coinbase_cdp: { origin: "https://api.cdp.coinbase.com/platform", network: "solana" },

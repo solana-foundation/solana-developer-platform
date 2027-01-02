@@ -46,7 +46,7 @@ describe("Earn composition database cache", () => {
       redemptionDelayDays: null,
       riskMetadata: {},
       status: "active",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       environment: "production",
       ...overrides,
     });
@@ -59,15 +59,15 @@ describe("Earn composition database cache", () => {
     const mirror = await seed({ environment: "sandbox" });
     const claims = (
       await Promise.all([
-        repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet-beta"]),
-        repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet-beta"]),
+        repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet"]),
+        repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet"]),
       ])
     ).flat();
     expect(claims).toHaveLength(1);
     const claim = claims[0];
     if (!claim) throw new Error("Missing claim");
     await repo.save("kamino", claim, snapshot);
-    expect(await repo.claim("kamino", ["production"], ["mainnet-beta"])).toEqual([]);
+    expect(await repo.claim("kamino", ["production"], ["mainnet"])).toEqual([]);
     expect(await repo.read([production, mirror])).toEqual(
       new Map([
         [production.id, snapshot],
@@ -95,8 +95,8 @@ describe("Earn composition database cache", () => {
     await seed({ providerReference: "sandbox-only", environment: "sandbox" });
 
     const batches = await Promise.all([
-      repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet-beta"]),
-      repo.claim("kamino", ["sandbox"], ["mainnet-beta"]),
+      repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet"]),
+      repo.claim("kamino", ["sandbox"], ["mainnet"]),
     ]);
     const keys = batches.map((batch) => batch.map((claim) => claim.provider_reference));
     for (const batch of keys) expect(batch).toEqual([...batch].sort());
@@ -107,9 +107,9 @@ describe("Earn composition database cache", () => {
     await seed({ environment: "sandbox" });
     await seed({ providerReference: "devnet", hostCluster: "devnet" });
     await seed({ providerReference: "retired", status: "deprecated" });
-    expect(await repo.claim("kamino", ["production"], ["mainnet-beta"])).toEqual([]);
-    expect(await repo.claim("veda", ["sandbox"], ["mainnet-beta"])).toEqual([]);
-    expect(await repo.claim("kamino", ["sandbox"], ["mainnet-beta"])).toHaveLength(1);
+    expect(await repo.claim("kamino", ["production"], ["mainnet"])).toEqual([]);
+    expect(await repo.claim("veda", ["sandbox"], ["mainnet"])).toEqual([]);
+    expect(await repo.claim("kamino", ["sandbox"], ["mainnet"])).toHaveLength(1);
   });
 
   it("counts mirrors once before the limit and rotates the oldest attempts first", async () => {
@@ -118,14 +118,14 @@ describe("Earn composition database cache", () => {
       await seed({ providerReference });
       await seed({ providerReference, environment: "sandbox" });
     }
-    const first = await repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet-beta"]);
+    const first = await repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet"]);
     expect(first).toHaveLength(100);
     // Simulate the next refresh slot: the claimed hundred become stale again,
     // the last five have never been attempted.
     await db
       .prepare("UPDATE earn_vault_compositions SET last_attempt_slot = last_attempt_slot - 1")
       .run();
-    const second = await repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet-beta"]);
+    const second = await repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet"]);
     const alreadyClaimed = new Set(first.map((claim) => claim.provider_reference));
     const missing = references.filter((reference) => !alreadyClaimed.has(reference));
     // Never-attempted vaults come ahead of re-claims, so the unclaimed tail
@@ -143,13 +143,13 @@ describe("Earn composition database cache", () => {
 
   it("retains old timestamps after a failed attempt and fences a late writer from an earlier slot", async () => {
     const strategy = await seed();
-    const [first] = await repo.claim("kamino", ["production"], ["mainnet-beta"]);
+    const [first] = await repo.claim("kamino", ["production"], ["mainnet"]);
     if (!first) throw new Error("Missing first claim");
     await repo.save("kamino", first, snapshot);
     await db
       .prepare("UPDATE earn_vault_compositions SET last_attempt_slot = last_attempt_slot - 1")
       .run();
-    const [retry] = await repo.claim("kamino", ["production"], ["mainnet-beta"]);
+    const [retry] = await repo.claim("kamino", ["production"], ["mainnet"]);
     if (!retry) throw new Error("Missing retry claim");
     // No save is made on failure: the snapshot and its source age stay intact.
     expect((await repo.read([strategy])).get(strategy.id)).toEqual(snapshot);
@@ -167,7 +167,7 @@ describe("Earn composition database cache", () => {
     const mainnet = await seed();
     const devnet = await seed({ environment: "sandbox", hostCluster: "devnet" });
     const other = await seed({ provider: "veda" });
-    const [claim] = await repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet-beta"]);
+    const [claim] = await repo.claim("kamino", SDP_ENVIRONMENTS, ["mainnet"]);
     if (!claim) throw new Error("Missing claim");
     await repo.save("kamino", claim, snapshot);
     expect(await repo.read([mainnet, devnet, other])).toEqual(new Map([[mainnet.id, snapshot]]));

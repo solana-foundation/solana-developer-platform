@@ -274,7 +274,7 @@ describe("projectContextMiddleware", () => {
       expect(await res.json()).toEqual({
         projectId: PRODUCTION_PROJECT_ID,
         environment: "production",
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
       });
     });
 

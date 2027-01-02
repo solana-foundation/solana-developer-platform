@@ -1,6 +1,6 @@
 {
   "baseUrl": "http://127.0.0.1:8787",
-  "network": "mainnet-beta",
+  "network": "mainnet",
   "projectId": "REPLACE_WITH_PRODUCTION_PROJECT_ID",
   "custodyWalletId": "REPLACE_WITH_CUSTODY_WALLET_ID",
   "rpcUrl": "https://api.mainnet-beta.solana.com",

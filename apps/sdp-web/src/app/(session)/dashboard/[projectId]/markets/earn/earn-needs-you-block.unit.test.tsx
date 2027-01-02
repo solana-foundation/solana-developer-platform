@@ -13,7 +13,7 @@ import { EarnNeedsYouBlock } from "./earn-needs-you-block";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
-const USDC_MINT = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC_MINT = requiredWellKnownMint("USDC", "mainnet");
 const EARN = `/dashboard/${SANDBOX_PROJECT.id}/markets/earn`;
 
 function operation(id: string, overrides: Partial<Operation> = {}): Operation {

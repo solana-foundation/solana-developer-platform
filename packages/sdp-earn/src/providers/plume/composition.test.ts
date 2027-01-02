@@ -97,7 +97,7 @@ describe("Plume cached offering details", () => {
     const data = fixture();
     const paths = serve(data);
     assert.equal(supportsComposition(client), true);
-    assert.deepEqual(client.compositionClusters, ["mainnet-beta"]);
+    assert.deepEqual(client.compositionClusters, ["mainnet"]);
     const result = await client.readStrategyComposition(vault.shareMint);
     assert.deepEqual(result.allocations, [
       { reserve: "credit", marketName: "Credit fund", actualPct: "70" },

@@ -12,7 +12,7 @@ import * as solanaCluster from "@/lib/use-solana-cluster";
 import { UnknownMintBadge } from "./unknown-mint-badge";
 
 const SPOOF_MINT = "SpoofUsdc1111111111111111111111111111111111";
-const USDC_MAINNET = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const USDC_MAINNET = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
 
 const USDC_DEVNET = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
@@ -25,7 +25,7 @@ function renderBadge(mint: string | null | undefined, issued = false) {
 }
 
 beforeEach(() => {
-  vi.spyOn(solanaCluster, "useSolanaCluster").mockReturnValue("mainnet-beta");
+  vi.spyOn(solanaCluster, "useSolanaCluster").mockReturnValue("mainnet");
 });
 
 afterEach(() => {
@@ -35,22 +35,22 @@ afterEach(() => {
 
 describe("isUnknownMint", () => {
   it("judges by the mint address, not the symbol", () => {
-    expect(isUnknownMint(USDC_MAINNET, "mainnet-beta")).toBe(false);
-    expect(isUnknownMint(SOL_MINT, "mainnet-beta")).toBe(false);
-    expect(isUnknownMint(SPOOF_MINT, "mainnet-beta")).toBe(true);
+    expect(isUnknownMint(USDC_MAINNET, "mainnet")).toBe(false);
+    expect(isUnknownMint(SOL_MINT, "mainnet")).toBe(false);
+    expect(isUnknownMint(SPOOF_MINT, "mainnet")).toBe(true);
   });
 
   it("calls a registry mint unknown on a cluster it is not listed for", () => {
     expect(isUnknownMint(USDC_DEVNET, "devnet")).toBe(false);
-    expect(isUnknownMint(USDC_DEVNET, "mainnet-beta")).toBe(true);
+    expect(isUnknownMint(USDC_DEVNET, "mainnet")).toBe(true);
   });
 
   it("never calls a non-address unknown", () => {
-    expect(isUnknownMint("SOL", "mainnet-beta")).toBe(false);
-    expect(isUnknownMint("USDC", "mainnet-beta")).toBe(false);
-    expect(isUnknownMint("", "mainnet-beta")).toBe(false);
-    expect(isUnknownMint(null, "mainnet-beta")).toBe(false);
-    expect(isUnknownMint(undefined, "mainnet-beta")).toBe(false);
+    expect(isUnknownMint("SOL", "mainnet")).toBe(false);
+    expect(isUnknownMint("USDC", "mainnet")).toBe(false);
+    expect(isUnknownMint("", "mainnet")).toBe(false);
+    expect(isUnknownMint(null, "mainnet")).toBe(false);
+    expect(isUnknownMint(undefined, "mainnet")).toBe(false);
   });
 });
 

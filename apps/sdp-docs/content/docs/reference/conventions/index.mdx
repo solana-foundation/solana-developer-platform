@@ -7,7 +7,7 @@ breadcrumbParent: /docs/developing-with-sdp
 Every route follows these rules:
 
 - [Authentication](/docs/developing-with-sdp/authentication): send an API key in the `Authorization` header. Its grants decide what it can do.
-- [Environments](/docs/developing-with-sdp#environments): a project runs in sandbox (devnet) or production (mainnet-beta), and its keys work in that environment only.
+- [Environments](/docs/developing-with-sdp#environments): a project runs in sandbox (devnet) or production (mainnet), and its keys work in that environment only.
 - [Idempotency](/docs/developing-with-sdp/idempotency): send an `Idempotency-Key` to retry a mutation safely. Routes that move money require one.
 - [Errors](/docs/reference/conventions/errors): handle JSON errors and edge rejections.
 - [Pagination](/docs/reference/conventions/pagination): lists return one page at a time.

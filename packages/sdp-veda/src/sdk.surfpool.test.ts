@@ -50,7 +50,7 @@ import type { VedaInstructionPlan, VedaRuntime } from "./types";
  *
  *   VEDA_SURFPOOL_DEVNET_RPC_URL=<devnet RPC> scripts/kora-surfpool/e2e-veda.sh
  *
- * Mainnet PRIME vaults: add VEDA_SURFPOOL_CLUSTER=mainnet-beta and set
+ * Mainnet PRIME vaults: add VEDA_SURFPOOL_CLUSTER=mainnet and set
  * VEDA_SURFPOOL_MAINNET_RPC_URL instead. Every send goes to a local fork.
  *
  * The queue's solver is deliberately out of scope. Fulfilment requires Veda's
@@ -59,8 +59,8 @@ import type { VedaInstructionPlan, VedaRuntime } from "./types";
 const ENABLED = process.env.VEDA_SURFPOOL_E2E === "true";
 const RPC_URL = process.env.SOLANA_RPC_URL;
 const CLUSTER = process.env.VEDA_SURFPOOL_CLUSTER ?? "devnet";
-if (CLUSTER !== "devnet" && CLUSTER !== "mainnet-beta") {
-  throw new Error("VEDA_SURFPOOL_CLUSTER must be devnet or mainnet-beta");
+if (CLUSTER !== "devnet" && CLUSTER !== "mainnet") {
+  throw new Error("VEDA_SURFPOOL_CLUSTER must be devnet or mainnet");
 }
 if (
   ENABLED &&

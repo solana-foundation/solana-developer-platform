@@ -61,8 +61,8 @@ afterEach(() => {
 describe("useHoldingsCatalogueShelves", () => {
   it("keeps a failed Sandbox shelf's last rows for a record while Strategies drops them", () => {
     mainnetShelf.strategies = [
-      strategy("shared", { hostCluster: "mainnet-beta", fundable: false }),
-      strategy("mainnet-only", { hostCluster: "mainnet-beta", fundable: false }),
+      strategy("shared", { hostCluster: "mainnet", fundable: false }),
+      strategy("mainnet-only", { hostCluster: "mainnet", fundable: false }),
     ];
     const devnet = ownShelf([strategy("shared"), strategy("devnet-only")], new Error("down"));
     const { result } = renderHook(() => useHoldingsCatalogueShelves("sandbox", devnet));
@@ -82,7 +82,7 @@ describe("useHoldingsCatalogueShelves", () => {
   });
 
   it("reads production's one shelf as it is, error or not", () => {
-    mainnetShelf.strategies = [strategy("vault", { hostCluster: "mainnet-beta" })];
+    mainnetShelf.strategies = [strategy("vault", { hostCluster: "mainnet" })];
     mainnetShelf.error = new Error("down");
     const { result } = renderHook(() =>
       useHoldingsCatalogueShelves("production", ownShelf([], undefined))

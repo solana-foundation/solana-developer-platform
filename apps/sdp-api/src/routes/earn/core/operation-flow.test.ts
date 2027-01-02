@@ -334,7 +334,7 @@ function spyOnFlowBoundaries() {
   vi.spyOn(catalogue, "isStrategyRowOnShelf").mockReturnValue(true);
   vi.spyOn(intentExecution, "readConfirmedBlockHeight").mockResolvedValue(50n);
 }
-const TOKEN = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const TOKEN = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
 const SHARE = SOL_MINT;
 const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 let tenant: EarnAuthzTenant;
@@ -612,9 +612,7 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
 /** Seed a real shelf entry at the requested TVL. */
 async function seedMainnetTvl(tvlUsd: number) {
   await seedOperationScope("production");
-  const entry = earnShelf
-    .earnShelfEntries("mainnet-beta")
-    .find(({ provider }) => provider === "kamino");
+  const entry = earnShelf.earnShelfEntries("mainnet").find(({ provider }) => provider === "kamino");
   if (entry === undefined) throw new Error("Expected a mainnet Kamino shelf entry");
   await getDb(env).execute(
     "UPDATE earn_strategies SET provider_reference = ?, risk_metadata = ?::jsonb WHERE id = ?",
@@ -1267,7 +1265,7 @@ describe("Earn customer balances", () => {
   ])(
     "settles an owner-broadcast payout withdrawal from both sides of its swap ($scenario)",
     async ({ input, left }) => {
-      const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+      const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
       const { operation, entry, receipt } = await externalWithdrawal();
       const db = getDb(env);
       // As a payout-swap build records it; the swap spends `input` of the 4.5 exit.
@@ -3282,8 +3280,8 @@ describe("Earn core operation HTTP flow", () => {
   it("checks requested swap mints only for an eligible dashboard wallet", async () => {
     await seedAdmittedMainnetStrategy();
     const walletId = await seedOperationCustodyWallet("swap_routes", "production");
-    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
     const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}&swapMints=${usdt},${pyusd}`;
     const check = vi
       .spyOn(swapRoutes, "checkDepositSwapRoutes")
@@ -3720,7 +3718,7 @@ describe("Earn core operation HTTP flow", () => {
     vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
     vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
     vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
-    const usdy = wellKnownMint("USDY", "mainnet-beta");
+    const usdy = wellKnownMint("USDY", "mainnet");
     if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
     const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       observedAt: new Date().toISOString(),
@@ -3737,7 +3735,7 @@ describe("Earn core operation HTTP flow", () => {
       redemptionDelayDays: null,
       riskMetadata: {},
       status: "active",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
       environment: "production",
     });
     if (strategy === null) throw new Error("Expected the indexed Ondo strategy");
@@ -4913,7 +4911,7 @@ describe("Earn core operation HTTP flow", () => {
         sourceType === "walletId"
           ? { walletId: await seedOperationCustodyWallet("swap", "production") }
           : { ownerAddress: owner };
-      const amount = { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address, value: "10" };
+      const amount = { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address, value: "10" };
       const response = await request(
         "earn/deposit",
         "POST",
@@ -4989,7 +4987,7 @@ describe("Earn core operation HTTP flow", () => {
       {
         strategyId,
         source: { walletId },
-        amount: { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address, value: "10" },
+        amount: { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address, value: "10" },
       },
       "sponsored-swap-deposit"
     );
@@ -5044,7 +5042,7 @@ describe("Earn core operation HTTP flow", () => {
       const response = await request(
         "earn/withdraw",
         "POST",
-        { positionId, amount, payoutMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address },
+        { positionId, amount, payoutMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address },
         "payout-devnet"
       );
       expect(response.status, await response.clone().text()).toBe(400);

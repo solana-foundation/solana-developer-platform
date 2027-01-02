@@ -39,8 +39,8 @@ import {
 import * as execution from "./vault-execution.service";
 import * as history from "./vault-queued-withdrawal-reconciliation.service";
 
-const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet-beta"];
-const configuredUsdc = wellKnownMint("USDC", "mainnet-beta");
+const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet"];
+const configuredUsdc = wellKnownMint("USDC", "mainnet");
 if (!configuredDeployment || !configuredUsdc) throw new Error("Missing Hastra test deployment");
 const deployment = configuredDeployment;
 const usdc = configuredUsdc;

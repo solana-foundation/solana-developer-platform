@@ -64,7 +64,7 @@ import type { Env } from "@/types/env";
  * EARN_SWAP_FORK_RPC_URL=http://127.0.0.1:8899 pnpm --filter @sdp/api verify:earn-hastra:surfpool
  */
 
-const MAINNET = "mainnet-beta";
+const MAINNET = "mainnet";
 const DEPOSIT = "3000";
 const SMALL_DEPOSIT = "50";
 const CANCEL_DEPOSIT = "10";

@@ -25,8 +25,8 @@ import {
   strategyRecordWithdrawals,
 } from "./strategy-record";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
-const USDY = requiredWellKnownMint("USDY", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
+const USDY = requiredWellKnownMint("USDY", "mainnet");
 const KEY = JSON.stringify(["kamino", "vault-steakhouse"]);
 
 function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
@@ -141,7 +141,7 @@ function withdrawal(changes: Partial<Operation> & { positionId?: string } = {}):
 }
 
 describe("findRecordStrategy", () => {
-  const shelf = [strategy(), strategy({ id: "strategy-preview", hostCluster: "mainnet-beta" })];
+  const shelf = [strategy(), strategy({ id: "strategy-preview", hostCluster: "mainnet" })];
 
   it("finds a strategy any shelf returned while another still reads or failed", () => {
     expect(
@@ -213,7 +213,7 @@ describe("strategyRecordHoldings", () => {
         strategy(),
         reads({ positions: [position(), position({ id: "second", tokenMint })] })
       );
-    expect(mixed(requiredWellKnownMint("USDG", "mainnet-beta"))).toMatchObject({
+    expect(mixed(requiredWellKnownMint("USDG", "mainnet"))).toMatchObject({
       position: {
         unit: "USD",
         earned: { kind: "unread" },

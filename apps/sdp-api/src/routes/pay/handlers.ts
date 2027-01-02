@@ -13,6 +13,7 @@ import {
   decideMovement,
   readMovementFactsWith,
 } from "@/lib/money-admission";
+import { wireCluster } from "@/lib/wire-cluster";
 import type { ValidatedContext } from "@/middleware/validate";
 import { resolveTokenLabel } from "@/routes/payments/token-accounts";
 import {
@@ -106,7 +107,7 @@ export async function getPaymentRequest(c: Context<{ Bindings: Env }, "/:token">
     reference: request.reference,
     status,
     expiresAt: request.expires_at,
-    network: currentClusterScope().cluster,
+    network: wireCluster(currentClusterScope().cluster),
     solanaPayUrl,
   });
 }

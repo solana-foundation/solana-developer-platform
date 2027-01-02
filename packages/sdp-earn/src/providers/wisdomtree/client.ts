@@ -133,7 +133,7 @@ export class WisdomTreeEarnClient extends StubEarnClient implements EarnOnboardi
     if (ctx.environment !== "production") {
       return [];
     }
-    const funds = wisdomTreeFundsForCluster("mainnet-beta");
+    const funds = wisdomTreeFundsForCluster("mainnet");
     if (funds.length === 0) {
       return [];
     }
@@ -148,7 +148,7 @@ export class WisdomTreeEarnClient extends StubEarnClient implements EarnOnboardi
       )
     );
 
-    const usdcMint = wellKnownMint("USDC", "mainnet-beta");
+    const usdcMint = wellKnownMint("USDC", "mainnet");
     if (!usdcMint) {
       // Unreachable with the pinned token catalogue; stated so a future edit
       // there fails loudly here instead of listing a fund with no deposit mint.

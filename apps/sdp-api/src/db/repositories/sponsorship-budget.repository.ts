@@ -15,10 +15,8 @@ export const SPONSORSHIP_BUDGET_RECONSTRUCTION_IDENTITY = "sponsorship-budget-re
 export type SponsorshipNetwork = "devnet" | "mainnet";
 
 /** The budget network a Solana cluster draws from. The ONE mapping; do not re-derive it. */
-export function sponsorshipNetworkForCluster(
-  cluster: "devnet" | "mainnet-beta"
-): SponsorshipNetwork {
-  return cluster === "mainnet-beta" ? "mainnet" : "devnet";
+export function sponsorshipNetworkForCluster(cluster: "devnet" | "mainnet"): SponsorshipNetwork {
+  return cluster;
 }
 export type SponsorshipBudgetScopeType = "global" | "organization" | "project";
 export type SponsorshipReservationStatus =

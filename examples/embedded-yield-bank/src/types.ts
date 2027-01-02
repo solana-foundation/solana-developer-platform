@@ -17,7 +17,7 @@ export interface YieldStrategy {
   liquidityTerm: "instant" | "delayed";
   redemptionDelayDays?: number;
   status: "active" | "paused" | "deprecated";
-  hostCluster: "devnet" | "mainnet-beta";
+  hostCluster: "devnet" | "mainnet";
   fundable: boolean;
   capabilities: { deposit: boolean };
   depositSlippage: SlippagePolicy | null;
@@ -65,7 +65,7 @@ export interface TokenBalance {
 export interface DashboardData {
   wallet: {
     address: string;
-    cluster: "devnet" | "mainnet-beta";
+    cluster: "devnet" | "mainnet";
   };
   token: {
     mint: string;

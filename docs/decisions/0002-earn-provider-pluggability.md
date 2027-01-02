@@ -510,7 +510,7 @@ obvious:
 
 The 2026-08-13 addendum recorded "Kamino is deployed on mainnet only" as a
 measured fact and built on it: sandbox was served the mainnet shelf, stamped
-`hostCluster: "mainnet-beta"`, permanently `fundable: false`. **The premise was
+`hostCluster: "mainnet"`, permanently `fundable: false`. **The premise was
 wrong**, and the cost was a sandbox catalogue an integrator could look at and
 never act on.
 

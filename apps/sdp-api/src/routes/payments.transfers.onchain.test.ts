@@ -648,7 +648,7 @@ describe("Payments routes — on-chain transfers", () => {
     });
   });
 
-  it("builds a Production project's USDC transfer on mainnet-beta with the mainnet mint", async () => {
+  it("builds a Production project's USDC transfer on mainnet with the mainnet mint", async () => {
     const productionSigner = await generateKeyPairSigner();
     custodySignerMock.mockResolvedValue(productionSigner);
     await seedProductionPrivyWallet({
@@ -670,7 +670,7 @@ describe("Payments routes — on-chain transfers", () => {
 
     expect(res.status).toBe(200);
     expect(rpc.calls).toContainEqual({
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
       method: "getAccountInfo",
     });
     expect(rpc.calls.filter((call) => call.cluster === "devnet")).toEqual([]);

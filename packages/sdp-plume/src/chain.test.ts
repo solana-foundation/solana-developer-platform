@@ -19,7 +19,7 @@ import { z } from "zod";
 import { readPlumeVault, readPlumeVaults } from "./chain";
 
 const [vault, nBnd] = PLUME_VAULTS,
-  usdc = wellKnownMint("USDC", "mainnet-beta");
+  usdc = wellKnownMint("USDC", "mainnet");
 if (!vault || !nBnd || !usdc) throw new Error("Missing pinned deployment fixture");
 const owner = "11111111111111111111111111111112",
   tokenProgram = SPL_TOKEN_PROGRAMS["spl-token"];

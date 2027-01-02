@@ -239,7 +239,7 @@ describe("buildVaultDeposit", () => {
   });
 
   it("identifies the SPL deposit source on each cluster", () => {
-    for (const cluster of ["devnet", "mainnet-beta"] as const) {
+    for (const cluster of ["devnet", "mainnet"] as const) {
       expect(client.depositSource(cluster)).toEqual({
         programAddress: vedaDeployment(cluster)?.vaultProgramAddress,
         name: "user_ata",
@@ -486,7 +486,7 @@ describe("readVaultPositions", () => {
 describe("the deployment registry", () => {
   it("resolves the production deployment through the real registry", async () => {
     const { vedaClusterConfig } = await vi.importActual<typeof import("./programs")>("./programs");
-    expect(vedaClusterConfig("mainnet-beta").vaultStateAddresses).toHaveLength(2);
+    expect(vedaClusterConfig("mainnet").vaultStateAddresses).toHaveLength(2);
   });
 
   it("still exposes the fixture-driven config helper the builder uses", () => {

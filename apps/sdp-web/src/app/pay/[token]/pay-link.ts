@@ -1,5 +1,5 @@
 import { PAYMENT_REQUEST_STATUSES } from "@sdp/types/payments";
-import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
+import { solanaClusterSchema } from "@sdp/types/solana-cluster-schema";
 import { z } from "zod";
 
 /**
@@ -16,6 +16,6 @@ export const payLinkSchema = z.object({
   recipient: z.string(),
   status: z.enum(PAYMENT_REQUEST_STATUSES),
   expiresAt: z.string().nullable(),
-  network: z.enum(SOLANA_CLUSTERS),
+  network: solanaClusterSchema,
   solanaPayUrl: z.string().nullable(),
 });

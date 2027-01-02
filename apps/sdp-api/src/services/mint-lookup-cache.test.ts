@@ -13,9 +13,9 @@ describe("createMintLookupCache", () => {
       expiresAtMsOf: (value) => value.expiresAtMs,
     });
     const fetchMissing = vi.fn(async () => new Map([["A", { expiresAtMs }]]));
-    await cache.lookup("mainnet-beta", ["A"], fetchMissing);
+    await cache.lookup("mainnet", ["A"], fetchMissing);
     vi.advanceTimersByTime(1_000);
-    await cache.lookup("mainnet-beta", ["A"], fetchMissing);
+    await cache.lookup("mainnet", ["A"], fetchMissing);
     expect(fetchMissing).toHaveBeenCalledTimes(2);
   });
 
@@ -40,15 +40,15 @@ describe("createMintLookupCache", () => {
     const cache = createMintLookupCache<number>(60_000, { maxEntries: 2 });
     const fetchMissing = vi.fn(async (mints: string[]) => new Map(mints.map((mint) => [mint, 1])));
 
-    await cache.lookup("mainnet-beta", ["A", "B"], fetchMissing);
-    await cache.lookup("mainnet-beta", ["A"], fetchMissing);
-    await cache.lookup("mainnet-beta", ["C"], fetchMissing);
-    await cache.lookup("mainnet-beta", ["A", "C"], fetchMissing);
+    await cache.lookup("mainnet", ["A", "B"], fetchMissing);
+    await cache.lookup("mainnet", ["A"], fetchMissing);
+    await cache.lookup("mainnet", ["C"], fetchMissing);
+    await cache.lookup("mainnet", ["A", "C"], fetchMissing);
     expect(fetchMissing).toHaveBeenCalledTimes(2);
-    await cache.lookup("mainnet-beta", ["B"], fetchMissing);
+    await cache.lookup("mainnet", ["B"], fetchMissing);
     expect(fetchMissing).toHaveBeenCalledTimes(3);
 
-    const values = await cache.lookup("mainnet-beta", ["D", "E", "F"], fetchMissing);
+    const values = await cache.lookup("mainnet", ["D", "E", "F"], fetchMissing);
     expect(values.size).toBe(3);
     expect(cache.entryCountForTests()).toBe(2);
   });
@@ -123,7 +123,7 @@ describe("createMintLookupCache", () => {
     const fetchMissing = vi.fn(async (mints: string[]) => new Map(mints.map((m) => [m, "SYM"])));
 
     await cache.lookup("devnet", ["MintA"], fetchMissing);
-    await cache.lookup("mainnet-beta", ["MintA"], fetchMissing);
+    await cache.lookup("mainnet", ["MintA"], fetchMissing);
 
     expect(fetchMissing).toHaveBeenCalledTimes(2);
   });

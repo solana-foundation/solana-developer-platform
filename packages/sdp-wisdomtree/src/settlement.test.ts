@@ -102,7 +102,7 @@ describe("WisdomTree shared settlement capability", () => {
 
   it("uses the sale conversion payout rather than the fund-token burn", async () => {
     connect({ ...order("withdrawal"), issuer_order_hash: OTHER });
-    const usdc = wellKnownMint("USDC", "mainnet-beta");
+    const usdc = wellKnownMint("USDC", "mainnet");
     if (usdc === undefined) throw new Error("Expected mainnet USDC");
     expect(await client().readProviderSettlement(ctx, withdrawal)).toMatchObject({
       destinationSignature: DESTINATION,

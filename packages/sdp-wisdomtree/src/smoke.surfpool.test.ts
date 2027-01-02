@@ -61,10 +61,10 @@ const WTGXX =
     throw new Error("the shared WisdomTree registry has no WTGXX fund");
   })();
 const WTGXX_MINT = address(WTGXX.mint);
-const MAINNET_USDC = wellKnownMint("USDC", "mainnet-beta");
+const MAINNET_USDC = wellKnownMint("USDC", "mainnet");
 if (!MAINNET_USDC) throw new Error("the shared token registry has no mainnet USDC mint");
 const USDC_MINT = address(MAINNET_USDC);
-const HOOK_PROGRAM = address(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet-beta"] ?? "");
+const HOOK_PROGRAM = address(WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS["mainnet"] ?? "");
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const TOKEN_PROGRAM = address(SPL_TOKEN_PROGRAMS["spl-token"]);
 const TOKEN_2022_PROGRAM = address(SPL_TOKEN_PROGRAMS["token-2022"]);
@@ -325,7 +325,7 @@ async function buildComplianceProbe(
   const reader = createWisdomTreeChainReader(SURFPOOL_RPC_URL);
   const plan = await buildWisdomTreeRedemptionPlan(
     reader,
-    { cluster: "mainnet-beta", rpcUrl: SURFPOOL_RPC_URL },
+    { cluster: "mainnet", rpcUrl: SURFPOOL_RPC_URL },
     {
       fund: WTGXX,
       owner: signer,
@@ -538,7 +538,7 @@ describe.skipIf(!RUN_SURFPOOL_E2E)(
       const [deposit, redemption] = await Promise.all([
         buildWisdomTreeDepositPlan(
           reader,
-          { cluster: "mainnet-beta", rpcUrl: SURFPOOL_RPC_URL },
+          { cluster: "mainnet", rpcUrl: SURFPOOL_RPC_URL },
           {
             fund: WTGXX,
             owner: signer,
@@ -550,7 +550,7 @@ describe.skipIf(!RUN_SURFPOOL_E2E)(
         ),
         buildWisdomTreeRedemptionPlan(
           reader,
-          { cluster: "mainnet-beta", rpcUrl: SURFPOOL_RPC_URL },
+          { cluster: "mainnet", rpcUrl: SURFPOOL_RPC_URL },
           {
             fund: WTGXX,
             owner: signer,

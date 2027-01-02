@@ -33,7 +33,7 @@ import type { SolanaCluster } from "./well-known-tokens";
  */
 export const KAMINO_KVAULT_PROGRAM_IDS = {
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
-  "mainnet-beta": "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
+  mainnet: "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
   devnet: "devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY",
 } as const satisfies Record<SolanaCluster, string>;
@@ -46,7 +46,7 @@ export const KAMINO_KVAULT_PROGRAM_IDS = {
  */
 export const KAMINO_KLEND_PROGRAM_IDS = {
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
-  "mainnet-beta": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+  mainnet: "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
   devnet: "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
 } as const satisfies Record<SolanaCluster, string>;
@@ -61,7 +61,7 @@ export const KAMINO_KLEND_PROGRAM_IDS = {
  */
 export const KAMINO_FARMS_PROGRAM_IDS = {
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
-  "mainnet-beta": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+  mainnet: "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
   devnet: "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
 } as const satisfies Record<SolanaCluster, string>;
@@ -78,7 +78,7 @@ export const KAMINO_FARMS_PROGRAM_IDS = {
  * MEASURED 2026-08-15 via `getBlockTime` across a 4,000-slot span on each
  * cluster's public RPC:
  *
- *   mainnet-beta  415.8 ms/slot
+ *   mainnet  415.8 ms/slot
  *   devnet        264.5 ms/slot
  *
  * Devnet is materially faster than mainnet, and both differ from klend-sdk's own
@@ -87,7 +87,7 @@ export const KAMINO_FARMS_PROGRAM_IDS = {
  * these are observations, not protocol constants.
  */
 export const KAMINO_SLOT_DURATION_MS = {
-  "mainnet-beta": 416,
+  mainnet: 416,
   devnet: 265,
 } as const satisfies Record<SolanaCluster, number>;
 
@@ -98,7 +98,7 @@ export const KAMINO_SLOT_DURATION_MS = {
  * KAMINO'S DEVNET PROGRAM IS AN OLDER BUILD THAN MAINNET'S. Measured 2026-09-18
  * from each program's on-chain Anchor IDL account:
  *
- *   mainnet-beta  KvauGM…   IDL 2.2.2, 26 instructions, `deposit` AND
+ *   mainnet  KvauGM…   IDL 2.2.2, 26 instructions, `deposit` AND
  *                           `deposit_with_min_shares_out`
  *   devnet        devkRng…  IDL 2.0.1, 20 instructions, `deposit` ONLY
  *
@@ -112,7 +112,7 @@ export const KAMINO_SLOT_DURATION_MS = {
  * when Kamino upgrades devnet, re-read the IDL and flip the entry.
  */
 export const KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT = {
-  "mainnet-beta": true,
+  mainnet: true,
   devnet: false,
 } as const satisfies Record<SolanaCluster, boolean>;
 

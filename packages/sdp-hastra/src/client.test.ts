@@ -24,10 +24,10 @@ import {
 } from "./constants";
 import { resetHastraReadCaches } from "./rpc";
 
-const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet-beta"];
+const configuredDeployment = HASTRA_DEPLOYMENTS["mainnet"];
 if (!configuredDeployment) throw new Error("test premise: Hastra mainnet deployment is configured");
 const DEPLOYMENT = configuredDeployment;
-const configuredUsdc = wellKnownMint("USDC", "mainnet-beta");
+const configuredUsdc = wellKnownMint("USDC", "mainnet");
 if (!configuredUsdc) throw new Error("test premise: mainnet USDC is configured");
 const USDC = configuredUsdc;
 
@@ -471,7 +471,7 @@ describe("Hastra deposit", () => {
       amount: "100.0",
       rentPayer: PAYER,
     });
-    expect(plan.cluster).toBe("mainnet-beta");
+    expect(plan.cluster).toBe("mainnet");
     expect(plan.assetIdentity).toEqual({ depositTokenMint: USDC, shareMint: DEPLOYMENT.primeMint });
     expect(plan.accepted).toEqual({ amount: "100" });
     await assertFireblocksPlanSignerRefusal(plan, OWNER);
@@ -1395,7 +1395,7 @@ describe("Hastra positions and deployment guardrails", () => {
       {
         providerReference: DEPLOYMENT.primeMint,
         owner: OWNER,
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         shares: "100",
         withdrawableShares: "100",
         tokenValue: "125",
@@ -1501,7 +1501,7 @@ describe("Hastra positions and deployment guardrails", () => {
       {
         providerReference: DEPLOYMENT.primeMint,
         owner: OWNER,
-        cluster: "mainnet-beta",
+        cluster: "mainnet",
         shares: "0",
         withdrawableShares: "0",
         tokenValue: "0",
@@ -2141,7 +2141,7 @@ describe("Hastra RPC budget", () => {
     await makeClient().buildParRedemptionRequest(CTX, sharesParRequest);
     rateLimit((method) => method === "getMinimumBalanceForRentExemption");
     await expect(makeClient().buildVaultWithdrawal(CTX, dexExit)).resolves.toMatchObject({
-      cluster: "mainnet-beta",
+      cluster: "mainnet",
     });
     await expect(
       makeClient().buildParRedemptionRequest(CTX, sharesParRequest)

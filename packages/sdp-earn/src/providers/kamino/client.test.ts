@@ -27,8 +27,8 @@ const client = new KaminoEarnClient();
 const sandboxCtx: EarnRuntimeContext = { env: {}, environment: "sandbox" };
 const productionCtx: EarnRuntimeContext = { env: {}, environment: "production" };
 
-const USDC_MAINNET = wellKnownMint("USDC", "mainnet-beta") as string;
-const USDG_MAINNET = wellKnownMint("USDG", "mainnet-beta") as string;
+const USDC_MAINNET = wellKnownMint("USDC", "mainnet") as string;
+const USDG_MAINNET = wellKnownMint("USDG", "mainnet") as string;
 const USDC_DEVNET = wellKnownMint("USDC", "devnet") as string;
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 
@@ -176,7 +176,7 @@ describe("distillKaminoVault", () => {
       apyType: "variable",
       currentApy: "0.04",
       liquidityTerm: "instant",
-      hostCluster: "mainnet-beta",
+      hostCluster: "mainnet",
     });
   });
 
@@ -264,14 +264,14 @@ describe("distillKaminoVault", () => {
     }
   });
 
-  it("stamps mainnet-beta even for a devnet mint it somehow saw", () => {
+  it("stamps mainnet even for a devnet mint it somehow saw", () => {
     // Defensive: Kamino only ever returns mainnet mints, but hostCluster is a
     // fact about the PROVIDER's deployment, never inferred from the mint.
     const result = distillKaminoVault(vault({ tokenMint: USDC_DEVNET }), metrics());
     assert.equal(result.outcome, "catalogued");
     assert.equal(
       result.outcome === "catalogued" ? result.snapshot.hostCluster : undefined,
-      "mainnet-beta"
+      "mainnet"
     );
   });
 

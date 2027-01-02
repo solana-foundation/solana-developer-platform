@@ -50,9 +50,9 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 stubResizeObserver();
 
-const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
-const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
-const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address;
+const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet"].address;
+const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address;
 const DEVNET_USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
 /** A Mainnet Kamino vault: deposits settle atomically, so other stablecoins swap in. */
@@ -69,7 +69,7 @@ const steakhouse: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   status: "active",
   depositSlippage: { quoteRequired: true, defaultToleranceBps: 50 },
   withdrawalSlippage: null,
-  hostCluster: "mainnet-beta",
+  hostCluster: "mainnet",
   shareMint: "steakhouse-shares",
   fundable: true,
   feeSponsored: true,
@@ -768,7 +768,7 @@ describe("Earn deposit section", () => {
         "wallet",
         "Treasury",
         (["USDC", "USDG", "PYUSD", "USDT"] as const).map((symbol) =>
-          testTokenBalance(WELL_KNOWN_TOKENS[symbol].mints["mainnet-beta"].address, "250")
+          testTokenBalance(WELL_KNOWN_TOKENS[symbol].mints["mainnet"].address, "250")
         )
       )
     );
@@ -824,7 +824,7 @@ describe("Earn deposit section", () => {
 
   it.each([
     { hostCluster: "devnet", provider: "kamino" },
-    { hostCluster: "mainnet-beta", provider: "wisdomtree" },
+    { hostCluster: "mainnet", provider: "wisdomtree" },
   ] as const)(
     "offers direct funding for $provider on $hostCluster",
     ({ hostCluster, provider }) => {

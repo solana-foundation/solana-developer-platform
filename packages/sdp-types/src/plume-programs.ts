@@ -66,7 +66,7 @@ export interface PlumeVaultDeployment {
 /** Mainnet vault identities verified against Plume's deployment and Solana accounts. */
 export const PLUME_VAULTS: readonly PlumeVaultDeployment[] = [
   {
-    cluster: "mainnet-beta",
+    cluster: "mainnet",
     slug: "nest-opal-vault",
     name: "Plume BlackOpal LiquidStone II (nOPAL)",
     // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
@@ -85,7 +85,7 @@ export const PLUME_VAULTS: readonly PlumeVaultDeployment[] = [
     standardRedemptionBuildPath: "/solana/nest/async-redeem/build-tx",
   },
   {
-    cluster: "mainnet-beta",
+    cluster: "mainnet",
     slug: "nest-bnd-vault",
     name: "Plume Total Bond ETF (nBND)",
     // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.

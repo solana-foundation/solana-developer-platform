@@ -39,7 +39,7 @@ import {
 } from "./earn-movement-status";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 
-const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const USDC = requiredWellKnownMint("USDC", "mainnet");
 
 const withdrawal = (overrides: Partial<Operation> = {}) =>
   testEarnOperation({

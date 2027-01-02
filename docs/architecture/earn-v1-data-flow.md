@@ -113,7 +113,7 @@ becomes a payout movement.
 > field, and the dashboard's strategy filter.
 >
 > **Sandbox mirrors the mainnet shelf (2026-08-26, PRO-1742).** The sync's old
-> refusal to STORE a `mainnet-beta` instrument outside production is now
+> refusal to STORE a `mainnet` instrument outside production is now
 > scoped to the OWN lanes: every non-production environment additionally
 > carries a browse-only MIRROR of production's accepted mainnet shelf, written
 > by the same single writer, delisted within its own cluster sub-shelf, and

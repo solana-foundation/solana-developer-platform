@@ -161,7 +161,7 @@ describe("resolveVaultDirectClient", () => {
   });
 
   it("refuses build and position work before the SDK when genesis is wrong", async () => {
-    const fetchSpy = stubDevnetPoolGenesis(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
+    const fetchSpy = stubDevnetPoolGenesis(GENESIS_HASH_BY_CLUSTER["mainnet"]);
     const client = resolveVaultDirectClient(executionEnv, "kamino", createVaultDeadline());
     expect(client).not.toBeNull();
     if (!client) throw new Error("expected Kamino vault-direct client");

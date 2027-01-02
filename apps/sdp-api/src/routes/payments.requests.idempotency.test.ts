@@ -123,7 +123,7 @@ describe("Payments routes — payment request token cluster", () => {
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: "BAD_REQUEST",
-        message: `USDC mint ${DEVNET_USDC_MINT} is not available on mainnet-beta`,
+        message: `USDC mint ${DEVNET_USDC_MINT} is not available on mainnet`,
       },
     });
     expect(await storedRequestCount(TEST_PRODUCTION_PROJECT_ID)).toBe(0);

@@ -1,4 +1,5 @@
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
+import { clusterSql } from "./stored-cluster";
 
 /** Display-only overrides for catalogue names and retained holding labels. */
 type EarnTitleTable = "earn_strategies" | "earn_positions";
@@ -20,11 +21,11 @@ function overrideMatchSql(table: EarnTitleTable): string {
   const isStrategy = table === "earn_strategies";
   const reference = isStrategy ? "provider_reference" : "vault_address";
   const cluster = isStrategy
-    ? `COALESCE(${table}.host_cluster, ${environmentClusterSql(table)})`
+    ? `COALESCE(${clusterSql(`${table}.host_cluster`)}, ${environmentClusterSql(table)})`
     : environmentClusterSql(table);
   return `title_override.provider = ${table}.provider
          AND title_override.provider_reference = ${table}.${reference}
-         AND title_override.host_cluster = ${cluster}
+         AND ${clusterSql("title_override.host_cluster")} = ${cluster}
          AND title_override.status = 'active'`;
 }
 

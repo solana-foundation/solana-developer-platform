@@ -11,20 +11,20 @@ import { type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
 export const JUPITER_LEND_EARN_PROGRAM_IDS = {
   devnet: undefined,
   // biome-ignore lint/security/noSecrets: public Solana program address
-  "mainnet-beta": "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
+  mainnet: "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
 } as const satisfies Record<SolanaCluster, string | undefined>;
 
 /** Earn calls Liquidity by CPI on deposits and redemptions. */
 export const JUPITER_LEND_LIQUIDITY_PROGRAM_IDS = {
   devnet: undefined,
   // biome-ignore lint/security/noSecrets: public Jupiter Liquidity program address
-  "mainnet-beta": "jupeiUmn818Jg1ekPURTpr4mFo29p46vygyykFJ3wZC",
+  mainnet: "jupeiUmn818Jg1ekPURTpr4mFo29p46vygyykFJ3wZC",
 } as const satisfies Record<SolanaCluster, string | undefined>;
 
 export const JUPITER_LEND_USDT = {
   symbol: WELL_KNOWN_TOKENS.USDT.symbol,
-  cluster: "mainnet-beta",
-  assetMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
+  cluster: "mainnet",
+  assetMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address,
   // biome-ignore lint/security/noSecrets: public Solana mint address
   shareMint: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
   decimals: 6,
@@ -33,8 +33,8 @@ export const JUPITER_LEND_USDT = {
 /** Verified against https://lite-api.jup.ag/lend/v1/earn/tokens on 2026-12-07. */
 export const JUPITER_LEND_USDC = {
   symbol: WELL_KNOWN_TOKENS.USDC.symbol,
-  cluster: "mainnet-beta",
-  assetMint: WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+  cluster: "mainnet",
+  assetMint: WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
   // biome-ignore lint/security/noSecrets: public Solana receipt mint address
   shareMint: "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D",
   decimals: 6,

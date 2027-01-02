@@ -28,9 +28,7 @@ const normalizeSpaces = (value: string) => value.replace(/[\xa0\u202f]/g, " ");
 describe("resolveTransferTokenLabel", () => {
   it("resolves a well-known mint to its symbol", () => {
     expect(resolveTransferTokenLabel(WELL_KNOWN_TOKENS.USDC.mints.devnet.address)).toBe("USDC");
-    expect(resolveTransferTokenLabel(WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address)).toBe(
-      "USDT"
-    );
+    expect(resolveTransferTokenLabel(WELL_KNOWN_TOKENS.USDT.mints["mainnet"].address)).toBe("USDT");
   });
 
   it("shortens a mint it cannot name", () => {
@@ -193,7 +191,7 @@ describe("normalizeAggregateBalances", () => {
   };
   const usdcBalance: CustodyWalletTokenBalance = {
     token: "USDC",
-    mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
+    mint: WELL_KNOWN_TOKENS.USDC.mints["mainnet"].address,
     amount: "100000000",
     uiAmount: "100",
     decimals: 6,

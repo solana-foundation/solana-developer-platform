@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parseKaminoDepositReceipt } from "./deposit-receipt";
 import { kaminoClusterConfig } from "./programs";
 
-const config = kaminoClusterConfig("mainnet-beta");
+const config = kaminoClusterConfig("mainnet");
 const input = {
   signature: "recorded-signature",
   vault: "vault",
@@ -125,11 +125,11 @@ describe("Kamino finalized deposit receipt", () => {
   it("allows a new token account but refuses a missing or duplicated balance report", () => {
     const tx = fixture();
     tx.meta.preTokenBalances = [];
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.amount).toBe("3");
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)?.amount).toBe("3");
     const missing = { ...tx, meta: { ...tx.meta, preTokenBalances: undefined } };
-    expect(parseKaminoDepositReceipt(missing, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(missing, "mainnet", input)).toBeNull();
     tx.meta.postTokenBalances.push(tx.meta.postTokenBalances[0]);
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
   });
 
   it("requires checked transfer and mint amounts to match their account scales", () => {
@@ -138,14 +138,14 @@ describe("Kamino finalized deposit receipt", () => {
     const debit = transfer.parsed.info;
     if (!("tokenAmount" in debit) || !debit.tokenAmount) throw new Error("Missing checked debit");
     debit.tokenAmount.decimals = 9;
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
     debit.tokenAmount.decimals = 6;
     const minted = { amount: "2900000", decimals: 6 };
     mint.parsed.type = "mintToChecked";
     Object.assign(mint.parsed.info, { amount: undefined, tokenAmount: minted });
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.sharesOut).toBe("2.9");
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)?.sharesOut).toBe("2.9");
     minted.decimals = 9;
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
   });
 
   it("reads Token-2022 debits in the deposit's token program", () => {
@@ -153,24 +153,24 @@ describe("Kamino finalized deposit receipt", () => {
     transaction.transaction.message.instructions[1].accounts[9] = SPL_TOKEN_PROGRAMS["token-2022"];
     const transfer = transaction.meta.innerInstructions[1].instructions[0];
     transfer.programId = SPL_TOKEN_PROGRAMS["token-2022"];
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)?.amount).toBe("3");
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)?.amount).toBe("3");
     transfer.parsed.type = "transferCheckedWithFee";
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)?.amount).toBe("3");
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)?.amount).toBe("3");
     transfer.programId = TOKEN_PROGRAM_ADDRESS;
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
   });
 
   it("accepts unchecked debits and rejects mixed checked and unchecked payloads", () => {
     const tx = fixture();
     const [transfer, mint] = tx.meta.innerInstructions[1].instructions;
     Object.assign(transfer.parsed.info, { amount: "3000000" });
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
     transfer.parsed.type = "transfer";
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
     Object.assign(transfer.parsed.info, { tokenAmount: undefined, mint: undefined });
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.amount).toBe("3");
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)?.amount).toBe("3");
     Object.assign(mint.parsed.info, { tokenAmount: { amount: "2900000", decimals: 6 } });
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
   });
 
   it("never drops an invalid second debit from a valid sum", () => {
@@ -179,11 +179,11 @@ describe("Kamino finalized deposit receipt", () => {
     const second = structuredClone(instructions[0]);
     instructions[2] = second;
     Object.assign(second.parsed.info, { tokenAmount: { amount: "1", decimals: "6" } });
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
     second.parsed.type = "unknown";
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)).toBeNull();
     Object.assign(second.parsed.info, { source: "reserve" });
-    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.amount).toBe("3");
+    expect(parseKaminoDepositReceipt(tx, "mainnet", input)?.amount).toBe("3");
   });
 
   it.each(["-1", "1.5", "1e6", "0", "10000001", "18446744073709551616"])(
@@ -192,7 +192,7 @@ describe("Kamino finalized deposit receipt", () => {
       const transaction = fixture();
       const transfer = transaction.meta.innerInstructions[1].instructions[0].parsed.info;
       if ("tokenAmount" in transfer && transfer.tokenAmount) transfer.tokenAmount.amount = amount;
-      expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+      expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
     }
   );
 
@@ -202,17 +202,17 @@ describe("Kamino finalized deposit receipt", () => {
     const bytes = Buffer.from(getBase58Encoder().encode(instruction.data));
     bytes.writeBigUInt64LE(3_000_000n, 16);
     instruction.data = getBase58Decoder().decode(bytes);
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
     instruction.data = "1".repeat(1000);
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
     instruction.data = "0";
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
   });
 
   it.each([false, true])(
     "observes a capped deposit inside a swap-funded transaction (floor=%s)",
     (floor) => {
-      expect(parseKaminoDepositReceipt(fixture(floor), "mainnet-beta", input)).toEqual({
+      expect(parseKaminoDepositReceipt(fixture(floor), "mainnet", input)).toEqual({
         amount: "3",
         sharesOut: "2.9",
       });
@@ -230,7 +230,7 @@ describe("Kamino finalized deposit receipt", () => {
     if ("tokenAmount" in transfer && transfer.tokenAmount)
       transfer.tokenAmount.amount = "9007199254740993";
     expect(
-      parseKaminoDepositReceipt(transaction, "mainnet-beta", {
+      parseKaminoDepositReceipt(transaction, "mainnet", {
         ...input,
         requestedAmount: "9007199254.740993",
       })?.amount
@@ -241,7 +241,7 @@ describe("Kamino finalized deposit receipt", () => {
     "refuses a receipt for the wrong %s",
     (field) => {
       expect(
-        parseKaminoDepositReceipt(fixture(), "mainnet-beta", { ...input, [field]: "wrong" })
+        parseKaminoDepositReceipt(fixture(), "mainnet", { ...input, [field]: "wrong" })
       ).toBeNull();
     }
   );
@@ -249,25 +249,23 @@ describe("Kamino finalized deposit receipt", () => {
   it("refuses a foreign cluster and incomplete or failed metadata", () => {
     const transaction = fixture();
     expect(parseKaminoDepositReceipt(transaction, "devnet", input)).toBeNull();
-    expect(parseKaminoDepositReceipt(null, "mainnet-beta", input)).toBeNull();
-    expect(
-      parseKaminoDepositReceipt({ ...transaction, meta: null }, "mainnet-beta", input)
-    ).toBeNull();
+    expect(parseKaminoDepositReceipt(null, "mainnet", input)).toBeNull();
+    expect(parseKaminoDepositReceipt({ ...transaction, meta: null }, "mainnet", input)).toBeNull();
     expect(
       parseKaminoDepositReceipt(
         { ...transaction, meta: { ...transaction.meta, err: {} } },
-        "mainnet-beta",
+        "mainnet",
         input
       )
     ).toBeNull();
     transaction.meta.innerInstructions = [];
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
   });
 
   it("does not infer the deposit from a wallet balance or another instruction's transfers", () => {
     const transaction = fixture();
     transaction.meta.innerInstructions[1].index = 2;
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
   });
 
   it("refuses duplicate deposits, missing mint observations, and inconsistent decimals", () => {
@@ -275,11 +273,11 @@ describe("Kamino finalized deposit receipt", () => {
     transaction.transaction.message.instructions.push(
       transaction.transaction.message.instructions[1]
     );
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
     transaction.transaction.message.instructions.pop();
     transaction.meta.postTokenBalances[0].uiTokenAmount.decimals = 9;
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
     transaction.meta.postTokenBalances = [];
-    expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
+    expect(parseKaminoDepositReceipt(transaction, "mainnet", input)).toBeNull();
   });
 });

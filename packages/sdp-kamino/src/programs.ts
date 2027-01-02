@@ -38,13 +38,13 @@ export interface KaminoClusterConfig {
 }
 
 const CONFIG_BY_CLUSTER: Readonly<Record<SolanaCluster, KaminoClusterConfig>> = {
-  "mainnet-beta": {
-    cluster: "mainnet-beta",
-    kvaultProgramId: address(KAMINO_KVAULT_PROGRAM_IDS["mainnet-beta"]),
-    klendProgramId: address(KAMINO_KLEND_PROGRAM_IDS["mainnet-beta"]),
-    farmsProgramId: address(KAMINO_FARMS_PROGRAM_IDS["mainnet-beta"]),
-    slotDurationMs: KAMINO_SLOT_DURATION_MS["mainnet-beta"],
-    depositFloorSupported: KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT["mainnet-beta"],
+  mainnet: {
+    cluster: "mainnet",
+    kvaultProgramId: address(KAMINO_KVAULT_PROGRAM_IDS["mainnet"]),
+    klendProgramId: address(KAMINO_KLEND_PROGRAM_IDS["mainnet"]),
+    farmsProgramId: address(KAMINO_FARMS_PROGRAM_IDS["mainnet"]),
+    slotDurationMs: KAMINO_SLOT_DURATION_MS["mainnet"],
+    depositFloorSupported: KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT["mainnet"],
   },
   devnet: {
     cluster: "devnet",
@@ -88,6 +88,6 @@ export function kaminoProgramAllowlist(cluster: SolanaCluster): ReadonlySet<Addr
 /** The other cluster's kvault program — the one an instruction must never name. */
 export function foreignKvaultProgramId(cluster: SolanaCluster): Address {
   return cluster === "devnet"
-    ? CONFIG_BY_CLUSTER["mainnet-beta"].kvaultProgramId
+    ? CONFIG_BY_CLUSTER["mainnet"].kvaultProgramId
     : CONFIG_BY_CLUSTER.devnet.kvaultProgramId;
 }

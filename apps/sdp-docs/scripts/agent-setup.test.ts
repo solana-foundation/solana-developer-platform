@@ -81,7 +81,7 @@ describe("Docs skill", () => {
     );
     assert.ok(
       installed.includes(
-        "| Production (mainnet-beta) | `https://platform.solana.com/docs.md` | `https://sdp-api.solana.com/openapi.json` |"
+        "| Production (mainnet) | `https://platform.solana.com/docs.md` | `https://sdp-api.solana.com/openapi.json` |"
       )
     );
     assert.ok(installed.includes("`servers[0].url`"));

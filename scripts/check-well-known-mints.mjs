@@ -42,7 +42,7 @@ const UNSUPPORTED_PAYMENT_EXTENSIONS = [
 
 const RPC_URLS = {
   devnet: "https://api.devnet.solana.com",
-  "mainnet-beta": "https://api.mainnet-beta.solana.com",
+  mainnet: "https://api.mainnet-beta.solana.com",
 };
 
 /** Public RPC is rate limited; a short gap keeps a full run from being throttled. */

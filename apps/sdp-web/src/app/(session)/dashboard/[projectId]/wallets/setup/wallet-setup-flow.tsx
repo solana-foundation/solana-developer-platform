@@ -722,7 +722,7 @@ function CreatedWithSummary({
 }) {
   const cluster = useSolanaCluster();
   const environmentLabel = `${t(ENVIRONMENT_LABEL_KEYS[environment])} · ${
-    cluster === "mainnet-beta" ? "mainnet" : cluster
+    cluster === "mainnet" ? "mainnet" : cluster
   }`;
 
   return (

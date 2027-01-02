@@ -294,7 +294,7 @@ function renderSkill(pages: Map<string, DocsPage>): string {
     "| Project | Docs index | OpenAPI |",
     "| --- | --- | --- |",
     `| Sandbox (devnet) | \`${DEFAULT_SDP_SANDBOX_WEB_URL}/docs.md\` | \`${DEFAULT_SDP_SANDBOX_API_URL}/openapi.json\` |`,
-    `| Production (mainnet-beta) | \`${getDocsMarkdownUrl("")}\` | \`${apiOpenApiUrl}\` |`,
+    `| Production (mainnet) | \`${getDocsMarkdownUrl("")}\` | \`${apiOpenApiUrl}\` |`,
     "",
     `- [Docs index](${getDocsMarkdownUrl("")}): every published page, with a line on each. Find the page for the task here.`,
     `- [llms.txt](${aiLlmsUrl}): the key pages and the API reference.`,

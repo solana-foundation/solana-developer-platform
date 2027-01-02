@@ -86,7 +86,7 @@ describe("onchainPaymentAssetOptions", () => {
   it.each(SOLANA_CLUSTERS)("limits Fireblocks BYOK to canonical SOL and USDC on %s", (cluster) => {
     const usdc = WELL_KNOWN_TOKENS.USDC.mints[cluster].address;
     const wrongClusterUsdc =
-      WELL_KNOWN_TOKENS.USDC.mints[cluster === "devnet" ? "mainnet-beta" : "devnet"].address;
+      WELL_KNOWN_TOKENS.USDC.mints[cluster === "devnet" ? "mainnet" : "devnet"].address;
     const wallet: PaymentsDashboardWallet = {
       id: "cwlt_fireblocks",
       walletId: "fb_0",
