@@ -3,7 +3,11 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
-import { getBase58Encoder } from "@solana/kit";
+import {
+  getBase58Encoder,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_FILTER_TRANSACTION_NOT_FOUND,
+  SolanaError,
+} from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as networkFees from "@/db/repositories/earn-network-fees.repository";
 import {
@@ -212,6 +216,11 @@ function historicalTransaction(
       postTokenBalances: [],
     },
   };
+}
+
+/** A successful transaction in an address's history, by default after `request()` was created. */
+function historyEntry(signature: string, blockTime: bigint | null = 1_800_000_200n) {
+  return { signature, err: null, blockTime };
 }
 
 const insertNetworkFee = vi.spyOn(networkFees, "insertNetworkFee").mockResolvedValue(1);
@@ -1175,10 +1184,21 @@ describe("queued withdrawal reconciliation", () => {
         return current;
       }
 
+      /** A node that never saw the creation, which it therefore refuses as a history bound. */
       function absentHistory() {
         return {
           getTransaction: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue(null) }),
-          getSignaturesForAddress: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue([]) }),
+          getSignaturesForAddress: vi
+            .fn()
+            .mockImplementation((_address: string, options?: { until?: string }) => ({
+              send: async () => {
+                if (options?.until === undefined) return [];
+                throw new SolanaError(
+                  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_FILTER_TRANSACTION_NOT_FOUND,
+                  { __serverMessage: `Transaction ${options.until} not found` }
+                );
+              },
+            })),
         };
       }
 
@@ -1257,7 +1277,7 @@ describe("queued withdrawal reconciliation", () => {
         const ledger = fakeLedger(absentRequest());
         const rpc = absentHistory();
         rpc.getSignaturesForAddress.mockReturnValue({
-          send: vi.fn().mockResolvedValue([{ signature: "unreadable-history", err: null }]),
+          send: vi.fn().mockResolvedValue([historyEntry("unreadable-history")]),
         });
         await expect(
           reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n })
@@ -1272,7 +1292,7 @@ describe("queued withdrawal reconciliation", () => {
           const ledger = fakeLedger(absentRequest());
           const rpc = absentHistory();
           rpc.getSignaturesForAddress.mockReturnValue({
-            send: vi.fn().mockResolvedValue([{ signature: "closing", err: null }]),
+            send: vi.fn().mockResolvedValue([historyEntry("closing")]),
           });
           rpc.getTransaction.mockReturnValue({
             send: vi
@@ -1723,7 +1743,10 @@ describe("queued withdrawal reconciliation", () => {
     }
   );
 
-  it("bounds reusable par-request history at creation and records operator fulfillment", async () => {
+  it.each([
+    { creation: "in", history: ["operator-fulfillment", "request-signature", "earlier-close"] },
+    { creation: "missing from", history: ["operator-fulfillment", "earlier-close"] },
+  ])("records an operator fulfillment with the creation $creation the history", async (node) => {
     const current = parRequest({ status: "pending" });
     const ledger = fakeLedger(current);
     const decodeParRedemptionLifecycleEvents = vi.fn().mockResolvedValue([
@@ -1746,7 +1769,13 @@ describe("queued withdrawal reconciliation", () => {
       decodeParRedemptionLifecycleEvents,
     };
     const getSignaturesForAddress = vi.fn().mockReturnValue({
-      send: vi.fn().mockResolvedValue([{ signature: "operator-fulfillment", err: null }]),
+      send: vi
+        .fn()
+        .mockResolvedValue(
+          node.history.map((signature) =>
+            historyEntry(signature, signature === "earlier-close" ? 1_700_000_000n : undefined)
+          )
+        ),
     });
     const rpc = {
       getSignaturesForAddress,
@@ -1767,9 +1796,10 @@ describe("queued withdrawal reconciliation", () => {
       })
     ).resolves.toBe("advanced");
 
-    expect(getSignaturesForAddress).toHaveBeenCalledWith(
-      PAR_REQUEST_ADDRESS,
-      expect.objectContaining({ until: "request-signature" })
+    expect(getSignaturesForAddress).toHaveBeenCalledOnce();
+    expect(rpc.getTransaction).toHaveBeenCalledExactlyOnceWith(
+      "operator-fulfillment",
+      expect.anything()
     );
     expect(ledger.advanceRequest).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1780,6 +1810,77 @@ describe("queued withdrawal reconciliation", () => {
         fulfilledAt: "2027-01-15T08:03:20.000Z",
       })
     );
+  });
+
+  it.each([
+    { entry: "dated", blockTime: 1_700_000_000n, reads: ["request-signature"] },
+    { entry: "undated", blockTime: null, reads: ["earlier-close", "request-signature"] },
+  ])(
+    "never settles a create that did not land from an earlier redemption's $entry close",
+    async ({ blockTime, reads }) => {
+      const ledger = fakeLedger(parRequest());
+      parProvider.client = {
+        readParRedemptionRequest: vi.fn().mockResolvedValue({
+          requestAddress: PAR_REQUEST_ADDRESS,
+          status: "closedOrUnknown",
+          request: null,
+        }),
+        // The same owner and amount, so only its receipt's time tells the two redemptions apart.
+        decodeParRedemptionLifecycleEvents: vi
+          .fn()
+          .mockImplementation(async (_context, receipt: { blockTime: string }) => [
+            {
+              kind: "redemptionFulfilled",
+              requestAddress: PAR_REQUEST_ADDRESS,
+              owner: OWNER,
+              intermediateMint: INTERMEDIATE_MINT,
+              intermediateAmount: "10.25",
+              assetsPaid: "10.25",
+              occurredAt: receipt.blockTime,
+            },
+          ]),
+      };
+      const rpc = {
+        getSignaturesForAddress: vi.fn().mockReturnValue({
+          send: vi.fn().mockResolvedValue([historyEntry("earlier-close", blockTime)]),
+        }),
+        getTransaction: vi.fn().mockImplementation((signature: string) => ({
+          send: async () =>
+            signature === "earlier-close"
+              ? historicalTransaction(1_700_000_000, null, signature)
+              : null,
+        })),
+      };
+
+      await reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n });
+
+      expect(rpc.getTransaction.mock.calls.map(([signature]) => signature)).toEqual(reads);
+      expect(ledger.advanceRequest).not.toHaveBeenCalled();
+      expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ failureCode: "TRANSACTION_EXPIRED" })
+      );
+    }
+  );
+
+  it("leaves a par request whose creation time can't be read unresolved", async () => {
+    const ledger = fakeLedger(parRequest({ created_at: "unreadable" }));
+    parProvider.client = {
+      readParRedemptionRequest: vi.fn().mockResolvedValue({
+        requestAddress: PAR_REQUEST_ADDRESS,
+        status: "closedOrUnknown",
+        request: null,
+      }),
+    };
+    const rpc = {
+      getSignaturesForAddress: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue([]) }),
+      getTransaction: vi.fn().mockReturnValue({ send: vi.fn().mockResolvedValue(null) }),
+    };
+
+    await expect(
+      reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n })
+    ).rejects.toThrow("unreadable creation time");
+    expect(ledger.advanceRequest).not.toHaveBeenCalled();
+    expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
   });
 
   it("does not skip truncated logs on a reusable par request", async () => {
@@ -1909,7 +2010,8 @@ describe("queued withdrawal reconciliation", () => {
       {
         cluster: "devnet",
         method: "getSignaturesForAddress",
-        params: [PAR_REQUEST_ADDRESS, expect.objectContaining({ until: "request-signature" })],
+        // No `until`: a node refuses a creation it never saw, and that request could never close.
+        params: [PAR_REQUEST_ADDRESS, { limit: 1_000 }],
       },
     ]);
   });

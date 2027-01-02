@@ -229,6 +229,8 @@ Things that will bite:
   commit atomically, and provider-proven requests cannot fail by absence.
   `provider_state_observed` stays true after an observed open account closes.
   Null legacy history remains protected unless its row is still creating.
+  A reused redemption address can show an earlier cycle, so its history counts
+  from the request's `created_at`.
   Migration 0212's status trigger captures the previous image's observations
   too; do not replace it with a flag only the new service writes.
 - **A Hastra release proves absence the same way.** 0240's
