@@ -12,7 +12,8 @@
     "scripts/verify-v1-surfpool.ts",
     "scripts/verify-earn-swap-surfpool.ts",
     "scripts/verify-earn-hastra-surfpool.ts",
-    "scripts/verify-earn-swap-routes.ts"
+    "scripts/verify-earn-swap-routes.ts",
+    "scripts/verify-earn-owner-batch.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

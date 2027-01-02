@@ -94,6 +94,7 @@ describe("vault construction", () => {
       "buildKaminoDepositPlan",
       "buildKaminoWithdrawPlan",
       "readKaminoPositions",
+      "readKaminoPositionsForOwners",
       "quoteKaminoDeposit",
       "quoteKaminoWithdraw",
     ]) {
@@ -137,8 +138,9 @@ describe("vault construction", () => {
     expect(sdk).toMatch(/requireNonNegativeFiniteDecimal\(\s*"total share balance"/);
     expect(sdk).toMatch(/requireNonNegativeFiniteDecimal\(\s*"vault exchange rate"/);
     expect(sdk).toMatch(
-      /let tokenValue:[\s\S]*?try\s*\{[\s\S]*?requireNonNegativeFiniteDecimal\(\s*"vault exchange rate"/
+      /try\s*\{[\s\S]*?requireNonNegativeFiniteDecimal\(\s*"vault exchange rate"[^}]*\}\s*catch\s*\{\s*return undefined;/
     );
+    expect(sdk).toMatch(/let tokenValue:[\s\S]*?try\s*\{\s*if \(rate === undefined\) throw/);
   });
 
   it("takes staked shares from klend-sdk's own farm reader", () => {
@@ -148,20 +150,34 @@ describe("vault construction", () => {
   });
 
   it("keeps the shared de-duplicating transport on position reads only", () => {
-    const callers = (file: string, entry: string, end: string) => {
+    const callers = (file: string, entries: readonly string[], end: string) => {
       const source = read(file);
-      const body = source.slice(source.indexOf(entry));
       const count = (text: string) => text.match(/createKaminoReadRpc\(/g)?.length ?? 0;
-      return { total: count(source), inEntry: count(body.slice(0, body.indexOf(end))) };
+      const inEntries = entries.map((entry) => {
+        const at = source.indexOf(entry);
+        expect(at, `${entry} must exist in ${file}`).toBeGreaterThanOrEqual(0);
+        const body = source.slice(at);
+        return count(body.slice(0, body.indexOf(end)));
+      });
+      return { total: count(source), inEntries };
     };
-    expect(callers("sdk.ts", "export async function readKaminoPositions", "\n}\n")).toEqual({
-      total: 1,
-      inEntry: 1,
-    });
-    expect(callers("client.ts", "async readVaultPositions(", "\n  }\n")).toEqual({
-      total: 1,
-      inEntry: 1,
-    });
+    expect(
+      callers(
+        "sdk.ts",
+        [
+          "export async function readKaminoPositions(",
+          "export async function readKaminoPositionsForOwners(",
+        ],
+        "\n}\n"
+      )
+    ).toEqual({ total: 2, inEntries: [1, 1] });
+    expect(
+      callers(
+        "client.ts",
+        ["async readVaultPositions(", "async readVaultPositionsForOwners("],
+        "\n  }\n"
+      )
+    ).toEqual({ total: 2, inEntries: [1, 1] });
   });
 
   it("fails closed if the patched klend-sdk shares-state method disappears", () => {

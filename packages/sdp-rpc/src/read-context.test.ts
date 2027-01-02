@@ -10,6 +10,7 @@ import {
   readFloor,
   readStamp,
   withMinimumRpcSlot,
+  withOwnRpcReadScope,
   withReadFloor,
   withRpcReadContext,
   withRpcReadContextFetch,
@@ -346,6 +347,52 @@ describe("confirmed balance read contexts", () => {
         /behind/
       );
     }
+  });
+});
+
+describe("reads isolated inside a minimum-slot scope", () => {
+  it("fails each unusable read alone, a swallowed failure included, and keeps its sibling", async () => {
+    const answers = new Map([
+      ["https://lost.example", () => Promise.reject(new Error("connection lost"))],
+      ["https://busy.example", async () => new Response("Busy", { status: 503 })],
+      ["https://behind.example", async () => Response.json(answer(100))],
+      ["https://current.example", async () => Response.json(answer(101))],
+    ]);
+    const send = withRpcReadContextFetch(async (input) => {
+      const respond = answers.get(String(input));
+      assert.ok(respond);
+      return respond();
+    });
+
+    const results = await withMinimumRpcSlot(101, () =>
+      Promise.allSettled(
+        [...answers.keys()].map((url) =>
+          withOwnRpcReadScope(async () => {
+            await send(url, { body: JSON.stringify(request) });
+            return "balance";
+          })
+        )
+      )
+    );
+
+    assert.deepEqual(
+      results.map((result) =>
+        result.status === "fulfilled" ? result.value : result.reason.message
+      ),
+      [
+        "connection lost",
+        "Balance read did not establish its RPC context slot",
+        "RPC balance read is behind the confirmed transaction slot",
+        "balance",
+      ]
+    );
+  });
+
+  it("does not count an isolated read that observed no bank", async () => {
+    await assert.rejects(
+      withMinimumRpcSlot(101, () => withOwnRpcReadScope(async () => "cached balance")),
+      /did not establish/
+    );
   });
 });
 

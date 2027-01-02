@@ -364,6 +364,76 @@ Its builder reads the request once and hands it back with the plan, so nothing
 reads it twice, and throws `WITHDRAWAL_REQUEST_NOT_FOUND` once the request is
 closed, so a cancel that loses to the payout answers 409.
 
+### Add a multi-owner position read
+
+A position list that covers several wallets reads every wallet of one provider
+in one call when its client implements
+`EarnVaultOwnerBatchProvider.readVaultPositionsForOwners`
+(`supportsVaultOwnerBatchRead`). Without it each wallet is read on its own, so
+a provider on the shelf implements it.
+
+Build it from `readOwnerHoldings` and `toOwnerPositionsRead`
+(`@sdp/earn/owner-batch-read`), whichever RPC client the provider's SDK uses.
+The helper owns the request size (100 accounts), the concurrency (four
+requests), keeping one holding's accounts in one request, and failing only the
+holdings a failed request carried. The provider supplies `isolate` and four steps:
+
+1. Read what every holding of one reference shares (vault state, exchange
+   rate, price, config) once per reference, before calling the helper.
+2. `derive`: the accounts one holding needs, such as its associated share
+   account and any program-derived state, computed without a request. A throw
+   fails that holding only.
+3. `fetch`: one `getMultipleAccounts`, or the SDK's equivalent, for the
+   accounts the helper hands over.
+4. `read`: decode those accounts into a position, with amounts in exact base
+   units. An account that does not exist is a zero balance, not a failure.
+
+`isolate` is `withOwnRpcReadScope` (`@sdp/rpc/read-context`): under a minimum
+slot, a failed request then costs only its own holdings. Wrap a shared read
+whose failure the provider catches in it too. The API reads the holdings a
+transient failure left unread again on the next endpoint
+(`readOwnerPositionsWithFailover`), so an RPC error must keep its HTTP status or
+JSON-RPC code in its cause chain.
+
+`toOwnerPositionsRead` turns the settled results into `{ snapshots, failures }`
+and throws the provider's unreadable error when nothing was read.
+
+The read never lists an owner's token accounts. It counts the associated share
+account plus whatever the provider's own read counts outside token accounts
+(staked shares, an intermediate holding), and reports the same fields as
+`readVaultPositions`. A per-owner provider HTTP call, such as a quote, stays
+per owner; only the account reads are batched.
+
+`ownerBatchCoverage` says whether that count is everything `readVaultPositions`
+sees. Declare `complete` when the single-owner read also counts only the
+associated share account, so an empty answer is final. Declare
+`associated_account_only` when the single-owner read lists more token accounts
+(Kamino, Ondo): an empty answer is then confirmed by a single-owner read before
+it can close a position, and a nonzero answer can be lower than the full holding.
+An answer below what SDP recorded shows the balance, withholds earnings and saves
+no balance observation.
+
+Check it against the single-owner read on real holders, read-only:
+
+```bash
+pnpm --filter @sdp/api verify:earn-owner-batch --cluster mainnet-beta --provider <id>
+```
+
+It reads the largest holders of each shelf strategy both ways, compares every
+field, and prints each read's request count. The value must be present in both or
+neither, and within 0.5% when the shares match; set `JUPITER_SWAP_API_KEY` to read
+a swap-quoted value. `--reference` checks a
+strategy off the shelf, `--owners a,b` names the wallets, and `--cluster devnet`
+checks the sandbox shelf. It exits nonzero on a mismatch, a holder
+either read could not answer, a strategy with no holders, or a shelf provider
+with no multi-owner read. A
+holder reported as `outside-associated-account` (only for a provider that declares
+`associated_account_only`) keeps shares in another token account of the share mint; the multi-owner read
+leaves those out by design, and the script lists that owner's token accounts to
+confirm the two reads differ by exactly that balance. Any other difference is a
+`MISMATCH`. Put both request counts in the PR, and pin the
+count in a test through a fake transport.
+
 ## Signing and async execution
 
 Use the shared operation lifecycle described in the

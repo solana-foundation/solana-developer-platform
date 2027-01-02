@@ -505,6 +505,27 @@ next full pass. Waiting makes no receipt RPC and logs `wait_seconds` on
 queue reports the wait to the existing Earn processing delay alert.
 A catalogue mismatch leaves only the original instrument unavailable.
 
+Two or more owners of one provider at the same minimum slot hydrate in one
+`readVaultPositionsForOwners` call when the provider has it
+(`supportsVaultOwnerBatchRead`); otherwise each owner is read on its own, as is
+every `discoverAll` read. The batched read counts each owner's associated share
+account plus staked shares. SDP deposits always deliver there, so live lists
+and totals assume it. A provider whose single-owner read lists more accounts
+declares `ownerBatchCoverage: "associated_account_only"` (Kamino, Ondo): shares
+moved to another account are left out of a multi-owner answer, and an empty
+answer is never attached. That owner is read again on its own, at the same
+minimum slot, and only that read can close a position or retire a watch. For a
+`complete` provider an empty answer is final and costs no second read. The
+customer-route cron skips the confirmation for a
+watch that an empty balance cannot close yet (`skipEmptyConfirmationFor`).
+A nonzero answer below the ledger's units shows the balance, withholds earnings
+and saves no observation: the read never counted every account, so it proves no
+outflow. Holdings a transient failure left unread are read again on the next
+endpoint, until the pool is used up; the rest stay unavailable. Each request checks its own minimum slot, so
+one failure never drops the others. `pnpm --filter @sdp/api verify:earn-owner-batch` compares the two
+reads on a strategy's largest holders and prints their request counts; the
+provider guide's "Add a multi-owner position read" has the recipe.
+
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings

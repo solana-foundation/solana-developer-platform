@@ -1,13 +1,16 @@
+import { toOwnerPositionsRead } from "@sdp/earn/owner-batch-read";
+import type { EarnVaultOwnerHolding, EarnVaultPositionSnapshot } from "@sdp/earn/types";
+import { withMinimumRpcSlot, withRpcReadContextFetch } from "@sdp/rpc/read-context";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { type RpcTelemetryEvent, setRpcTelemetrySink } from "@sdp/rpc/telemetry";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
+import { GENESIS_HASH_BY_CLUSTER, SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
 import { assertClusterEndpoint } from "./cluster-rpc";
 import { createVaultDeadline } from "./vault-deadline";
-import { createVaultRpcFailover } from "./vault-rpc-failover";
+import { createVaultRpcFailover, readOwnerPositionsWithFailover } from "./vault-rpc-failover";
 
 const runtime = { env: {}, environment: "sandbox" } as const;
 
@@ -91,6 +94,25 @@ describe("Earn RPC fallback", () => {
         method: "provider_operation",
       },
     ]);
+  });
+
+  it("satisfies a minimum slot from the endpoint that answered after another failed", async () => {
+    const rpc = failoverIn("sandbox");
+    const send = withRpcReadContextFetch(async (input) => {
+      if (String(input) === primary) throw fetchFailedError();
+      return Response.json({ result: { context: { slot: 101 }, value: [] } });
+    });
+    const body = JSON.stringify({ method: "getMultipleAccounts", params: [[], {}] });
+
+    const answeredBy = await withMinimumRpcSlot(101, () =>
+      rpc.run("Read vault", async () => {
+        const url = await rpc.resolve(runtime, "devnet");
+        await send(url, { body });
+        return url;
+      })
+    );
+
+    expect(answeredBy).toBe(fallback);
   });
 
   it("fails over past a primary whose genesis probe answers node-unhealthy", async () => {
@@ -220,5 +242,96 @@ describe("Earn RPC fallback", () => {
     });
     await expect(pooled.run("Build", refused)).rejects.toThrow("Insufficient funds");
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("multi-owner reads across endpoints", () => {
+  const holdings = ["first", "second", "third"].map((owner) => ({
+    owner,
+    providerReference: "vault",
+  }));
+  const [first, second, third] = holdings;
+  const snapshot = (holding: EarnVaultOwnerHolding, url: string): EarnVaultPositionSnapshot => ({
+    ...holding,
+    cluster: "devnet",
+    tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+    shareMint: SOL_MINT,
+    shares: url === primary ? "1" : "2",
+    withdrawableShares: "0",
+  });
+
+  async function readAcross(failure: (url: string, owner: string) => Error | undefined) {
+    const rpc = failoverIn("sandbox");
+    const requests: Array<readonly EarnVaultOwnerHolding[]> = [];
+    const urls: string[] = [];
+    const read = await readOwnerPositionsWithFailover(holdings, (requested) => {
+      requests.push(requested);
+      return rpc.run("Read vault positions", async () => {
+        const url = await rpc.resolve(runtime, "devnet");
+        urls.push(url);
+        const results = await Promise.allSettled(
+          requested.map(async (holding) => {
+            const cause = failure(url, holding.owner);
+            if (cause) throw cause;
+            return snapshot(holding, url);
+          })
+        );
+        return toOwnerPositionsRead(
+          requested,
+          results,
+          (position) => position,
+          (cause) => new Error("Vaults unreadable", { cause })
+        );
+      });
+    });
+    return { requests, urls, read };
+  }
+
+  it("reads only a transiently unread holding again and keeps everything already read", async () => {
+    const permanent = new Error("Vault account does not exist");
+
+    const { requests, urls, read } = await readAcross((url, owner) => {
+      if (url !== primary || owner === "first") return undefined;
+      return owner === "second" ? rpcHttpError(429) : permanent;
+    });
+
+    expect(requests).toEqual([holdings, [second]]);
+    expect(urls).toEqual([primary, fallback]);
+    expect(read).toEqual({
+      snapshots: [snapshot(first, primary), snapshot(second, fallback)],
+      failures: [{ ...third, cause: permanent }],
+    });
+  });
+
+  it.each([
+    { pool: "has no other endpoint", fallbackUrl: () => "", requestCount: 1 },
+    { pool: "fails again on the next endpoint", fallbackUrl: () => fallback, requestCount: 2 },
+  ])("keeps the first answer when the pool $pool", async ({ fallbackUrl, requestCount }) => {
+    vi.stubEnv("SOLANA_RPC_ALCHEMY_DEVNET_API_KEY_URL", fallbackUrl());
+    const unread = rpcHttpError(429);
+
+    const { requests, read } = await readAcross((url, owner) => {
+      if (url !== primary) return rpcHttpError(503);
+      return owner === "second" ? unread : undefined;
+    });
+
+    expect(requests).toHaveLength(requestCount);
+    expect(read).toEqual({
+      snapshots: [snapshot(first, primary), snapshot(third, primary)],
+      failures: [{ ...second, cause: unread }],
+    });
+  });
+
+  it("starts the second read after the endpoint the first one failed over to", async () => {
+    const last = `https://last-${poolSequence}.failover.test`;
+    vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", last);
+
+    const { requests, urls, read } = await readAcross((url, owner) =>
+      url === primary || (url === fallback && owner === "second") ? rpcHttpError(429) : undefined
+    );
+
+    expect(requests).toEqual([holdings, [second]]);
+    expect(urls).toEqual([primary, fallback, last]);
+    expect(read.failures).toEqual([]);
   });
 });

@@ -561,7 +561,7 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   threshold proof and at most one zero-tolerance retry for Ondo/Hastra. Adapters
   retain mint-scale parsing, token selection, instruction checks and errors.
 - Optional capabilities include live metrics, vault-direct (deposit + read),
-  vault-withdraw,
+  the multi-owner position read (`supportsVaultOwnerBatchRead`), vault-withdraw,
   vault-queued-withdraw, provider-operated par redemption, deposit eligibility,
   and the two live quotes (deposit and withdrawal previews). All are
   method-presence guards in capabilities.ts,
