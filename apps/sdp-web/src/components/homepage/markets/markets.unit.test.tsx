@@ -47,7 +47,7 @@ describe("MarketsSection", () => {
 
     const link = doc.querySelector("a");
     expect(link?.textContent).toBe("Open markets in the sandbox");
-    expect(link?.getAttribute("href")).toBe("/dashboard/markets");
+    expect(link?.getAttribute("href")).toBe("/dashboard?return_to=%2Fdashboard%2Fmarkets");
     expect(link?.hasAttribute("target")).toBe(false);
     expect(link?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });

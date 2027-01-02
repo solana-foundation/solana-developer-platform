@@ -3,12 +3,12 @@ import { getTranslations } from "@/i18n/server";
 import { ComingSoon } from "./coming-soon";
 import { FormHeadline } from "./form-headline";
 import shared from "./homepage.module.css";
-import { SECTION_LINKS } from "./homepage-links";
 import styles from "./issuance-section.module.css";
 import { IssuanceSheet } from "./issuance-sheet";
 import { MoreLink } from "./more-link";
 import { isComingSoon } from "./release-gate";
 import { Rise } from "./rise";
+import { SECTION_LINKS } from "./section-links";
 
 /**
  * The issuance deep dive: the words beside an example asset sheet that runs through its lifecycle.

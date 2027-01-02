@@ -165,7 +165,7 @@
   right: 18px;
   bottom: -1px;
   height: 2px;
-  background: var(--magenta);
+  background: var(--mark, var(--magenta));
   transform: scaleX(0);
   transform-origin: 0 50%;
   transition: transform 260ms var(--e);
@@ -277,12 +277,17 @@
 }
 
 .feature:hover,
+.feature[aria-current="page"],
 .links a:hover {
   background: var(--paper2);
 }
 
 .links a:hover {
   color: var(--ink);
+}
+
+.feature[aria-current="page"] b {
+  color: var(--purple);
 }
 
 .root .feature:focus-visible,
@@ -514,6 +519,10 @@
   color: var(--night-ink);
 }
 
+.root[data-ground="night"] .feature[aria-current="page"] b {
+  color: #cf9dff;
+}
+
 .root[data-ground="night"] .feature span {
   color: var(--night-ink3);
 }
@@ -527,12 +536,97 @@
 }
 
 .root[data-ground="night"] .feature:hover,
+.root[data-ground="night"] .feature[aria-current="page"],
 .root[data-ground="night"] .links a:hover {
   background: #ffffff0a;
 }
 
 .root[data-ground="night"] .scrim {
   background: #08080a66;
+}
+
+/* ── the Earn page's bar (`glass`) ──
+   Clearer glass, its marks in violet, and a phone menu in the brand's night: the links as large as
+   headlines, coming in one after another, the page the visitor is on in violet. */
+.root.glass {
+  --mark: var(--purple);
+}
+
+.root.glass .bar {
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+
+.glass[data-ground="night"] .bar {
+  background: #0c0c10b8;
+  border-bottom-color: #ffffff14;
+}
+
+.glass:has(.mobile[data-open="true"]) .bar {
+  background: #0f0e13;
+}
+
+.glass .mobile {
+  padding-top: 20px;
+  background:
+    radial-gradient(90% 55% at 0% 100%, #9945ff66 0%, #9945ff24 42%, #9945ff00 72%),
+    radial-gradient(70% 40% at 100% 0%, #9945ff3d 0%, #9945ff00 70%), #0f0e13;
+}
+
+.glass .mobileLink {
+  padding: 17px 0;
+  border-bottom-color: #ffffff1f;
+  font: 400 round(clamp(28px, 8vw, 36px), 1px) / round(1.1em, 4px) var(--font);
+  letter-spacing: -0.03em;
+  color: var(--night-ink);
+  animation: menuRise 520ms var(--e) both;
+}
+
+@keyframes menuRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+.glass .mobileLink[aria-current="page"] {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #cf9dff;
+}
+
+.glass .mobileLink[aria-current="page"]::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #b478ff;
+  box-shadow: 0 0 12px var(--purple);
+}
+
+.glass .mobileCta {
+  grid-template-columns: minmax(0, 1fr);
+  background: none;
+}
+
+.glass .mobileCta::before {
+  display: none;
+}
+
+.root.glass .mobileCta a {
+  height: 52px;
+  border: 0;
+  background: #ffffff14;
+  color: var(--night-ink);
+}
+
+/* the account action comes first, in violet */
+.glass .mobileCta a:last-child {
+  order: -1;
+  background: var(--purple);
+  color: #fff;
 }
 
 /* the groups fold into the burger as soon as they no longer fit (nav-panels.tsx WIDE_QUERY is
@@ -574,6 +668,11 @@
   .mobileLink {
     padding: 11px 0;
     font-size: 17px;
+  }
+
+  .glass .mobileLink {
+    padding: 12px 0;
+    font-size: 26px;
   }
 }
 
@@ -630,5 +729,9 @@
   .burger span,
   .scrim {
     transition: none;
+  }
+
+  .glass .mobileLink {
+    animation: none;
   }
 }

@@ -9,6 +9,7 @@ SDP Web is a Next.js application with two main surfaces:
 ### Public Surface
 
 - **Landing page** (`/`) — Product overview and marketing
+- **Solana Earn page** (`/earn`): what Earn offers, on deployments whose release channel runs it
 - **Sign-up / Sign-in** (`/sign-up`, `/sign-in`) — Clerk authentication
 
 ### Internal Surface (Authenticated Dashboard)

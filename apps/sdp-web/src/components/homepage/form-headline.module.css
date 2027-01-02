@@ -107,6 +107,35 @@
   }
 }
 
+/* the other motion: each letter rises a little out of a violet blur, holds the violet, sets as ink */
+.headline[data-state="bloom"] .letter {
+  -webkit-text-stroke: 1px transparent;
+  transition: none;
+  animation: formBloom 1000ms cubic-bezier(0.2, 0.7, 0.2, 1)
+    calc(var(--letter-index, 0) * var(--letter-stagger, 22) * 1ms) both;
+}
+
+@keyframes formBloom {
+  0% {
+    opacity: 0;
+    translate: 0 0.3em;
+    filter: blur(0.14em);
+    color: var(--purple);
+  }
+
+  40% {
+    opacity: 1;
+    filter: blur(0);
+    color: var(--purple);
+  }
+
+  100% {
+    opacity: 1;
+    translate: none;
+    filter: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   /* as specific as the state rules above and later, so the letters are simply there */
   .headline[data-state] .letter {

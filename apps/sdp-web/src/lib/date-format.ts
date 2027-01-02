@@ -13,6 +13,7 @@ type Timestamp = number | string | null | undefined;
 const STYLE_OPTIONS = {
   date: { dateStyle: "medium" },
   time: { hour: "numeric", minute: "2-digit" },
+  dayAndTime: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
   dateTime: { dateStyle: "medium", timeStyle: "short" },
   dateTimeWithZone: {
     year: "numeric",
@@ -61,6 +62,15 @@ export function formatDateTime(
   timestamp: Timestamp
 ): string | null {
   return format(locale, timeZone, timestamp, "dateTime");
+}
+
+/** The day and the minute with no year ("Nov 4, 9:36 AM"), for a moment that is never far off. */
+export function formatDayAndTime(
+  locale: string,
+  timeZone: string,
+  timestamp: Timestamp
+): string | null {
+  return format(locale, timeZone, timestamp, "dayAndTime");
 }
 
 /** Local date and time for displays that render the two on separate lines. */

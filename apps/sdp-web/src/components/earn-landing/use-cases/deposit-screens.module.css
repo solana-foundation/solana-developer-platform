@@ -1,0 +1,283 @@
+/* The five small screens a deposit goes through, drawn at one size. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 394px;
+  max-width: 100%;
+  aspect-ratio: 394 / 359;
+  padding: 28px 24px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line2),
+    0 30px 70px -36px #0f0f1350;
+  color: var(--ink);
+  font: 400 14px / 20px var(--font);
+  text-align: left;
+}
+
+.title {
+  margin-bottom: 12px;
+  font: 500 20px / 24px var(--font);
+  letter-spacing: -0.02em;
+}
+
+.hint {
+  margin-top: -8px;
+  line-height: 16px;
+  color: var(--ink4);
+}
+
+.button {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: #fff;
+  font: 500 16px / 20px var(--font);
+  text-align: center;
+}
+
+.coin {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #2775ca;
+  color: #fff;
+  font: 500 16px / 30px var(--font);
+  letter-spacing: 0;
+  text-align: center;
+}
+
+/* ── rows that share the screen's height ── */
+.rows {
+  display: grid;
+  flex: 1 1 0;
+  grid-auto-rows: 1fr;
+}
+
+.rows > div {
+  display: grid;
+  align-items: center;
+}
+
+.rows b {
+  display: block;
+  overflow: hidden;
+  font: 500 16px / 20px var(--font);
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rows span {
+  display: block;
+  color: var(--ink4);
+  white-space: nowrap;
+}
+
+.options {
+  margin-top: 8px;
+}
+
+.options > div {
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.options i {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid #0f0f1340;
+  border-radius: 50%;
+}
+
+.options i[data-on="true"] {
+  border: 6px solid var(--ink);
+}
+
+.checks {
+  margin: 14px 0 -12px;
+}
+
+.checks > div {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.checks svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: oklch(0.5111 0.1164 159.59);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.checks [data-now] svg {
+  stroke: var(--ink);
+}
+
+.checks .waiting {
+  fill: var(--ink);
+  stroke: none;
+}
+
+.checks [data-now] span {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.activity > div {
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding: 16px 0;
+}
+
+.activity :is(span, em) {
+  font-style: normal;
+  font-weight: 500;
+}
+
+.activity em {
+  font-variant-numeric: tabular-nums;
+}
+
+.rows > div + div {
+  border-top: 1px solid var(--line);
+}
+
+/* ── the wallet's request ── */
+.request {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: 8px;
+  color: var(--ink4);
+}
+
+.amount {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+  color: var(--ink);
+  font: 400 32px / 40px var(--font);
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+.request dl {
+  display: grid;
+  grid-auto-rows: 44px;
+  margin: 12px 0 0;
+}
+
+.request dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.request dl > div + div {
+  border-top: 1px solid var(--line);
+}
+
+.request dt {
+  font-weight: 500;
+}
+
+.request dd {
+  margin: 0;
+  color: var(--ink);
+}
+
+.request .button {
+  margin-top: 24px;
+}
+
+/* ── the partner's own Earn screen ── */
+.customers .title {
+  margin-bottom: 20px;
+  font: 400 28px / 32px var(--font);
+  letter-spacing: -0.025em;
+}
+
+.tabs {
+  display: flex;
+  gap: 22px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink4);
+  font-weight: 500;
+}
+
+.tabs > * {
+  padding-bottom: 12px;
+}
+
+.tabs [data-on="true"] {
+  margin-bottom: -1px;
+  border-bottom: 2px solid var(--ink);
+  color: var(--ink);
+}
+
+.totals {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: center;
+  gap: 28px 16px;
+  margin: 0;
+  padding-top: 8px;
+}
+
+.totals dt {
+  color: var(--ink4);
+  font-weight: 500;
+}
+
+.totals dd {
+  margin: 4px 0 0;
+  font: 400 28px / 32px var(--font);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* a phone: a size down, whole */
+@media (max-width: 600px) {
+  .screen {
+    min-height: 360px;
+    aspect-ratio: auto;
+    padding: 20px 16px;
+    zoom: 0.8;
+  }
+
+  .activity em {
+    grid-column: 2;
+    margin-top: 2px;
+  }
+
+  .amount {
+    font-size: 26px;
+    line-height: 32px;
+  }
+
+  /* the smallest phones cut the strip at the card's edge */
+  .tabs {
+    overflow-x: clip;
+  }
+
+  /* the longest amount of any language stays clear of the one beside it. In vw: WebKit applies the
+     zoom above to cqw twice */
+  .totals dd {
+    font-size: min(28px, 6.4vw);
+    line-height: 28px;
+  }
+}

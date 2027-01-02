@@ -317,9 +317,10 @@
   max-width: none;
 }
 
-/* off screen, every loop in the drawing holds still (the doubled attribute outranks the beat rules) */
-.grid[data-paused][data-paused] *,
-.grid[data-paused][data-paused] *::after {
+/* off screen, every loop in the drawing holds still (the tripled attribute outranks the beat rules:
+   doubled, it only ties with them, and the production build loads theirs last) */
+.grid[data-paused][data-paused][data-paused] *,
+.grid[data-paused][data-paused][data-paused] *::after {
   animation-play-state: paused;
 }
 

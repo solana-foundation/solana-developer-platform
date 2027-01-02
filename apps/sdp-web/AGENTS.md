@@ -100,7 +100,7 @@ Dashboard pages live under `app/(session)/dashboard/[projectId]/`, and the Proje
 
 - Server code (pages, server actions, route handlers) calls `createSdpApiClient()`, `requestProjectId()` and `requestProjectHref(path)` from `@/lib/sdp-api`; they read the request's `x-project-id`, which `proxy.ts` sets from the URL. Keep signatures Project-free: no `projectId` parameters, no reads of the selection cookie.
 - Browser calls to `/api/*` go through `dashboardRequest` / `dashboardFetch` (`@/lib/dashboard-fetch`).
-- Links use `useProjectHref()` (client) or `requestProjectHref()` (server); route comparisons use `useDashboardPathname()`. `src/lib/dashboard-project-links.unit.test.ts` fails a literal `/dashboard/…` link or redirect target; bare `/dashboard` (choose a Project) is the one unscoped target.
+- Links use `useProjectHref()` (client) or `requestProjectHref()` (server); route comparisons use `useDashboardPathname()`. `src/lib/dashboard-project-links.unit.test.ts` fails a literal `/dashboard/…` link or redirect target; bare `/dashboard` (choose a Project) is the one unscoped target. A page outside a Project (`/`, `/earn`) links to a dashboard page with `dashboardPageHref` (`src/components/homepage/homepage-links.ts`): `/dashboard?return_to=<path>` picks the Project, while `/dashboard/<page>` reads the page's name as a Project id.
 - A missing page or an unmatched address inside a Project renders `[projectId]/not-found.tsx` in the shell; the `[...unmatched]` catch-all exists so unmatched URLs reach it instead of the root 404.
 - An error no boundary below the root catches (the dashboard layout's member read, the root layout) renders `app/global-error.tsx`, which replaces the root layout's document: it brings `globals.css`, the faces (`APP_FONT_VARIABLES`, `app/fonts.ts`) and `ThemeProvider` itself and draws the dashboard boundary's `ErrorPanel`, so whatever the root layout gives every document goes in both.
 - The shell keys its page frame (header and content) by pathname, so a route change replaces the frame rather than moving it. Whatever a page adds to the header after it mounts must not change the header's height: a title mark is held by the route's `titleMark`, controls a page portals into the tab row (`DashboardHeaderTabsTrailing`) get a placeholder in the route's skeleton, header actions a page sets through `DashboardPageTitle` are held by the route's `actionPlaceholder` for members with its capability (a phone gives actions a row of their own), and a count a page sets beside a tab (`useHeaderTabCount`) is drawn on the label's line, so it adds no height.
@@ -134,6 +134,41 @@ sonner holds a hovered toast open (HOO-2615). The new-request page leaves
 or a line under the link says the copy failed. A clipboard write of text an
 answer brings, like that link, starts inside the press with `copyPendingText`
 (`src/lib`): Safari refuses a write that starts after an `await`.
+
+The public pages (`/`, `/earn`) stand in `SiteFrame` (`src/components/homepage`):
+one bar, one footer and one palette. The Earn page exists only where the release
+channel runs Earn, so promoting Earn to `stable` publishes it at
+platform.solana.com/earn, turns the bar's and the footer's Markets link into it
+and names it as the page search engines list (`release-gate.ts`). It names only
+strategies, providers and stablecoins on the Earn shelf, in its pictures too: all
+three come from `earn-landing/strategies.ts`, whose test looks each strategy up on
+the shelf with the coin it takes, and the page's own test fails on an off-shelf
+provider's name.
+
+A public page is a visitor's first load, so it carries only what it uses:
+
+- The root layout sends the browser `publicMessages` (`src/i18n/public-messages.ts`), a small part
+  of the catalog. The `(session)` layout sends the rest and holds the toaster, so a toast needs a
+  signed-in page. A public page's browser code reads its text through `usePublicTranslations`,
+  whose keys are the ones it is sent; `public-messages.unit.test.ts` fails on a `useTranslations`
+  there.
+- `not-found.tsx` and `global-error.tsx` are in every page's first load. They take
+  `buttonClassName` (`@sdp/ui/button-class`), not `Button`, and never the whole catalog.
+- Code few visitors reach (the contact form, the language menu) is imported ahead of the click and
+  rendered once it has arrived, not through `React.lazy`: that throws a failed load at the nearest
+  error boundary, and outside `(session)` the only one replaces the whole page.
+- A loop, and a scene whose parts take turns (`useTurns`), stops while it is off screen
+  (`LoopGate`, `useLoops`) and animates only `transform` and `opacity`, which the browser does
+  without painting. To light a part up, fade in a second drawing of it instead of its color. The
+  homepage's own scenes are older and still repaint while they are on screen.
+
+The production build loads CSS modules in another order than the dev server, so
+of two rules with equal specificity in different modules, one can win on dev and
+the other in production. Override another module's rule by naming the parent too
+(`.card .link`) or through a variable that rule reads, and check a restyled page
+on `next build` and `next start`, not on dev alone. That order spans pages: a
+component imported into a second page brings its CSS module there and can reorder
+the first page's rules, so check both.
 
 Run the unit suite on Node 24.24.0, the version CI pins. On Node 26 every test
 that touches `localStorage` or `sessionStorage` fails with "Cannot read

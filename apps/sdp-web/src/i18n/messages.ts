@@ -7,9 +7,9 @@ export type Messages = typeof englishSourceMessages;
 export type MessageKey = MessageKeyFor<Messages>;
 
 /**
- * The English source catalog, available synchronously everywhere: it is the
- * merge fallback, the OpenGraph image reads it at module scope, and the global
- * error boundary paints with it before a localized catalog can load.
+ * The English source catalog, available synchronously: it is the merge
+ * fallback, and the OpenGraph image reads it at module scope. Browser code
+ * never calls this, which would put the whole catalog in a page's bundle.
  *
  * Localized catalogs are only reachable through `loadMessages`, which loads
  * them as separate async chunks. Keeping them out of the synchronous module

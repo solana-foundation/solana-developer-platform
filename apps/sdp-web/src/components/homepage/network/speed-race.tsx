@@ -6,7 +6,7 @@ import { useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { restartClass } from "@/components/homepage/restart-animation";
 import { useRiseArrived } from "@/components/homepage/rise";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
 import { formatNumber } from "@/lib/number-format";
 import { watchActive } from "@/lib/use-scene-active";
 import styles from "./network.module.css";
@@ -84,7 +84,7 @@ export function SpeedRace() {
 }
 
 function Race({ reducedMotion }: { reducedMotion: boolean }) {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const locale = useLocale();
   const arrived = useRiseArrived() ?? true;
   const hostRef = useRef<HTMLDivElement>(null);

@@ -43,6 +43,10 @@ with. `REVEAL_TRANSITION` is a disclosure's open and close, on the slow duration
 tokens: `HeightReveal` runs it, still under reduced motion; a chevron turns with it in CSS
 (`duration-(--motion-duration-slow) ease-reveal`, also still under reduced motion).
 
+`button-class` holds a button's look as classes alone (`buttonClassName`), for a link or a plain
+`<button>` on a screen every page loads, such as a 404 or a crash: `Button` itself brings the
+design system's motion library. `Button asChild` draws with the same classes.
+
 `shiki-code` holds the Shiki highlighting every code surface shares, with the one css-variables
 theme. `code-block` and `paginated-footer` stay in sdp-web: the first still reads the app's
 translations and `useCopy`, the second reads and writes the dashboard's URL state.

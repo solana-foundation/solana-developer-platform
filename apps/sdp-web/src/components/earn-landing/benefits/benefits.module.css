@@ -1,0 +1,204 @@
+/* Five benefits in one hairline grid: a wide pair over three, two columns on a tablet, one list on
+   a phone, where the figures would be too small to read and stay out. */
+@property --light {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.section {
+  position: relative;
+  padding-bottom: var(--pad);
+  background: var(--paper);
+}
+
+/* the hairlines are the grid's own ground showing through its 1px gaps: a line colour that fades
+   out at the edges, with the violet light over it */
+.grid {
+  --room: clamp(24px, 2.3vw, 36px);
+  /* the cells' outer corners, 1px inside the grid's own */
+  --corner: 27px;
+
+  display: grid;
+  gap: 1px;
+  margin: var(--lead) 0 0;
+  padding: 1px;
+  overflow: hidden;
+  border-radius: 28px;
+  background:
+    radial-gradient(
+      360px circle at var(--x, -999px) var(--y, -999px),
+      rgb(153 69 255 / var(--light)),
+      #9945ff00
+    ),
+    var(--foot-light, linear-gradient(#0000, #0000)),
+    linear-gradient(90deg, var(--paper), #fbfaf900 56px calc(100% - 56px), var(--paper)),
+    linear-gradient(var(--paper), #fbfaf900 56px calc(100% - 56px), var(--paper)),
+    linear-gradient(var(--line), var(--line)), var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  list-style: none;
+  transition: --light 500ms;
+}
+
+.cell {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--room) var(--room) 0;
+  overflow: hidden;
+  background: var(--paper);
+}
+
+/* the light under the pointer */
+.cell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    420px circle at var(--x, -999px) var(--y, -999px),
+    #9945ff26,
+    #9945ff00 70%
+  );
+  opacity: 0;
+  transition: opacity 500ms;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .grid:hover {
+    --light: 0.9;
+  }
+
+  .grid:hover .cell::before {
+    opacity: 1;
+  }
+}
+
+/* one violet light along the foot of the grid, each lower cell showing its part of it */
+.cell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--cell-light, none);
+  pointer-events: none;
+}
+
+.cell h3 {
+  position: relative;
+  line-height: round(1.2em, 4px);
+  text-wrap: balance;
+}
+
+.cell p {
+  position: relative;
+  max-width: 42ch;
+  margin: 8px 0 32px;
+  color: var(--sub);
+  text-wrap: pretty;
+}
+
+.cell:first-child p {
+  max-width: none;
+}
+
+@media (min-width: 1001px) {
+  .grid {
+    --foot-light: radial-gradient(63.3% 35% at 50% 100%, #9945ff1f, #9945ff00 72%);
+
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .cell {
+    --tall: 260px;
+
+    grid-column: span 4;
+  }
+
+  .cell:nth-child(1) {
+    --tall: 316px;
+
+    grid-column: span 7;
+    border-top-left-radius: var(--corner);
+  }
+
+  .cell:nth-child(2) {
+    --tall: 316px;
+
+    grid-column: span 5;
+    border-top-right-radius: var(--corner);
+  }
+
+  .cell:nth-child(3) {
+    --cell-light: radial-gradient(190% 75% at 150% 100%, #9945ff1f, #9945ff00 72%);
+
+    border-bottom-left-radius: var(--corner);
+  }
+
+  .cell:nth-child(4) {
+    --cell-light: radial-gradient(190% 75% at 50% 100%, #9945ff1f, #9945ff00 72%);
+  }
+
+  .cell:nth-child(5) {
+    --cell-light: radial-gradient(190% 75% at -50% 100%, #9945ff1f, #9945ff00 72%);
+
+    border-bottom-right-radius: var(--corner);
+  }
+}
+
+@media (min-width: 721px) and (max-width: 1000px) {
+  .grid {
+    --foot-light: radial-gradient(65% 26% at 50% 100%, #9945ff1f, #9945ff00 72%);
+
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cell {
+    --tall: 280px;
+  }
+
+  .cell:nth-child(1) {
+    --tall: 316px;
+
+    grid-column: span 2;
+    border-radius: var(--corner) var(--corner) 0 0;
+  }
+
+  .cell:nth-child(4) {
+    --cell-light: radial-gradient(130% 75% at 100% 100%, #9945ff1f, #9945ff00 72%);
+
+    border-bottom-left-radius: var(--corner);
+  }
+
+  .cell:nth-child(5) {
+    --cell-light: radial-gradient(130% 75% at 0% 100%, #9945ff1f, #9945ff00 72%);
+
+    border-bottom-right-radius: var(--corner);
+  }
+}
+
+@media (max-width: 720px) {
+  .grid {
+    --corner: 19px;
+
+    border-radius: 20px;
+  }
+
+  .cell {
+    padding: 20px;
+  }
+
+  .cell:first-child {
+    border-radius: var(--corner) var(--corner) 0 0;
+  }
+
+  .cell:last-child {
+    border-radius: 0 0 var(--corner) var(--corner);
+  }
+
+  .cell p {
+    margin-bottom: 0;
+  }
+}

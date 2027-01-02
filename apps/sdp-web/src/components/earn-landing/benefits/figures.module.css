@@ -1,0 +1,528 @@
+.figure {
+  position: relative;
+  box-sizing: border-box;
+  height: var(--tall);
+  margin-top: auto;
+  color: var(--ink);
+  font: 500 14px / 20px var(--font);
+  letter-spacing: -0.005em;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.figure b {
+  font-weight: 500;
+}
+
+/* a white card on the paper: a small name over a value */
+.box {
+  display: grid;
+  align-content: center;
+  box-sizing: border-box;
+  height: 64px;
+  padding: 0 16px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+  white-space: nowrap;
+}
+
+.box > span {
+  color: var(--ink4);
+  font-weight: 400;
+}
+
+.mark {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.letter {
+  display: grid;
+  place-items: center;
+  background: #0f0e13;
+  box-shadow: none;
+  color: var(--paper);
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* ── the exits: a line per strategy across two times, the first of them set apart ── */
+.exits {
+  --columns: minmax(0, 1.9fr) minmax(0, 1.2fr) minmax(0, 2fr);
+
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding-bottom: var(--room);
+}
+
+.exits::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto var(--room) calc(100% * 1.9 / 5.1);
+  width: calc(100% * 1.2 / 5.1);
+  border-radius: 16px;
+  background: #ffffff8c;
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 0 28px #9945ff14;
+  transition: opacity 700ms;
+}
+
+.times,
+.exits li {
+  display: grid;
+  grid-template-columns: var(--columns);
+  align-items: center;
+}
+
+.times {
+  position: relative;
+  padding: 16px 0 6px;
+  color: var(--ink4);
+  font-weight: 400;
+  text-align: center;
+}
+
+.times span:first-child {
+  grid-column: 2;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.exits ul {
+  position: relative;
+  display: grid;
+  grid-auto-rows: 1fr;
+  margin: 0;
+  padding: 0 0 10px;
+  list-style: none;
+}
+
+/* the later time's rule, faded at both ends */
+.exits ul::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#0f0f131f, #0f0f131f) calc(100% * 4.1 / 5.1) 0 / 1px 100% no-repeat;
+  -webkit-mask: linear-gradient(#0000, #000 18% 82%, #0000);
+  mask: linear-gradient(#0000, #000 18% 82%, #0000);
+}
+
+.exits b {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* the line starts right after the name */
+.exits b::after {
+  content: "";
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1px;
+  background: linear-gradient(90deg, #0f0f1300, #0f0f131f 60%);
+}
+
+.exits li:has([data-out="delayed"]) b::after {
+  background: none;
+}
+
+/*
+ * The line itself: grey from end to end with a dot at each time it passes, violet up to the time
+ * the money is out (--out).
+ */
+.track {
+  --first: 18.75%;
+  --second: 68.75%;
+  --out: var(--first);
+  --dot: #c6c6ca;
+  --first-dot: var(--dot);
+  --lead-in: #0f0f131f;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr);
+  grid-column: 2 / -1;
+  place-items: center;
+  align-self: stretch;
+  background:
+    radial-gradient(circle at var(--first) 50%, var(--first-dot) 0 2.5px, #c6c6ca00 3.2px),
+    radial-gradient(circle at var(--second) 50%, var(--dot) 0 2.5px, #c6c6ca00 3.2px),
+    linear-gradient(
+      90deg,
+      var(--lead-in) var(--first),
+      #0f0f1300 var(--first) var(--out),
+      #0f0f131f var(--out) 90%,
+      #0f0f1300
+    )
+    0 50% / 100% 1px no-repeat;
+}
+
+.track::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 0;
+  width: var(--out);
+  height: 2px;
+  background: linear-gradient(90deg, #a75aff00, #a75aff);
+  transition: clip-path 900ms var(--e) 200ms;
+}
+
+/* nothing leaves at once: dashes from under the name to the later time */
+.track[data-out="delayed"] {
+  --out: var(--second);
+  --first-dot: #c6c6ca00;
+  --lead-in: #0f0f1300;
+}
+
+.track[data-out="delayed"]::before {
+  left: calc(-1 * var(--reach, 48px));
+  width: calc(var(--out) + var(--reach, 48px));
+  background: linear-gradient(90deg, #0f0f1300, #0f0f1333 45%, #a75aff);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, #0000 6px 11px);
+  mask: repeating-linear-gradient(90deg, #000 0 6px, #0000 6px 11px);
+}
+
+.track span {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 15px;
+  white-space: nowrap;
+  transition:
+    opacity 360ms ease var(--wait),
+    transform 520ms var(--e) var(--wait);
+}
+
+.now {
+  --wait: 300ms;
+
+  background: var(--violet-fill);
+  color: #0f0e13;
+}
+
+.later {
+  --wait: 800ms;
+
+  grid-column: 2;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.later::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--purple);
+}
+
+/* the lines draw and the amounts land the first time the grid is on screen; without script, or
+   with less motion asked for, they are simply there */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-shown="false"] .exits::before {
+    opacity: 0;
+  }
+
+  [data-shown="false"] .track::before {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  [data-shown="false"] .track span {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+@media (min-width: 1440px) {
+  .exits .mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+
+  .exits .letter {
+    font-size: 14px;
+  }
+}
+
+/* ── one wallet to many ── */
+.wallets {
+  display: grid;
+  grid-template-columns: minmax(152px, max-content) minmax(0, 1fr) minmax(0, 152px);
+  align-content: center;
+  padding-bottom: var(--room);
+}
+
+.treasury {
+  align-self: center;
+  height: 104px;
+}
+
+.treasury b {
+  font: 400 var(--t3) / 32px var(--font);
+  letter-spacing: -0.03em;
+}
+
+.customers {
+  display: grid;
+  gap: 14px;
+}
+
+.link {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.link svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.figure path {
+  vector-effect: non-scaling-stroke;
+}
+
+.link span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--violet-fill);
+}
+
+/* ── the mix ── */
+.mix {
+  display: flex;
+  padding-bottom: var(--room);
+}
+
+.lending {
+  display: flex;
+  flex: 50 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.part {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 13px 15px;
+  overflow: hidden;
+}
+
+.part strong {
+  font: 400 var(--t3) / round(1.1em, 4px) var(--font);
+  letter-spacing: -0.03em;
+}
+
+.part .mark {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.part > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assets {
+  border-radius: 14px 0 0 14px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.kamino {
+  border-radius: 0 14px 0 0;
+  background: #f0efee;
+}
+
+.jupiter {
+  border-radius: 0 0 14px;
+  background: var(--violet-fill);
+  color: #0f0e13;
+}
+
+/* ── the products, one stacked over another ── */
+.products > div {
+  position: absolute;
+  left: 50%;
+  translate: -50%;
+}
+
+/* the next one: a dashed outline with a plus in it */
+.next {
+  top: 0;
+  box-sizing: border-box;
+  width: 172px;
+  height: 60px;
+  border: 1px dashed #0f0f1333;
+  border-radius: 12px;
+  background:
+    linear-gradient(#ababae, #ababae) 50% 15px / 14px 1.5px no-repeat,
+    linear-gradient(#ababae, #ababae) 50% 9px / 1.5px 14px no-repeat,
+    #ffffff80;
+}
+
+.investments {
+  top: 34px;
+  align-content: start;
+  width: 208px;
+  height: 60px;
+  padding-top: 12px;
+  border-radius: 13px;
+}
+
+.savings {
+  top: 77px;
+  align-content: start;
+  width: 244px;
+  height: 148px;
+  padding-top: 13px;
+}
+
+.savings strong {
+  margin-top: 10px;
+  font: 400 var(--t3) / 32px var(--font);
+  letter-spacing: -0.03em;
+}
+
+.savings > span {
+  margin-top: 2px;
+  color: #7834c0;
+}
+
+.savings svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* ── the policy: a team, its limit, and what happens under and over it ── */
+.policy {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: space-between;
+  justify-items: center;
+  gap: 0 12px;
+  padding-bottom: var(--room);
+}
+
+.policy > * {
+  position: relative;
+}
+
+.policy svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--room));
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.policy > div {
+  width: 100%;
+}
+
+.team,
+.limit {
+  grid-column: 1 / -1;
+  white-space: nowrap;
+}
+
+.policy .team {
+  height: 48px;
+  padding: 0 18px;
+}
+
+.limit {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin-bottom: 22px;
+  padding: 0 16px;
+  border-radius: 18px;
+  background: var(--violet-fill);
+  color: #0f0e13;
+}
+
+@media (max-width: 1279px) {
+  .exits {
+    --reach: 8px;
+  }
+
+  .wallets {
+    grid-template-columns: minmax(120px, max-content) minmax(0, 1fr) minmax(0, 104px);
+  }
+
+  .wallets .box {
+    padding: 0 12px;
+  }
+
+  .treasury b {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  .link span {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+  }
+
+  .link img {
+    width: 20px;
+    height: 18px;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 800px) {
+  .link span {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+
+  .link img {
+    width: 16px;
+    height: 14px;
+  }
+}
+
+/* a phone keeps the words alone */
+@media (max-width: 720px) {
+  .figure {
+    display: none;
+  }
+}

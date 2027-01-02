@@ -58,7 +58,7 @@ describe("IssuanceSection", () => {
 
     const link = doc.querySelector("a");
     expect(link?.textContent).toBe("Open issuance in the sandbox");
-    expect(link?.getAttribute("href")).toBe("/dashboard/issuance");
+    expect(link?.getAttribute("href")).toBe("/dashboard?return_to=%2Fdashboard%2Fissuance");
     expect(link?.hasAttribute("target")).toBe(false);
     expect(link?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
 

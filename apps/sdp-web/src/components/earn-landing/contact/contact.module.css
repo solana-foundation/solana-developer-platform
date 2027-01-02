@@ -1,0 +1,319 @@
+/* A dark card with three faces in one place, over a faint grid that fades at its edges. */
+.card {
+  --cell: 120px;
+
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  margin-top: 20px;
+  padding: 40px 44px;
+  overflow: hidden;
+  border-radius: 28px;
+  background: radial-gradient(60% 120% at 100% 0%, #542381b3, #54238100 70%), #0a090d;
+  text-align: center;
+  scroll-margin-top: 8px;
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(circle, #ffffff47 1.5px, #fff0 2.5px) calc(50% + var(--cell) / 2)
+    calc(50% + var(--cell) / 2) / var(--cell) var(--cell),
+    linear-gradient(#ffffff14 1px, #fff0 1px) 50% 50% / var(--cell) var(--cell),
+    linear-gradient(90deg, #ffffff14 1px, #fff0 1px) 50% 50% / var(--cell) var(--cell);
+  -webkit-mask: radial-gradient(62% 80% at 50% 55%, #000 25%, #0000 85%);
+  mask: radial-gradient(62% 80% at 50% 55%, #000 25%, #0000 85%);
+  pointer-events: none;
+}
+
+.card h3 {
+  text-wrap: balance;
+}
+
+/* ── the faces: the one showing gives the card its height, the others wait turned away ── */
+.face {
+  position: absolute;
+  inset: 32px 44px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  transform: perspective(900px) rotateX(-70deg);
+  transition:
+    opacity 200ms ease,
+    transform 320ms var(--e),
+    visibility 0s 320ms;
+}
+
+.face[data-current="true"] {
+  position: static;
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 260ms ease 180ms,
+    transform 420ms var(--e) 180ms,
+    visibility 0s 180ms;
+}
+
+.face:focus {
+  outline: none;
+}
+
+.face > p,
+.fields,
+.actions {
+  color: #fbfaf9cc;
+}
+
+.face > h3 {
+  font: 400 round(clamp(26px, 2.1vw, 32px), 1px) / round(1.12em, 4px) var(--font);
+  letter-spacing: -0.025em;
+}
+
+.face > p {
+  max-width: 40ch;
+  margin-top: 18px;
+}
+
+.face b {
+  color: #fff;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.go {
+  --button-pad: 35px;
+  --button-radius: 16px;
+  /* the button's height with the ring's 18px above and below, over its height */
+  --ring-grow: 1.692;
+
+  position: relative;
+}
+
+/*
+ * The button breathes a ring, so the way in is easy to find: two copies of it, behind it, slide
+ * apart and grow taller as they fade, so the ring is as wide on every side whatever the label.
+ */
+.ring {
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+  animation: ringFade 2800ms ease-out 1s infinite;
+}
+
+.ring::before,
+.ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--button-radius) + 4px);
+  background: var(--button);
+  animation: ringGrow 2800ms ease-out 1s infinite;
+}
+
+.ring::before {
+  --ring-side: -18px;
+}
+
+.ring::after {
+  --ring-side: 18px;
+}
+
+.card[data-loops="off"] .ring,
+.card[data-loops="off"] .ring::before,
+.card[data-loops="off"] .ring::after {
+  animation-play-state: paused;
+}
+
+@keyframes ringFade {
+  0% {
+    opacity: 0.35;
+  }
+
+  60%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes ringGrow {
+  60%,
+  100% {
+    transform: translateX(var(--ring-side)) scaleY(var(--ring-grow));
+  }
+}
+
+/* ── the fields ── */
+.face form {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+  width: 100%;
+  max-width: 560px;
+  margin-top: 20px;
+  text-align: left;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.fields span {
+  display: block;
+  margin-bottom: 8px;
+  font: 500 14px / 20px var(--font);
+}
+
+.fields input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  outline: none;
+  background: #ffffff14;
+  box-shadow: inset 0 0 0 1px #ffffff40;
+  color: var(--night-ink);
+  font: 500 17px / 24px var(--font);
+  transition:
+    box-shadow 200ms,
+    background 200ms;
+}
+
+.fields input::placeholder {
+  color: #fbfaf966;
+}
+
+.fields input:focus {
+  background: #ffffff1f;
+  box-shadow: inset 0 0 0 2px #b570ff;
+}
+
+.fields input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px #ff8b9f;
+}
+
+.face .error {
+  max-width: 40ch;
+  margin-top: 10px;
+  color: #ffb0bd;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin-top: 20px;
+}
+
+.back {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 500 16px / 24px var(--font);
+  text-decoration: underline #ffffff59;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.back:hover {
+  color: #fff;
+}
+
+.face .go:focus-visible,
+.face .back:focus-visible {
+  outline-color: #fff;
+}
+
+.face .back:focus-visible {
+  border-radius: 4px;
+}
+
+/* the offer: its words at the left, the button beside them */
+@media (min-width: 761px) {
+  .ask {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 48px;
+    justify-items: start;
+    text-align: left;
+  }
+
+  .ask > p {
+    max-width: none;
+    margin-top: 8px;
+  }
+
+  .ask .go {
+    --button-pad: 27px;
+    --button-radius: 12px;
+
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+  }
+}
+
+@media (max-width: 760px) {
+  .card {
+    --cell: 88px;
+
+    padding: 40px 24px 32px;
+    border-radius: 22px;
+  }
+
+  .face {
+    inset: 8px 24px 32px;
+  }
+
+  .go {
+    width: 100%;
+  }
+
+  .ask .go {
+    --button-height: 64px;
+    --ring-grow: 1.563;
+
+    margin-top: 28px;
+  }
+
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actions {
+    flex-direction: column;
+    gap: 16px;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .face,
+  .face[data-current="true"] {
+    transform: none;
+    transition: none;
+  }
+
+  .ring,
+  .ring::before,
+  .ring::after {
+    animation: none;
+  }
+}

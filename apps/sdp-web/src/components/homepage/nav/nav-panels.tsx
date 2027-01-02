@@ -169,6 +169,7 @@ export function NavPanels({
                     href={feature.href}
                     {...externalLinkProps(feature.external)}
                     aria-label={feature.ariaLabel}
+                    aria-current={feature.current ? "page" : undefined}
                     onClick={() => onOpenChange(null)}
                   >
                     <b>{feature.label}</b>

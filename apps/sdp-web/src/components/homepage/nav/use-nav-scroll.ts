@@ -1,7 +1,7 @@
 "use client";
 
 import { type RefObject, useEffect, useState } from "react";
-import { ANCHOR_OFFSET } from "@/components/homepage/layout";
+import { ANCHOR_OFFSET, NAV_HEIGHT } from "@/components/homepage/layout";
 import { NAV_GROUP_IDS, type NavGround, type NavGroupId } from "./nav-types";
 
 /** The section under this share of the viewport's height decides the bar's ground. */
@@ -10,25 +10,27 @@ const GROUND_LINE = 0.62;
 /**
  * The ground of the section under `line` (px from the viewport's top). Sections mark themselves
  * with `data-ground="paper" | "night" | "panel"`; a panel (a dark block set into the paper page)
- * and a section without the mark count as paper.
+ * and a section without the mark count as paper. Where a section slides over the one before it
+ * (the Earn page's rounded corners), the later one is the one on top.
  */
 export function pickGround(navRoot: Element | null, line: number): NavGround {
+  let ground: NavGround = "paper";
   for (const el of document.querySelectorAll<HTMLElement>("[data-ground]")) {
     if (navRoot?.contains(el)) continue;
     const rect = el.getBoundingClientRect();
     if (rect.top <= line && rect.bottom > line) {
-      return el.dataset.ground === "night" ? "night" : "paper";
+      ground = el.dataset.ground === "night" ? "night" : "paper";
     }
   }
-  return "paper";
+  return ground;
 }
 
 /**
  * The bar's scroll-driven state: its ground (paper or night, from the section under the 62%
- * line) and whether the page has moved (the border). While mounted it also gives in-page anchors
- * room under the sticky bar (ANCHOR_OFFSET).
+ * line, or under the bar itself where the glass shows it) and whether the page has moved (the
+ * border). While mounted it also gives in-page anchors room under the sticky bar (ANCHOR_OFFSET).
  */
-export function useNavScroll(navRoot: RefObject<HTMLElement | null>) {
+export function useNavScroll(navRoot: RefObject<HTMLElement | null>, glass: boolean) {
   const [ground, setGround] = useState<NavGround>("paper");
   const [scrolled, setScrolled] = useState(false);
 
@@ -41,7 +43,8 @@ export function useNavScroll(navRoot: RefObject<HTMLElement | null>) {
     const update = () => {
       frame = 0;
       setScrolled(window.scrollY > 8);
-      setGround(pickGround(navRoot.current, window.innerHeight * GROUND_LINE));
+      const line = glass ? NAV_HEIGHT / 2 : window.innerHeight * GROUND_LINE;
+      setGround(pickGround(navRoot.current, line));
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -56,7 +59,7 @@ export function useNavScroll(navRoot: RefObject<HTMLElement | null>) {
       window.removeEventListener("resize", schedule);
       html.style.scrollPaddingTop = previousPadding;
     };
-  }, [navRoot]);
+  }, [navRoot, glass]);
 
   return { ground, scrolled };
 }

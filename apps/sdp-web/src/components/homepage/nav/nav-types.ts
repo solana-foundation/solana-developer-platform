@@ -9,9 +9,11 @@ export type NavLink = {
   external?: boolean;
   /** The accessible name, when the label alone does not say the link opens a new tab. */
   ariaLabel?: string;
+  /** The page the visitor is on. */
+  current?: boolean;
 };
 
-type NavFeature = NavLink & { body: string };
+export type NavFeature = NavLink & { body: string };
 
 /** The groups' panel ids (unique on the page), in the bar's order. */
 export const NAV_GROUP_IDS = {
@@ -50,4 +52,8 @@ export type NavShellProps = {
   signedIn?: boolean;
   /** A badge beside the wordmark (Beta on the hosted sandbox), or null for none. */
   brandBadge?: string | null;
+  /** The group the whole page belongs to; without it the section in view decides. */
+  currentGroup?: NavGroupId;
+  /** Clearer glass, in the ground right under the bar, with a night phone menu (the Earn page). */
+  glass?: boolean;
 };

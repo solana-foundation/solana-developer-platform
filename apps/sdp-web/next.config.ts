@@ -29,6 +29,11 @@ const nextConfig: NextConfig = {
         source: "/homepage/logos/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
       },
+      {
+        // The Earn page's logos and coins, for the same reason.
+        source: "/earn-landing/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
     ];
   },
 };

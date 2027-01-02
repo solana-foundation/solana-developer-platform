@@ -3,8 +3,8 @@
 import { useInView, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRiseArrived, useRiseDelay } from "@/components/homepage/rise";
-import type { MessageKey } from "@/i18n/messages";
-import { useLocale, useTranslations } from "@/i18n/provider";
+import { useLocale, usePublicTranslations } from "@/i18n/provider";
+import type { PublicMessageKey } from "@/i18n/public-messages";
 import { easeOutCubic } from "@/lib/easing";
 import { formatNumber } from "@/lib/number-format";
 
@@ -45,7 +45,7 @@ function displayedValue(display: Display, to: number, progress: number): number 
 type CountUpProps = {
   to: number;
   /** The catalog's figure, with `{count}` where the number goes (e.g. "{count}+"). */
-  message: MessageKey;
+  message: PublicMessageKey;
 };
 
 /**
@@ -56,7 +56,7 @@ type CountUpProps = {
  * from a static copy; the moving digits are hidden from it.
  */
 export function CountUp({ to, message }: CountUpProps) {
-  const t = useTranslations();
+  const t = usePublicTranslations();
   const locale = useLocale();
   const ref = useRef<HTMLSpanElement>(null);
   const inView = useInView(ref, { once: true, amount: 0.4 });

@@ -1,0 +1,227 @@
+/*
+ * The Earn page's own scale on the homepage's palette (homepage.module.css): its section rhythm,
+ * its type sizes, and the pieces its sections share. Type sits on whole pixels and a 4px line grid.
+ * The build and the dev server load the page's CSS files in different orders, so a section's rule
+ * that overrides one of these, or a homepage reset, names its parent too (`.card .link`).
+ */
+.page {
+  /* a card's or an item's title, and running text; the first screen sets larger ones */
+  --t3: round(clamp(22px, 1.75vw, 26px), 1px);
+  --tl: round(clamp(16px, 1.2vw, 18px), 1px);
+  --pad: clamp(88px, 7.4vw, 120px);
+  --lead: clamp(44px, 4.2vw, 64px);
+  /* how far a section's rounded corners slide over the one before it */
+  --sheet: 32px;
+  /* the brand's light violet, on a chip or a node of a drawing */
+  --violet-fill: linear-gradient(160deg, #dcb5ff, #c287ff 75%);
+
+  line-height: 24px;
+}
+
+/* a link to a part of the page glides there */
+@media (prefers-reduced-motion: no-preference) {
+  :root:has(.page) {
+    scroll-behavior: smooth;
+  }
+}
+
+.page ::selection {
+  background: #9945ff40;
+  color: inherit;
+}
+
+.title {
+  font: 400 round(clamp(30px, 2.65vw, 40px), 1px) / round(1.1em, 4px) var(--font);
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+
+.itemTitle {
+  font: 400 var(--t3) / round(1.12em, 4px) var(--font);
+  letter-spacing: -0.025em;
+}
+
+.text {
+  font: 400 var(--tl) / round(1.4em, 4px) var(--font);
+  letter-spacing: -0.01em;
+}
+
+/* ── the button ──
+   Its size and colours are variables, so a section's own class never races this one. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--button-height, 52px);
+  padding: 0 var(--button-pad, 24px);
+  border: 1px solid transparent;
+  border-radius: var(--button-radius, 9px);
+  background: var(--button, #0f0e13);
+  font: 500 var(--button-size, 16px) / 16px var(--font);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 160ms var(--micro);
+}
+
+.button:hover {
+  background: var(--button-hover, #2a2830);
+}
+
+/* over the homepage's reset of a link's colour, and of a focused control's corners */
+.page .button {
+  color: var(--button-ink, var(--paper));
+}
+
+.page .button:focus-visible {
+  border-radius: var(--button-radius, 9px);
+}
+
+/* ── a list whose items take turns (use-turns.ts) ──
+   The line over the current one fills as its turn (--turn) runs out, and stays full on one the
+   reader picked. It lies over the item's top border, so the item, or a box around it, is positioned
+   and has one. */
+.turns [aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--turn-line);
+  transform-origin: 0 50%;
+}
+
+.turns[data-playing="true"] [aria-current]::after {
+  animation: fill var(--turn) linear;
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* ── a dark section: light type, and the button light too ── */
+.night {
+  --button: var(--night-ink);
+  --button-ink: #0f0e13;
+  --button-hover: #fff;
+
+  color-scheme: dark;
+  color: var(--night-ink);
+}
+
+.night :is(h2, h3) {
+  color: inherit;
+}
+
+/* ── the light cards that hold a piece of the product ── */
+.card {
+  border-radius: 28px;
+  background: radial-gradient(80% 60% at 100% 0%, #9945ff1f, #9945ff00 70%), var(--paper2);
+}
+
+.cardVisual {
+  padding: clamp(20px, 2.6vw, 36px) clamp(20px, 2.6vw, 36px) 0;
+}
+
+.cardText {
+  padding: clamp(28px, 3vw, 40px) clamp(20px, 2.6vw, 28px) clamp(28px, 3.4vw, 48px);
+}
+
+.cardText h3 {
+  text-wrap: balance;
+}
+
+.cardText p {
+  margin-top: 16px;
+  max-width: 46ch;
+  color: var(--sub);
+}
+
+/* the product's panel on a card: rows of a name and a value */
+.panel {
+  padding: clamp(18px, 2.2vw, 28px);
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 24px 60px -36px #0f0f1340;
+}
+
+.panelRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 0;
+  border-top: 1px solid var(--line2);
+  font: 500 16px / 20px var(--font);
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.panelRow > :first-child {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: var(--name-weight, 500);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelRow > :last-child {
+  margin: 0;
+  text-align: right;
+}
+
+@media (min-width: 1001px) {
+  .cardVisual {
+    padding: 28px 28px 0;
+  }
+
+  .cardText {
+    padding: 26px 28px 30px;
+  }
+
+  .cardText p {
+    margin-top: 10px;
+  }
+
+  .panel {
+    padding: 22px 24px 14px;
+  }
+
+  .panelRow {
+    padding-block: 11px;
+    font-size: 15px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .page {
+    --pad: 88px;
+    --lead: 48px;
+  }
+}
+
+@media (max-width: 600px) {
+  .page {
+    --pad: 72px;
+    --lead: 40px;
+    --sheet: 24px;
+  }
+
+  .card {
+    border-radius: 22px;
+  }
+
+  /* the drawn screens a size down, whole */
+  .panel {
+    zoom: 0.8;
+  }
+
+  .panelRow {
+    gap: 8px;
+    font-size: 15px;
+    line-height: 16px;
+  }
+}

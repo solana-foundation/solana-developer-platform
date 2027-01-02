@@ -1,4 +1,4 @@
-import { Button } from "@sdp/ui/button";
+import { buttonClassName } from "@sdp/ui/button-class";
 import Image from "next/image";
 import Link from "next/link";
 import { getTranslations } from "@/i18n/server";
@@ -19,12 +19,12 @@ export default async function NotFound() {
       </p>
 
       <div className="mt-8 flex items-center gap-3">
-        <Button asChild>
-          <Link href="/dashboard">{t("NotFound.backToDashboard")}</Link>
-        </Button>
-        <Button asChild variant="ghost">
-          <Link href="/">{t("NotFound.goHome")}</Link>
-        </Button>
+        <Link className={buttonClassName()} href="/dashboard">
+          {t("NotFound.backToDashboard")}
+        </Link>
+        <Link className={buttonClassName({ variant: "ghost" })} href="/">
+          {t("NotFound.goHome")}
+        </Link>
       </div>
     </main>
   );
